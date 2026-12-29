@@ -1,0 +1,664 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Argonix <argonix@localhost>
+Date: Tue, 29 Dec 2026 10:07:13 -0600
+Subject: [PATCH 2/2] argonix-disk, argonix-share and argonix-update are Rust
+ programs now, in linux/rust
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ linux/disk/argonix-disk     |  77 -------
+ linux/share/argonix-share   | 156 --------------
+ linux/update/argonix-update | 397 ------------------------------------
+ 3 files changed, 630 deletions(-)
+ delete mode 100755 linux/disk/argonix-disk
+ delete mode 100755 linux/share/argonix-share
+ delete mode 100755 linux/update/argonix-update
+
+diff --git a/linux/disk/argonix-disk b/linux/disk/argonix-disk
+deleted file mode 100755
+index 9f437040..00000000
+--- a/linux/disk/argonix-disk
++++ /dev/null
+@@ -1,77 +0,0 @@
+-#!/usr/bin/python3 -I
+-"""argonix-disk - the password and the recovery key of the encrypted disk. Settings and the installer run it as root
+-usage: argonix-disk state           encrypted or open
+-       argonix-disk password        two lines come on standard input: the password or the recovery key, and the new password
+-       argonix-disk recovery        one line comes: the password. Says a new recovery key, the one before stops working
+-ARGONIX_DISK=DEVICE is the encrypted partition, without it the one the system is on"""
+-# Copyright (c) 2026 The Argonix contributors, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+-import json, os, re, secrets, subprocess, sys
+-LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'  # without those that look alike
+-KIND = 'argonix-recovery'
+-ENV = {'PATH': '/usr/bin', 'LC_ALL': 'C'}
+-
+-def fail(text, code=1): print(text, file=sys.stderr); sys.exit(code)
+-def run(*a, key=None, new=None, check=True):
+-    """key goes in by standard input, new by a pipe: arguments can be read by everybody"""
+-    fds = ()
+-    if new is not None:
+-        r, w = os.pipe(); os.write(w, new.encode()); os.close(w); a += (f'/dev/fd/{r}',); fds = (r,)
+-    p = subprocess.run(['cryptsetup', *a], input=(key or '').encode(), capture_output=True, env=ENV, pass_fds=fds)
+-    for f in fds: os.close(f)
+-    if check and p.returncode: fail('The disk could not be changed: ' + p.stderr.decode(errors='replace').strip()[-200:])
+-    return p
+-def device():
+-    d = os.environ.get('ARGONIX_DISK')
+-    if d: return d
+-    on = lambda where: subprocess.run(['findmnt', '-nro', 'SOURCE', where], capture_output=True, text=True, env=ENV).stdout.strip().partition('[')[0]
+-    root = on('/')
+-    # started from a snapshot, / is a layer over it. The files of the people are on the same disk
+-    if not root.startswith('/'): root = on('/home')
+-    for l in subprocess.run(['lsblk', '-nsro', 'PATH,FSTYPE', root], capture_output=True, text=True, env=ENV).stdout.splitlines():
+-        path, _, kind = l.partition(' ')
+-        if kind == 'crypto_LUKS': return path
+-    return None
+-def about(dev): return json.loads(run('luksDump', '--dump-json-metadata', dev).stdout)
+-def recovery_of(m): return {i: int(s) for i, t in m['tokens'].items() if t['type'] == KIND for s in t['keyslots']}
+-def opens(dev, key):
+-    """The slot a key opens, None for a wrong one. A recovery key also without its hyphens."""
+-    plain = re.sub('[ -]', '', key).upper(); tries = [key]
+-    if re.fullmatch(f'[{LETTERS}]{{24}}', plain): tries.append('-'.join(re.findall('....', plain)))
+-    for k in tries:
+-        p = run('open', '--test-passphrase', '-v', '--tries', '1', '--key-file=-', dev, key=k, check=False)
+-        m = re.search(r'Key slot (\d+) unlocked', p.stdout.decode(errors='replace'))
+-        if p.returncode == 0 and m: return k, int(m[1])
+-    return None
+-def add(dev, key, new, *more):
+-    before = set(about(dev)['keyslots']); run('luksAddKey', '--batch-mode', '--key-file=-', *more, dev, key=key, new=new)
+-    return int((set(about(dev)['keyslots']) - before).pop())
+-
+-def password(dev, old, new):
+-    if not new: fail('Choose a password.')
+-    if len(new.encode()) > 500: fail('That password is too long.')
+-    k = opens(dev, old)
+-    if not k: fail('That is neither the password nor the recovery key.', 3)
+-    # the new one works before the old one goes, a power cut in between leaves both
+-    keep = set(recovery_of(about(dev)).values()) | {add(dev, k[0], new)}
+-    for s in about(dev)['keyslots']:
+-        if int(s) not in keep: run('luksKillSlot', '--batch-mode', dev, s)
+-def recovery(dev, key):
+-    k = opens(dev, key)
+-    if not k: fail('That password is not right.', 3)
+-    new = '-'.join(''.join(secrets.choice(LETTERS) for _ in range(4)) for _ in range(6)); before = recovery_of(about(dev))
+-    if k[1] in before.values() and len(about(dev)['keyslots']) == len(before): fail('Set a password first.')
+-    # 120 random bits need no slow function to protect them, and a wrong password is told sooner
+-    slot = add(dev, k[0], new, '--pbkdf', 'pbkdf2', '--pbkdf-force-iterations', '1000')
+-    run('token', 'import', dev, key=json.dumps({'type': KIND, 'keyslots': [str(slot)]}))
+-    for token, s in before.items(): run('token', 'remove', '--token-id', token, dev); run('luksKillSlot', '--batch-mode', dev, str(s))
+-    print(new)
+-
+-if __name__ == '__main__':
+-    verb = sys.argv[1] if len(sys.argv) == 2 else ''
+-    if verb not in ('state', 'password', 'recovery'): fail(__doc__, 2)
+-    dev = device()
+-    if verb == 'state': print('encrypted' if dev else 'open'); sys.exit()
+-    if os.getuid(): fail('Only an administrator can do that.')
+-    if not dev: fail('This disk is not encrypted.')
+-    line = lambda: sys.stdin.readline().rstrip('\n')
+-    password(dev, line(), line()) if verb == 'password' else recovery(dev, line())
+diff --git a/linux/share/argonix-share b/linux/share/argonix-share
+deleted file mode 100755
+index c196d727..00000000
+--- a/linux/share/argonix-share
++++ /dev/null
+@@ -1,156 +0,0 @@
+-#!/usr/bin/python3 -I
+-"""argonix-share - folders that other computers on the network share (SMB: Windows, Macs, NAS)
+-usage: argonix-share list HOST ADDRESS            says a line per shared folder: its name, a tab, its comment
+-       argonix-share connect HOST ADDRESS SHARE   mounts one below /run/media/NAME and says where
+-       argonix-share disconnect PATH
+-The name and the password come as two lines on standard input, a third line "keep" stores them once they were accepted.
+-Without them the stored ones are used, or a guest's. ADDRESS may be - for a HOST to be looked up.
+-Exit status 3: a name and password are needed or were wrong, 4: the computer does not answer, 5: there is no such folder.
+-mount and unmount are for argonix-share itself: it runs them as root through pkexec"""
+-# Copyright (c) 2026 The Argonix contributors, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+-import ipaddress, json, os, pwd, re, socket, subprocess, sys
+-ENV = {'PATH': '/usr/bin', 'LC_ALL': 'C.UTF-8'}
+-LOGIN, AWAY, MISSING = 3, 4, 5
+-
+-def fail(text, code=1): print(text, file=sys.stderr); sys.exit(code)
+-def host_name(h):
+-    if not re.fullmatch(r'[A-Za-z0-9_]([A-Za-z0-9._-]{0,251}[A-Za-z0-9_])?', h): fail('That is not the name of a computer.', AWAY)
+-    return h
+-def share_name(s):
+-    if not s or len(s) > 80 or s.startswith('.') or any(c in '/\\' or not c.isprintable() for c in s): fail('That is not the name of a shared folder.', MISSING)
+-    return s
+-def ip(a):
+-    try: return str(ipaddress.IPv4Address(a))
+-    except ValueError: fail('That is not an address.', AWAY)
+-
+-# --- as the person
+-
+-def address(host, given):
+-    if given != '-': return ip(given)
+-    # names in .local are asked for on the network itself, which the C library does not do here
+-    if host.endswith('.local'):
+-        p = subprocess.run(['avahi-resolve', '-4', '-n', host], capture_output=True, text=True, env=ENV, timeout=15)
+-        found = p.stdout.split()
+-        if len(found) == 2: return ip(found[1])
+-    try: return socket.getaddrinfo(host, 445, socket.AF_INET, socket.SOCK_STREAM)[0][4][0]
+-    except OSError: fail('There is no computer with that name.', AWAY)
+-
+-def store(host):
+-    base = os.environ.get('XDG_DATA_HOME') or os.path.expanduser('~/.local/share')
+-    return os.path.join(base, 'argonix', 'servers', host.lower() + '.cred')
+-# encrypted by systemd for this person on this computer, never written down in the clear
+-def creds(verb, host, data):
+-    return subprocess.run(['systemd-creds', '--user', '--name=argonix-server-' + host.lower(), verb, '-', '-'], input=data, capture_output=True, timeout=30)
+-def keep(host, who):
+-    r = creds('encrypt', host, json.dumps(who).encode())
+-    if r.returncode or not r.stdout: print('The password could not be stored: ' + r.stderr.decode(errors='replace').strip()[-200:], file=sys.stderr); return
+-    f = store(host); os.makedirs(os.path.dirname(f), 0o700, exist_ok=True)
+-    with open(os.open(f + '.new', os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'wb') as o: o.write(r.stdout)
+-    os.replace(f + '.new', f)
+-def stored(host):
+-    try: r = creds('decrypt', host, open(store(host), 'rb').read())
+-    except OSError: return None
+-    try: return tuple(json.loads(r.stdout)) if r.returncode == 0 else None
+-    except ValueError: return None
+-
+-def person(host):
+-    """The name and password to use, and whether to keep them."""
+-    lines = sys.stdin.read(4096).split('\n')
+-    if lines[0]: return (lines[0], lines[1] if len(lines) > 1 else ''), 'keep' in lines[2:3]
+-    return stored(host) or ('guest', ''), False
+-def split(user):
+-    domain, slash, name = user.partition('\\')
+-    return (name, domain) if slash else (user, '')
+-def secret(text):
+-    """A file in memory: arguments and the environment can be read by others."""
+-    fd = os.memfd_create('login', 0); os.write(fd, text.encode()); os.lseek(fd, 0, 0); return fd
+-
+-def reachable(where):
+-    try: socket.create_connection((where, 445), 6).close()
+-    except OSError: fail('The computer does not answer.', AWAY)
+-
+-def shares(host, where):
+-    who, keeping = person(host); where = address(host, where); reachable(where)
+-    user, domain = split(who[0])
+-    fd = secret(f'username = {user}\npassword = {who[1]}\n' + (f'domain = {domain}\n' if domain else ''))
+-    p = subprocess.run(['smbclient', '-s', '/dev/null', '-g', '-t', '10', '-A', f'/proc/self/fd/{fd}', '-I', where, '-L', host],
+-                       stdin=subprocess.DEVNULL, capture_output=True, text=True, errors='replace', env=ENV, pass_fds=(fd,), timeout=40)
+-    if p.returncode:
+-        said = p.stdout + p.stderr
+-        if re.search('LOGON_FAILURE|ACCESS_DENIED|ACCOUNT_|PASSWORD_|LOGON_TYPE', said): fail('The name or the password was not accepted.', LOGIN)
+-        fail('The computer did not say what it shares: ' + said.strip()[-200:], AWAY)
+-    if keeping: keep(host, who)
+-    for l in p.stdout.splitlines():
+-        kind, _, rest = l.partition('|'); name, _, comment = rest.rpartition('|')
+-        # those that end in $ are for administrators
+-        if kind == 'Disk' and name and not name.endswith('$'): print(name + '\t' + comment)
+-
+-def as_root(*a, data=''):
+-    return subprocess.run(['pkexec', os.path.realpath(__file__), *a], input=data, capture_output=True, text=True, errors='replace')
+-def connect(host, where, share):
+-    who, keeping = person(host); where = address(host, where); reachable(where)
+-    p = as_root('mount', host, where, share, data='\n'.join(who) + '\n')
+-    if p.returncode == 0 and keeping: keep(host, who)
+-    print(p.stdout, end='')
+-    if p.returncode: fail(p.stderr.strip(), p.returncode if p.returncode in (LOGIN, AWAY, MISSING) else 1)
+-
+-# --- as root, for the person who asked
+-
+-def asking():
+-    if os.geteuid(): fail('This is for argonix-share itself.')
+-    try: return pwd.getpwuid(int(os.environ['PKEXEC_UID']))
+-    except (KeyError, ValueError): fail('This is for argonix-share itself.')
+-def mounted(folder):
+-    """The shares below a person's folder: where, and what."""
+-    plain = lambda s: re.sub(r'\\([0-7]{3})', lambda m: chr(int(m[1], 8)), s)
+-    for l in open('/proc/self/mountinfo', encoding='utf-8', errors='surrogateescape'):
+-        a, _, b = l.partition(' - '); at = plain(a.split()[4]); kind, source = b.split()[:2]
+-        if kind in ('cifs', 'smb3') and os.path.dirname(at) == folder: yield at, plain(source)
+-def mount(host, where, share):
+-    me = asking(); host_name(host); share_name(share); where = ip(where)
+-    user, password = (sys.stdin.read(4096).split('\n') + ['', ''])[:2]
+-    if not user or any(ord(c) < 32 for c in user + password): fail('The name or the password was not accepted.', LOGIN)
+-    folder = '/run/media/' + me.pw_name; source = f'//{host}/{share}'
+-    for at, what in mounted(folder):
+-        if what.lower() == source.lower(): print(at); return
+-    # as UDisks makes it: root's, and only this person can look inside
+-    if not os.path.isdir(folder):
+-        os.makedirs(folder, 0o700); subprocess.run(['setfacl', '-m', f'u:{me.pw_uid}:rx', folder], env=ENV, check=True)
+-    for n in range(100):
+-        at = f'{folder}/{share}{n or ""}'
+-        try: os.mkdir(at, 0o700); break
+-        except FileExistsError: pass
+-    else: fail('There is no place left for it.')
+-    user, domain = split(user)
+-    fd = secret(f'username={user}\npassword={password}\n' + (f'domain={domain}\n' if domain else ''))
+-    # soft and the short echo: a server that went away is an error after a while, not a program that hangs
+-    p = subprocess.run(['mount.cifs', source, at, '-o', f'credentials=/proc/self/fd/{fd},ip={where},uid={me.pw_uid},gid={me.pw_gid},forceuid,forcegid,'
+-                        'file_mode=0600,dir_mode=0700,nosuid,nodev,soft,echo_interval=10,iocharset=utf8'],
+-                       stdin=subprocess.DEVNULL, capture_output=True, text=True, errors='replace', env=ENV, pass_fds=(fd,))
+-    if p.returncode == 0: print(at); return
+-    os.rmdir(at); m = re.search(r'mount error\((\d+)\)', p.stdout + p.stderr); n = int(m[1]) if m else 0
+-    # mount.cifs takes no names with a comma, and says so in its own way
+-    if n in (13, 1, 126, 127, 128, 129) or 'credential file' in p.stderr: fail('The name or the password was not accepted.', LOGIN)
+-    if n in (2, 6): fail('There is no such folder.', MISSING)
+-    if n in (110, 111, 112, 113, 115, 101): fail('The computer does not answer.', AWAY)
+-    fail('It could not be connected: ' + (p.stdout + p.stderr).strip()[-300:])
+-def unmount(path):
+-    folder = '/run/media/' + asking().pw_name
+-    if path not in [at for at, _ in mounted(folder)]: fail('That is not a connected folder.', MISSING)
+-    try: r = subprocess.run(['umount', '-i', path], capture_output=True, text=True, env=ENV, timeout=15)
+-    except subprocess.TimeoutExpired: r = None
+-    # the server is gone: nothing can be written any more
+-    if r is None: r = subprocess.run(['umount', '-i', '-f', '-l', path], capture_output=True, text=True, env=ENV)
+-    if r.returncode: fail(r.stderr.strip())
+-    try: os.rmdir(path)
+-    except OSError: pass
+-
+-match sys.argv[1:]:
+-    case ['list', host, where]: shares(host_name(host), where)
+-    case ['connect', host, where, share]: connect(host_name(host), where, share_name(share))
+-    case ['disconnect', path]:
+-        p = as_root('unmount', path)
+-        if p.returncode: fail(p.stderr.strip(), p.returncode)
+-    case ['mount', host, where, share]: mount(host, where, share)
+-    case ['unmount', path]: unmount(path)
+-    case _: fail(__doc__)
+diff --git a/linux/update/argonix-update b/linux/update/argonix-update
+deleted file mode 100755
+index 6e35431d..00000000
+--- a/linux/update/argonix-update
++++ /dev/null
+@@ -1,397 +0,0 @@
+-#!/usr/bin/python3 -I
+-"""argonix-update - the newest packages of CachyOS, Arch and Argonix, for Software Update in Settings
+-usage: argonix-update check      looks what there is. Changes nothing of the system
+-       argonix-update start      install, on its own in the background
+-       argonix-update browser add|remove chrome|firefox   from who makes it. browser wanted: the one chosen while installing
+-       argonix-update install    loads all of it, looks whether the desktop still runs with it, then puts it on
+-What was found is in /var/lib/argonix/update/state, how far it is in /run/argonix-update, both JSON that everybody may read.
+-/etc/argonix/update says where the packages of Argonix come from:
+-    source=URL       a folder with the repository argon on the web, or a git repository: ssh://...
+-    branch=updates   for git
+-/etc/argonix/update-key is this computer's own key for git, one that may only read"""
+-# Copyright (c) 2026 The Argonix contributors, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+-import fcntl, glob, hashlib, json, os, re, shutil, struct, subprocess, sys, tempfile, time
+-CONF, KEY, HOSTS = '/etc/argonix/update', '/etc/argonix/update-key', '/etc/argonix/update-hosts'
+-HERE, NOW, CACHE = '/var/lib/argonix/update', '/run/argonix-update', '/var/cache/pacman/pkg'
+-OURS = '/usr/lib/argonix'
+-ENV = {'PATH': '/usr/bin', 'LC_ALL': 'C.UTF-8', 'HOME': '/root'}
+-
+-class Trouble(Exception):
+-    """KIND for Settings, which has the words for people: offline, source, space, wait, conflict, busy, snapshot, failed"""
+-    def __init__(self, kind, more=''): super().__init__(kind); self.kind, self.more = kind, more
+-
+-def write(path, j):
+-    with open(path + '.new', 'w') as f: json.dump(j, f); os.fchmod(f.fileno(), 0o644)
+-    os.replace(path + '.new', path)
+-def step(what, part=None, **more): write(NOW, {'step': what, 'part': part, 'time': int(time.time()), **more})
+-def run(*a, seconds=900, **k): return subprocess.run(a, env=ENV, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors='replace', timeout=seconds, **k)
+-
+-def settings():
+-    s = {'branch': 'updates'}
+-    try:
+-        for l in open(CONF):
+-            k, eq, v = l.strip().partition('=')
+-            if eq and not k.startswith('#'): s[k.strip()] = v.strip()
+-    except OSError: pass
+-    return s
+-
+-def ours():
+-    """The address of Argonix's own packages for pacman. Nothing when none is set. Their signatures are what counts, not the way."""
+-    s = settings(); at = s.get('source', '')
+-    if not at: return None
+-    if re.fullmatch(r'https?://[^\s]+', at): return at.rstrip('/')
+-    if not re.fullmatch(r'(ssh|file)://[^\s]+', at) or not re.fullmatch(r'[\w./-]+', s['branch']) or s['branch'].startswith('-'): raise Trouble('source', 'not an address: ' + at)
+-    d = HERE + '/argonix'; ssh = f'ssh -F none -i {KEY} -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=yes -o UserKnownHostsFile={HOSTS}'
+-    g = lambda *a: subprocess.run(['git', '-c', 'core.hooksPath=/dev/null', '-c', 'core.compression=0', '-c', 'core.bigFileThreshold=1m', '-C', d, *a], env={**ENV, 'GIT_SSH_COMMAND': ssh, 'GIT_TERMINAL_PROMPT': '0', 'GIT_CONFIG_NOSYSTEM': '1'}, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors='replace', timeout=1800)
+-    if not os.path.isdir(d + '/.git'): shutil.rmtree(d, ignore_errors=True); os.makedirs(d); g('init', '-q')
+-    r = g('fetch', '-q', '--depth', '1', '--no-tags', at, '+refs/heads/' + s['branch'] + ':refs/heads/new')
+-    if r.returncode: raise Trouble('source', r.stderr[-400:])
+-    for a in (('checkout', '-q', '-f', '--detach', 'refs/heads/new'), ('clean', '-qfdx'), ('reflog', 'expire', '--expire=now', '--all'), ('gc', '-q', '--prune=now')):
+-        r = g(*a)
+-        if r.returncode: raise Trouble('source', r.stderr[-400:])
+-    return 'file://' + d
+-
+-def config(at):
+-    """pacman's own settings with Argonix before all others, so nobody else's package can take the name of one of ours."""
+-    c = re.sub(r'(?ms)^\[argon\]\n.*?(?=^\[|\Z)', '', open('/etc/pacman.conf').read())
+-    if at: c = re.sub(r'(?m)^(?=\[(?!options\]))', f'[argon]\nSigLevel = Required DatabaseRequired\nServer = {at}\n\n', c, count=1)
+-    p = HERE + '/pacman.conf'
+-    with open(p, 'w') as f: f.write(c)
+-    return p
+-
+-def why(text):
+-    t = text[-3000:]
+-    if re.search(r'could not resolve host|failed to synchronize|failed retrieving|connection (timed out|refused)|network is unreachable|failed to (connect|retrieve)', t, re.I): return Trouble('offline', t)
+-    if re.search(r'not enough free disk space|no space left', t, re.I): return Trouble('space', t)
+-    if re.search(r'conflict|could not satisfy|breaks dependency|exists in filesystem', t, re.I): return Trouble('conflict', t)
+-    if re.search(r'unable to lock database', t, re.I): return Trouble('busy', t)
+-    return Trouble('failed', t)
+-
+-def listed(c, *db):
+-    """What an update would bring: repository, name, version and size of each package."""
+-    r = run('pacman', '--config', c, *db, '-Su', '--print', '--noconfirm', '--print-format', '@%r %n %v %s')
+-    if r.returncode: raise why(r.stderr)
+-    had = dict(l.split(' ', 1) for l in run('pacman', '-Q').stdout.splitlines()); out = []
+-    for l in r.stdout.splitlines():
+-        if l.startswith('@'):
+-            repo, name, version, size = l[1:].split(' '); out.append({'repo': repo, 'name': name, 'version': version, 'had': had.get(name), 'size': int(size)})
+-    return out
+-
+-def check():
+-    step('check'); c = config(ours()); d = HERE + '/db'; os.makedirs(d + '/sync', exist_ok=True)
+-    # lists of its own: with new ones in pacman's place the next program somebody installs would not fit the rest
+-    if not os.path.islink(d + '/local'): os.symlink('/var/lib/pacman/local', d + '/local')
+-    if os.path.exists(d + '/db.lck'): os.unlink(d + '/db.lck')     # argonix-update runs once at a time
+-    if os.path.exists(d + '/sync/browsers.db'): os.unlink(d + '/sync/browsers.db')
+-    r = run('pacman', '--config', c, '--dbpath', d, '--logfile', '/dev/null', '-Sy', '--noconfirm')
+-    if r.returncode: raise why(r.stderr)
+-    return listed(c, '--dbpath', d) + browsers()
+-
+-# --- the browsers: each comes from who makes it, with their signature. Google's terms do not let others hand Chrome on
+-BROWSERS = {
+-    'chrome': {'title': 'Google Chrome', 'package': 'google-chrome', 'deb': 'google-chrome-stable', 'entry': 'google-chrome.desktop', 'license': 'custom:chrome', 'url': 'https://www.google.com/chrome',
+-        'at': 'https://dl.google.com/linux/chrome/deb/', 'suite': 'stable', 'key': 'https://dl.google.com/linux/linux_signing_key.pub',
+-        'signer': 'EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796',     # as on google.com/linuxrepositories, it signs the keys in use
+-        'needs': 'alsa-lib gtk3 libcups libxss libxtst nss ttf-liberation xdg-utils'},
+-    'firefox': {'title': 'Firefox', 'package': 'firefox-mozilla', 'deb': 'firefox', 'entry': 'firefox.desktop', 'license': 'MPL-2.0', 'url': 'https://www.firefox.com',
+-        'at': 'https://packages.mozilla.org/apt/', 'suite': 'mozilla', 'key': 'https://packages.mozilla.org/apt/repo-signing-key.gpg',
+-        'signer': '35BAA0B33E9EB396F59CA838C0BA5CE6DC6315A3',     # as Mozilla prints it where it explains its .deb packages
+-        'needs': 'alsa-lib dbus ffmpeg fontconfig gtk3 libpulse libxcomposite libxcursor libxdamage libxi libxrandr libxt mime-types nss'}}
+-def fetch(url, to, seconds=60):
+-    # a line that stands still for half a minute is no line
+-    r = run('curl', '-fsSL', '--proto', '=https', '--tlsv1.2', '--connect-timeout', '15', '-y', '30', '-Y', '1000', '-m', str(seconds), '-o', to, url, seconds=seconds + 10)
+-    if r.returncode: raise Trouble('offline', r.stderr[-300:])
+-def installed(b): return (run('pacman', '-Q', BROWSERS[b]['package']).stdout.split() + [None, None])[1]
+-def newest(b, had=None):
+-    """The newest one its maker has signed, nothing when HAD is as new."""
+-    w = BROWSERS[b]; os.makedirs(HERE, exist_ok=True)
+-    with tempfile.TemporaryDirectory(dir=HERE) as t:
+-        lists = w['at'] + 'dists/' + w['suite']; fetch(w['key'], t + '/key'); fetch(lists + '/InRelease', t + '/in'); fetch(lists + '/main/binary-amd64/Packages', t + '/list')
+-        os.mkdir(t + '/gpg', 0o700); g = ['gpg', '--homedir', t + '/gpg', '--batch', '--no-autostart']; run(*g, '--import', t + '/key')
+-        # only what was signed is read, not what stands around it
+-        r = run(*g, '--status-fd', '1', '--output', t + '/release', '--decrypt', t + '/in')
+-        if r.returncode or not re.search(r'(?m)^\[GNUPG:\] VALIDSIG .* ' + w['signer'] + '$', r.stdout): raise Trouble('source', f"the signature for {w['title']} is not good")
+-        sums = open(t + '/release').read(); sums = sums[sums.index('\nSHA256:'):] if '\nSHA256:' in sums else ''
+-        l = open(t + '/list', 'rb').read(); m = re.search(r'(?m)^ ([0-9a-f]{64}) +(\d+) main/binary-amd64/Packages$', sums)
+-        if not m or hashlib.sha256(l).hexdigest() != m[1]: raise Trouble('source', f"the list with {w['title']} is not the signed one")
+-    best = None
+-    for e in l.decode().split('\n\n'):
+-        f = dict(x.split(': ', 1) for x in e.splitlines() if re.match(r'[A-Z][\w-]*: ', x))
+-        if f.get('Package') != w['deb'] or f.get('Architecture', 'amd64') != 'amd64': continue
+-        # 162.0.2~build1 is 162.0.2-1 here
+-        v = f['Version'].replace('~build', '-')
+-        if not re.fullmatch(r'[\d.]+-\d+', v) or not re.fullmatch(r'pool/[\w./~-]+\.deb', f['Filename']) or '..' in f['Filename']: continue
+-        if best is None or int(run('vercmp', v, best['version']).stdout) > 0:
+-            best = {'repo': 'browsers', 'browser': b, 'name': w['package'], 'version': v, 'had': had, 'size': int(f['Size']), 'file': f['Filename'], 'sum': f['SHA256']}
+-    if best is None: raise Trouble('source', f"{w['title']} is not in the list")
+-    return None if had and int(run('vercmp', best['version'], had).stdout) <= 0 else best
+-def browsers():
+-    """The installed ones that are not the newest."""
+-    out = []
+-    for b in BROWSERS:
+-        # they are an extra: when a maker cannot be asked, all others still get their updates
+-        try: had = installed(b); n = newest(b, had) if had else None
+-        except (Trouble, OSError, ValueError, KeyError, subprocess.TimeoutExpired) as e: print(BROWSERS[b]['title'] + ':', e, getattr(e, 'more', ''), file=sys.stderr); continue
+-        if n: out.append(n)
+-    return out
+-def ok(*a, **k):
+-    r = run(*a, **k)
+-    if r.returncode: raise Trouble('failed', r.stderr[-400:])
+-    return r.stdout
+-def put(root, name, text, mode=0o644):
+-    os.makedirs(os.path.dirname(root + name), exist_ok=True)
+-    with open(root + name, 'w') as f: f.write(text); os.fchmod(f.fileno(), mode)
+-CHROME = """#!/bin/bash
+-# starts Chrome with what ~/.config/chrome-flags.conf says
+-flags=${XDG_CONFIG_HOME:-$HOME/.config}/chrome-flags.conf
+-[ ! -f "$flags" ] || mapfile -t more < <(grep -v '^#' "$flags" | xargs -n1)
+-exec /opt/google/chrome/google-chrome "${more[@]}" "$@"
+-"""
+-def make(c, d):
+-    """The maker's .deb as a package of pacman in the folder D."""
+-    b = c['browser']; o = BROWSERS[b]; w = d + '/work'; os.mkdir(w, 0o700); deb, root = w + '/deb', w + '/root'     # pacman fetches packages as a user of its own, the rest is nobody's business
+-    fetch(o['at'] + c['file'], deb, 3000)
+-    with open(deb, 'rb') as f:
+-        if hashlib.file_digest(f, 'sha256').hexdigest() != c['sum']: raise Trouble('source', f"{o['title']} is not what was signed")
+-    os.mkdir(root); data = next(n for n in ok('bsdtar', '-tf', deb).split() if n.startswith('data.tar')); ok('bsdtar', '-xf', deb, '-C', w, data); ok('bsdtar', '-xpf', w + '/' + data, '-C', root); os.unlink(deb); os.unlink(w + '/' + data)
+-    if b == 'chrome':
+-        g = root + '/opt/google/chrome'
+-        if os.path.lexists(root + '/usr/bin/google-chrome-stable'): os.unlink(root + '/usr/bin/google-chrome-stable')
+-        put(root, '/usr/bin/google-chrome-stable', CHROME, 0o755)
+-        for i in glob.glob(g + '/product_logo_*.png'):
+-            n = re.fullmatch(r'product_logo_(\d+)\.png', os.path.basename(i))
+-            if n: to = f'{root}/usr/share/icons/hicolor/{n[1]}x{n[1]}/apps'; os.makedirs(to, exist_ok=True); shutil.copy(i, to + '/google-chrome.png')
+-            os.unlink(i)
+-        lic = g + '/WidevineCdm/LICENSE'
+-        if os.path.exists(lic): to = root + '/usr/share/licenses/google-chrome-stable'; os.makedirs(to, exist_ok=True); shutil.copy(lic, to + '/WidevineCdm-LICENSE.txt')
+-        # Google's own updater is for Debian
+-        for x in ('/etc/cron.daily', '/opt/google/chrome/cron'): shutil.rmtree(root + x, ignore_errors=True)
+-        # Chrome shuts its pages in with it, and does not start when it may not
+-        os.chmod(g + '/chrome-sandbox', 0o4755)
+-        e = root + '/usr/share/applications/google-chrome.desktop'; t = open(e).read(); t = re.sub(r'x-scheme-handler/ftp;?', '', t)
+-        if 'StartupWMClass=Google-chrome' not in t: t = re.sub(r'(?m)^(?=Exec=)', 'StartupWMClass=Google-chrome\n', t)
+-        with open(e, 'w') as f: f.write(t)
+-    else:
+-        # the title bar of Argonix over its tabs, as with the other programs. Firefox's own settings can change it
+-        put(root, '/usr/lib/firefox/defaults/pref/argonix.js', 'pref("browser.tabs.inTitlebar", 0);\n', 0o644)
+-        # mail stays with Mail, and pictures and papers with what opens them, unless somebody chooses otherwise
+-        e = root + '/usr/share/applications/firefox.desktop'; t = open(e).read()
+-        t = re.sub(r'(?m)^MimeType=.*$', 'MimeType=text/html;application/xhtml+xml;application/pdf;x-scheme-handler/http;x-scheme-handler/https;', t, count=1)
+-        with open(e, 'w') as f: f.write(t)
+-    if os.path.isdir(root + '/etc') and not os.listdir(root + '/etc'): os.rmdir(root + '/etc')
+-    size = sum(os.lstat(os.path.join(a, f)).st_size for a, _, fs in os.walk(root) for f in fs)
+-    put(root, '/.PKGINFO', f"pkgname = {o['package']}\npkgbase = {o['package']}\nxdata = pkgtype=pkg\npkgver = {c['version']}\npkgdesc = {o['title']}, from its maker\nurl = {o['url']}\nbuilddate = {int(time.time())}\npackager = Argonix\nsize = {size}\narch = x86_64\nlicense = {o['license']}\n"
+-        + ('provides = firefox\nconflict = firefox\n' if b == 'firefox' else '') + ''.join(f'depend = {x}\n' for x in o['needs'].split()))
+-    names = sorted(os.listdir(root)); ok('bsdtar', '-czf', '.MTREE', '--format=mtree', '--options=!all,use-set,type,uid,gid,mode,time,size,sha256,link', *names, cwd=root)
+-    # little squeezing: it is unpacked again right away
+-    pkg = f"{d}/{o['package']}-{c['version']}-x86_64.pkg.tar.zst"; ok('bsdtar', '--uid', '0', '--gid', '0', '--zstd', '--options', 'zstd:compression-level=1', '-cf', pkg, '.MTREE', *names, cwd=root)
+-    shutil.rmtree(w); os.chmod(pkg, 0o644)
+-    # one made at an earlier try is not the same to the byte, pacman would take it for a broken one
+-    for f in glob.glob(CACHE + f"/{o['package']}-*"): os.unlink(f)
+-    return pkg
+-def make_ready(what):
+-    """New browsers as a repository of their own, for the one update. Gives back those that could not be had."""
+-    d = HERE + '/browsers'; shutil.rmtree(d, ignore_errors=True); os.makedirs(d); made, lost = [], []
+-    for c in what:
+-        try: made.append(make(c, d))
+-        except (Trouble, OSError, subprocess.TimeoutExpired, StopIteration, TypeError) as e:
+-            print(BROWSERS[c['browser']]['title'] + ':', e, getattr(e, 'more', ''), file=sys.stderr); lost.append(c); shutil.rmtree(d + '/work', ignore_errors=True)
+-    if made:
+-        ok('repo-add', '-q', d + '/browsers.db.tar.zst', *made); shutil.copy(d + '/browsers.db.tar.zst', HERE + '/db/sync/browsers.db')
+-        with open(HERE + '/pacman.conf', 'a') as f: f.write(f'\n[browsers]\nSigLevel = Optional TrustAll\nServer = file://{d}\n')
+-    return lost
+-
+-# somebody chose one that is not there yet, because there was no internet when Argonix was installed
+-WANTED, DOCK, DEFAULTS = '/etc/argonix/browser-wanted', '/etc/argonix/dock', '/etc/xdg/mimeapps.list'
+-def add_browser(b):
+-    o = BROWSERS[b]; entry = '/usr/share/applications/' + o['entry']
+-    if not installed(b) and not os.path.exists(entry):
+-        d = HERE + '/browser'; shutil.rmtree(d, ignore_errors=True); os.makedirs(d)
+-        try:
+-            pkg = make(newest(b), d)
+-            # its own signature was the maker's, this one was made here a moment ago
+-            c = d + '/pacman.conf'; t = re.sub(r'(?m)^\s*LocalFileSigLevel.*\n', '', open('/etc/pacman.conf').read())
+-            with open(c, 'w') as f: f.write(t.replace('[options]\n', '[options]\nLocalFileSigLevel = Optional\n', 1))
+-            r = run('pacman', '--config', c, '-U', '--noconfirm', '--noprogressbar', pkg)
+-            if r.returncode: raise why(r.stderr or r.stdout)
+-        finally: shutil.rmtree(d, ignore_errors=True)
+-    # the first one goes to the Dock of everybody who has not arranged theirs, and opens links
+-    every = ['/usr/share/applications/' + x['entry'] for x in BROWSERS.values()]
+-    try: dock = open(DOCK).read().splitlines()
+-    except OSError: dock = []
+-    if not any(x in dock for x in every): os.makedirs(os.path.dirname(DOCK), exist_ok=True); put('', DOCK, '\n'.join(dock + [entry]) + '\n')
+-    try: had = open(DEFAULTS).read()
+-    except OSError: had = ''
+-    if 'x-scheme-handler/http=' not in had:
+-        lines = ''.join(f"{t}={o['entry']}\n" for t in ('x-scheme-handler/http', 'x-scheme-handler/https', 'text/html', 'application/xhtml+xml'))
+-        put('', DEFAULTS, had.replace('[Default Applications]\n', '[Default Applications]\n' + lines, 1) if '[Default Applications]\n' in had else had + '[Default Applications]\n' + lines)
+-    # all of it is on the disk before the wish is forgotten
+-    os.sync()
+-    if os.path.exists(WANTED): os.unlink(WANTED)
+-def browser(what, b):
+-    if what == 'wanted':
+-        try: b = open(WANTED).read().strip()
+-        except OSError: return 0
+-        if b not in BROWSERS: os.unlink(WANTED); return 0
+-    if b not in BROWSERS: print('no such browser', file=sys.stderr); return 2
+-    if what == 'remove':
+-        r = run('pacman', '-R', '--noconfirm', BROWSERS[b]['package'])
+-        if r.returncode: print(r.stderr, file=sys.stderr); return 1
+-        try: had = open(DEFAULTS).read(); put('', DEFAULTS, re.sub(r'(?m)^[^\n=]+=' + re.escape(BROWSERS[b]['entry']) + r';?\n', '', had))
+-        except OSError: pass
+-        return 0
+-    try: add_browser(b); return 0
+-    except (Trouble, OSError, ValueError, KeyError, StopIteration, subprocess.TimeoutExpired) as e: print(getattr(e, 'kind', 'failed'), getattr(e, 'more', str(e)), file=sys.stderr); return 1
+-
+-# --- whether the desktop still runs afterwards
+-def needs(path):
+-    """The libraries a program asks for, from its dynamic section. 64 bits, little endian: all that Argonix is made of."""
+-    with open(path, 'rb') as f: b = f.read()
+-    if b[4:6] != b'\2\1': return set()
+-    at, size, n = struct.unpack_from('<Q', b, 32)[0], *struct.unpack_from('<HH', b, 54)
+-    parts = [struct.unpack_from('<IIQQQQQQ', b, at + i * size) for i in range(n)]
+-    place = lambda v: next((q[2] + v - q[3] for q in parts if q[0] == 1 and q[3] <= v < q[3] + q[5]), None)
+-    for q in parts:
+-        if q[0] != 2: continue
+-        d = [struct.unpack_from('<qQ', b, q[2] + i) for i in range(0, q[5] - 15, 16)]
+-        if (0, 0) in d: d = d[:d.index((0, 0))]
+-        names = place(dict(d).get(5, 0)) if any(t == 5 for t, _ in d) else None
+-        if names is not None: return {b[names + v:b.index(b'\0', names + v)].decode() for t, v in d if t == 1}
+-    return set()
+-def elf(p):
+-    try:
+-        with open(p, 'rb') as f: return f.read(4) == b'\x7fELF'
+-    except OSError: return False
+-def files_of(p): return run('bsdtar', '-tf', p).stdout.splitlines()
+-def fits(files):
+-    """Libraries that the desktop needs and that would be gone. FILES are the packages to come."""
+-    new = {}
+-    for p in files:
+-        info = run('bsdtar', '-xOf', p, '.PKGINFO').stdout; new[re.search(r'(?m)^pkgname = (.+)$', info)[1]] = p
+-    want, own = set(), set()
+-    with tempfile.TemporaryDirectory(dir=HERE) as t:
+-        # each of our packages as it will be, the new one or the one that stays
+-        for name in run('pacman', '-Qq').stdout.split():
+-            if name != 'argonix' and not name.startswith('argonix-'): continue
+-            if name in new:
+-                run('bsdtar', '-xf', new[name], '-C', t); paths = [os.path.join(a, f) for a, _, fs in os.walk(t) for f in fs]
+-            else: paths = [l for l in run('pacman', '-Qlq', name).stdout.splitlines() if not l.endswith('/')]
+-            for p in paths:
+-                own.add(os.path.basename(p))
+-                if not os.path.islink(p) and elf(p): want |= needs(p)
+-    # what is there now, without what is replaced, and with what comes
+-    have = set(); gone = [n for n in new if run('pacman', '-Qq', n).returncode == 0]
+-    old = set(run('pacman', '-Qlq', *gone).stdout.splitlines()) if gone else set()
+-    for p in glob.glob('/usr/lib/*.so*'):
+-        if p not in old: have.add(os.path.basename(p))
+-    for p in new.values(): have |= {os.path.basename(f) for f in files_of(p) if re.fullmatch(r'usr/lib/[^/]+\.so[^/]*', f)}
+-    return sorted(want - have - own)
+-
+-# --- what has to happen before all of it is in use
+-def starts_with(n):
+-    """Whether it is only used from a start on, and by this computer. New firmware can wait for the next start that comes anyway."""
+-    if n.endswith('-ucode'): return {'amd-ucode': 'AuthenticAMD', 'intel-ucode': 'GenuineIntel'}.get(n, '?') in open('/proc/cpuinfo').read(20000)
+-    if 'nvidia' in n: return os.path.exists('/proc/driver/nvidia/version') and not n.startswith('linux-firmware')
+-    return bool(re.match(r'linux(-(cachyos|zen|lts|hardened|rt)[\w-]*)?$', n)) and not n.endswith(('-headers', '-docs'))
+-CORE = {'systemd', 'systemd-libs', 'glibc', 'dbus', 'dbus-broker', 'dbus-broker-units', 'dbus-units', 'polkit', 'cryptsetup', 'device-mapper'}
+-def replaced(pid):
+-    """Whether a program still runs with files that are not there any more."""
+-    try: return any(l.endswith(' (deleted)\n') and re.search(r' /usr/(lib|bin)/', l) for l in open(f'/proc/{pid}/maps'))
+-    except OSError: return False
+-def afterwards(names):
+-    """restart, logout or nothing. A package only counts when this computer runs what was in it."""
+-    if any(map(starts_with, names)) or CORE & set(names) or not os.path.isdir('/usr/lib/modules/' + os.uname().release) or replaced(1): return 'restart'
+-    for p in filter(str.isdigit, os.listdir('/proc')):
+-        try: who, exe = os.stat('/proc/' + p).st_uid, os.readlink(f'/proc/{p}/exe')
+-        except OSError: continue
+-        # the desktop and its helpers, not a browser that is open: that one is new when it is opened again
+-        if who >= 1000 and (exe.startswith(OURS + '/') or os.path.basename(exe.removesuffix(' (deleted)')) in ('pipewire', 'wireplumber', 'pipewire-pulse', 'Xwayland')) and replaced(p): return 'logout'
+-    return None
+-def sessions(): return [l.split()[0] for l in run('loginctl', 'list-sessions', '--no-legend').stdout.splitlines() if l.strip()]
+-
+-def install():
+-    if os.path.exists('/proc/cmdline') and 'argonix_snapshot=' in open('/proc/cmdline').read(): raise Trouble('snapshot')
+-    step('check'); c = config(ours()); P = ['pacman', '--config', c]
+-    what = check()
+-    if not what: return []
+-    total = sum(p['size'] for p in what) or 1; s = os.statvfs(CACHE)
+-    if s.f_bavail * s.f_frsize < total * 4 + (1 << 30): raise Trouble('space')
+-    # 1. everything is loaded, with the lists the check made, nothing is changed
+-    db = ['--dbpath', HERE + '/db', '--logfile', '/dev/null']; step('load', 0, size=total); first = 0
+-    extra = [p for p in what if p['repo'] == 'browsers']
+-    if extra:
+-        lost = make_ready(extra); what = [p for p in what if p not in lost]; first = sum(p['size'] for p in extra if p not in lost)
+-    if not what: return []
+-    with open(HERE + '/load.log', 'w') as log:
+-        p = subprocess.Popen([*P, *db, '-Suw', '--noconfirm', '--noprogressbar'], env=ENV, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT); began = time.time()
+-        while p.poll() is None:
+-            got = first
+-            for a, _, fs in os.walk(CACHE):
+-                for f in fs:
+-                    try: i = os.stat(os.path.join(a, f)); got += i.st_size if i.st_mtime >= began or i.st_ctime >= began else 0
+-                    except OSError: pass
+-            step('load', min(.99, got / total), size=total); time.sleep(1)
+-    if p.returncode: raise why(open(HERE + '/load.log').read())
+-    # 2. does the desktop run with it
+-    step('look'); r = run(*P, *db, '-Su', '--print', '--noconfirm', '--print-format', '@%l')
+-    files = [os.path.join(CACHE, os.path.basename(l[1:])) for l in r.stdout.splitlines() if l.startswith('@')]
+-    files = [f if os.path.exists(f) else next((g for g in (os.path.join(HERE, x, os.path.basename(f)) for x in ('argonix', 'browsers')) if os.path.exists(g)), f) for f in files]
+-    if r.returncode or not files or not all(map(os.path.exists, files)): raise Trouble('failed', 'not everything was loaded')
+-    lost = fits(files)
+-    if lost: raise Trouble('wait', ' '.join(lost))
+-    # 3. on it goes, with the very same lists. pacman's hooks make a snapshot before and the start files after
+-    os.makedirs('/var/lib/pacman/sync', exist_ok=True)     # not there on a new system
+-    for f in glob.glob(HERE + '/db/sync/*'): shutil.copy(f, '/var/lib/pacman/sync/')
+-    try: return put_on(P, what)
+-    finally:
+-        # the folder with the browsers was for this one time
+-        shutil.rmtree(HERE + '/browsers', ignore_errors=True)
+-        for f in ('/var/lib/pacman/sync/browsers.db', HERE + '/db/sync/browsers.db'):
+-            if os.path.exists(f): os.unlink(f)
+-
+-def put_on(P, what):
+-    step('install', 0, count=len(what)); said = []
+-    p = subprocess.Popen([*P, '-Su', '--noconfirm', '--noprogressbar'], env=ENV, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace'); n = 0
+-    for l in p.stdout:
+-        said.append(l); del said[:-400]
+-        if re.match(r'(upgrading|installing|reinstalling|downgrading) \S+\.\.\.', l): n += 1; step('install', .9 * n / max(len(what), n), count=len(what))
+-        elif 'post-transaction' in l: step('finish', .92)
+-    with open(HERE + '/install.log', 'w') as f: f.writelines(said)
+-    if p.wait(): raise why(''.join(said))
+-    if re.search(r'command failed to execute correctly|==> ERROR', ''.join(said)): raise Trouble('hook', ''.join(said)[-2000:])
+-    return [p['name'] for p in what]
+-
+-def start():
+-    """install, but as a service: it goes on when Settings is closed or the desktop ends."""
+-    r = run('systemd-run', '--quiet', '--collect', '--unit=argonix-update-install', '--description=Installs updates', '/usr/lib/argonix/bin/argonix-update', 'install')
+-    if r.returncode: print(r.stderr, file=sys.stderr)
+-    return r.returncode
+-
+-def main():
+-    b = sys.argv[2:] if sys.argv[1:2] == ['browser'] else None
+-    if sys.argv[1:] not in (['check'], ['install'], ['start']) and not (b == ['wanted'] or b and len(b) == 2 and b[0] in ('add', 'remove') and b[1] in BROWSERS): print(__doc__, file=sys.stderr); return 2
+-    if os.getuid(): print('Only an administrator can do that.', file=sys.stderr); return 1
+-    if sys.argv[1] == 'start': return start()
+-    os.umask(0o022); os.makedirs(HERE, exist_ok=True); lock = open('/run/argonix-update.lock', 'w')
+-    try: fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+-    except OSError:
+-        if not b: print('busy', file=sys.stderr); return 3
+-        fcntl.flock(lock, fcntl.LOCK_EX)
+-    if b: return browser(b[0], b[-1])
+-    state = HERE + '/state'
+-    try: s = json.load(open(state))
+-    except (OSError, ValueError): s = {}
+-    try:
+-        if sys.argv[1] == 'check': s = {'checked': int(time.time()), 'packages': check(), 'installed': s.get('installed'), 'after': s.get('after')}
+-        else:
+-            n = install(); boot = open('/proc/sys/kernel/random/boot_id').read().strip(); was = s.get('after') or {}
+-            if was.get('boot') != boot: was = {}
+-            s = {'checked': int(time.time()), 'packages': [], 'installed': int(time.time()) if n else s.get('installed'), 'after': was or None}
+-            need = afterwards(n) if n else None
+-            # an earlier update may still wait for more than this one needs
+-            if need and was.get('need') != 'restart': s['after'] = {'need': need, 'boot': boot, 'sessions': sessions(), 'time': int(time.time())}
+-        write(state, s); step('done'); return 0
+-    except (Trouble, subprocess.TimeoutExpired, OSError) as e:
+-        t = e if isinstance(e, Trouble) else Trouble('failed', str(e)); print(t.kind, t.more, file=sys.stderr)
+-        write(state, {**s, 'trouble': t.kind, 'tried': int(time.time())}); step('trouble', kind=t.kind); return 1
+-sys.exit(main())

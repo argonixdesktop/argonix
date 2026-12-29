@@ -4,13 +4,13 @@
 set -euo pipefail
 top=$(cd "$(dirname "$0")/.." && pwd); cache=$top/build/pkgcache; deps=$top/build/deps
 mkdir -p "$cache" "$deps"
-pkgs=(clang cmake ninja meson patchelf ccache libdispatch robin-map wayland-protocols seatd libvterm
+pkgs=(extra/rust clang cmake ninja meson patchelf ccache libdispatch robin-map wayland-protocols seatd libvterm
       wlr-randr grim wtype wl-clipboard swayidle foot weston sway adobe-source-code-pro-fonts
       qemu-system-x86 qemu-hw-display-virtio-gpu qemu-hw-display-virtio-gpu-pci qemu-hw-display-virtio-gpu-gl
       qemu-hw-display-virtio-gpu-pci-gl qemu-ui-opengl qemu-ui-egl-headless virtiofsd python-numpy python-pillow greetd archiso arch-install-scripts erofs-utils squashfs-tools dosfstools git-lfs
       vulkan-virtio vulkan-tools vulkan-headers
       wpewebkit edk2-ovmf efibootmgr ntfsprogs ntfs-3g nasm lld mtools
-      cifs-utils smbclient samba espeak-ng)
+      cifs-utils smbclient samba espeak-ng)     # rust from Arch: its library is for all x86_64 processors
 # the lists of today, in a folder of their own: with older ones the mirrors no longer have what they name
 db=$top/build/pacman; mkdir -p "$db"; ln -sfn /var/lib/pacman/local "$db/local"
 # pacman's own user for downloads may not look into a home folder

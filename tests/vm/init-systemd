@@ -43,7 +43,7 @@ if login:
     os.system('/usr/lib/systemd/systemd-udevd --daemon; udevadm trigger --action=add -s drm -s graphics -s tty -s input; udevadm settle -t 3; '
               'plymouthd --mode=boot --pid-file=/run/plymouth/pid --attach-to-session; plymouth show-splash; udevadm control --exit')
 # the shared tree's files belong to nobody: a setuid program has to be root's again
-for p in ('bin/passwd', 'bin/unix_chkpwd', 'bin/su', 'bin/pkexec', 'bin/mount', 'bin/umount', 'lib/polkit-1/polkit-agent-helper-1'):
+for p in ('bin/passwd', 'bin/unix_chkpwd', 'bin/su', 'bin/pkexec', 'bin/mount', 'bin/umount', 'bin/mount.cifs', 'lib/polkit-1/polkit-agent-helper-1'):
     p = '/usr/' + p
     if os.path.exists(p) and readable(p):
         mode = os.stat(p).st_mode

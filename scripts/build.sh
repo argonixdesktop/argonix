@@ -8,4 +8,6 @@ echo "exit $rc, failed: $(grep -c '^FAILED' "$log")"
     sed -E "s#$top/build/(src/)?##; s#src/Frameworks/##" | sed -E 's#^([^:]+):([0-9]+):[0-9:]* #\1:\2\t#' |
     awk -F'\t' '{m=$2?$2:$0; if(!n[m]++){o[++k]=m; w[m]=$1}} END{for(i=1;i<=k;i++) printf "%4d  %s   [%s]\n", n[o[i]], substr(o[i],1,170), w[o[i]]}' |
     sort -rn | head -"${LINES_MAX:-60}"; }
+[ $rc -eq 0 ] || exit $rc
+"$top/scripts/rust.sh" > "$top/build/rust.log" 2>&1 || { rc=$?; echo "rust.sh failed"; grep -A12 '^error' "$top/build/rust.log" | head -60; tail -3 "$top/build/rust.log"; }
 exit $rc

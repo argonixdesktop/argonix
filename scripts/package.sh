@@ -3,7 +3,8 @@
 set -euo pipefail
 export ARGON_TOP=$(cd "$(dirname "$0")/.." && pwd); src=$ARGON_TOP/build/src; out=$ARGON_TOP/build/packages
 version=$(sed -n 's/^ *version = "\(.*\)";/\1/p' "$src/nix/version.nix" | head -1)
-export ARGON_VERSION=$version.r$(git -C "$ARGON_TOP" rev-list --count HEAD).g$(git -C "$ARGON_TOP" rev-parse --short HEAD)
+# this history started over after r87, and pacman only takes a higher number for a newer one
+export ARGON_VERSION=$version.r$((100 + $(git -C "$ARGON_TOP" rev-list --count HEAD))).g$(git -C "$ARGON_TOP" rev-parse --short HEAD)
 rm -rf "$out" "$ARGON_TOP/build/makepkg"; mkdir -p "$out" "$ARGON_TOP/build/makepkg"
 cp "$ARGON_TOP"/packaging/argon/{PKGBUILD,argonix-keyring.install} "$ARGON_TOP/build/makepkg/"
 "$ARGON_TOP/scripts/sign.sh" keyring

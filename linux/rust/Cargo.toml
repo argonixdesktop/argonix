@@ -1,0 +1,27 @@
+[package]
+name = "argonix"
+version = "0.1.0"
+edition = "2024"
+license = "MPL-2.0 OR BSD-2-Clause"
+description = "The programs behind the Argonix desktop that need no window"
+publish = false
+
+# each one more is code that runs as root: only what is worth it
+[dependencies]
+libc = "0.2"
+regex-lite = "0.1"
+serde_json = "1"
+sha2 = "0.10"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+# a sum that does not fit ends the program, it does not go on with a wrong one
+overflow-checks = true

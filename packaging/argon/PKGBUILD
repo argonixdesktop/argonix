@@ -77,6 +77,7 @@ package_argonix() {
     install -Dm644 "$ARGON_TOP/packaging/argon/argonix.desktop" "$pkgdir/usr/share/wayland-sessions/argonix.desktop"
     install -Dm644 "$ARGON_TOP/icons/argonix-symbol-black.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/argonix.svg"
     install -Dm644 -t "$pkgdir/usr/share/licenses/argonix" "$ARGON_TOP"/build/src/{NOTICE,APPLE_LICENSE.txt,PUREDARWIN_LICENSE.txt}
+    install -Dm644 "$ARGON_TOP/build/rust/LICENSES-crates.txt" "$pkgdir/usr/share/licenses/argonix/LICENSES-crates.txt"
     [ ! -d "$ARGON_TOP/build/src/LICENSES" ] || cp -r "$ARGON_TOP/build/src/LICENSES" "$pkgdir/usr/share/licenses/argonix/"
     chmod -R u=rwX,go=rX "$r"
 }

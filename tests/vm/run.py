@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Boot Argon's session in a throwaway VM and drive it.
 
-usage: run.py OUTDIR [--iso FILE] [--disk FILE]... [--memory GB] [--cpu NAME] [--processors N] [--net] [--offline] [--vga] [--vars FILE] [--gl] [--vulkan] [--window] [--systemd|--login] [--gpus N] [--outputs N] [--size WxH] [--env K=V]... [--sh SCRIPT] [--file FILE]... STEP...
+usage: run.py OUTDIR [--iso FILE] [--disk FILE]... [--memory GB] [--cpu NAME] [--processors N] [--net] [--plain] [--offline] [--vga] [--vars FILE] [--gl] [--vulkan] [--window] [--systemd|--login] [--gpus N] [--outputs N] [--size WxH] [--env K=V]... [--sh SCRIPT] [--file FILE]... STEP...
        SCRIPT lands in the guest as /out/t.sh, type 'sh /out/t.sh' to run it. FILEs land in /out, a root.sh among them
        runs as root instead of the session
        --systemd boots systemd with logind, polkit and AccountsService and the people tester (administrator, password
@@ -14,6 +14,7 @@ usage: run.py OUTDIR [--iso FILE] [--disk FILE]... [--memory GB] [--cpu NAME] [-
        --memory is for --iso and --disk, 4 without it
        --cpu imitates an older processor, QEMU's name for it: SandyBridge is one without AVX2
        --net gives the guest the internet, a VM started from an image has it anyway, --offline takes its cable out
+       --plain leaves build/deps out of the guest: for what installs packages
        --vga gives it a plain graphics card with memory the firmware can draw in, as real computers have: for the startup picker
        --vars goes on with the firmware's settings of an earlier run, its OUTDIR/vars.fd, with the start entries made there
        --window shows the VM over the whole screen and leaves it running after the steps. Ctrl+Q puts it away, closing it ends it
@@ -29,7 +30,7 @@ init, gpus, window, login = 'init', 1, False, False
 processors = None
 iso, disks = None, []
 vulkan, memory, net, vga, vars, cpu = False, 4, False, False, None, None
-offline = False
+offline = plain = False
 gl, outputs, size, env, steps, script, files = False, 1, (1920, 1080), [], [], '', []
 while args:
     a = args.pop(0)
@@ -37,6 +38,7 @@ while args:
     elif a == '--vulkan': gl = vulkan = True
     elif a == '--memory': memory = int(args.pop(0))
     elif a == '--net': net = True
+    elif a == '--plain': plain = True
     elif a == '--offline': offline = True
     elif a == '--cpu': cpu = args.pop(0)
     elif a == '--vga': vga = True
@@ -66,10 +68,10 @@ sock = pathlib.Path((os.environ.get('XDG_RUNTIME_DIR') or f'/run/user/{os.getuid
 u, d, st = '/usr', f'{top}/build/deps/usr', str(pathlib.Path(os.environ.get('ARGON_STAGE', top/'build/stage')).resolve())
 g = '/tmp/guest'
 bw = ['bwrap', '--dev-bind', '/', '/', '--overlay-src', u, '--overlay-src', d, '--ro-overlay', u, '--tmpfs', '/tmp', '--dir', g,
-      '--overlay-src', u, '--overlay-src', d, '--ro-overlay', g + u, '--ro-bind', '/etc', g + '/etc', '--ro-bind', st, g + '/argon',
+      *(('--ro-bind', '/usr', g + u) if plain else ('--overlay-src', u, '--overlay-src', d, '--ro-overlay', g + u)), '--ro-bind', '/etc', g + '/etc', '--ro-bind', st, g + '/argon',
       '--ro-bind', str(top/'tests/vm'/init), g + '/init']
 for l, t in (('bin', 'usr/bin'), ('sbin', 'usr/bin'), ('lib', 'usr/lib'), ('lib64', 'usr/lib')): bw += ['--symlink', t, f'{g}/{l}']
-for x in 'dev proc sys run tmp root home var out'.split(): bw += ['--dir', f'{g}/{x}']
+for x in 'dev proc sys run tmp root home var opt out'.split(): bw += ['--dir', f'{g}/{x}']
 bw += ['--die-with-parent', '--']
 fs = lambda tag, path: subprocess.Popen(bw + ['/usr/lib/virtiofsd', '--sandbox', 'none', '--socket-path', f'{sock}/{tag}', '--shared-dir', path, '--cache', 'auto'],
                                         stdout=open(out/f'virtiofsd-{tag}.log', 'w'), stderr=subprocess.STDOUT)

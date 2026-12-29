@@ -18,7 +18,7 @@
 | 1 | `scripts/fetch.sh` | gets the pinned upstream sources into `upstream/` |
 | 2 | `scripts/deps.sh` | gets the build tools, checks their signatures, unpacks them into `build/deps` |
 | 3 | `scripts/prepare.sh` | makes `build/src`: upstream with `patches/` on top |
-| 4 | `scripts/build.sh` | compiles everything, log in `build/ninja.log` |
+| 4 | `scripts/build.sh` | compiles everything, logs in `build/ninja.log` and `build/rust.log` |
 | 5 | `scripts/stage.sh` | adds icons, fonts and wallpapers, in `build/stage` |
 | 6 | `scripts/package.sh` | makes signed packages, in `build/packages` |
 | 7 | | checks the signatures |
