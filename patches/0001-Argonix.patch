@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Argonix <argonix@localhost>
-Date: Tue, 29 Dec 2026 04:10:41 +0000
+Date: Tue, 29 Dec 2026 04:20:41 +0000
 Subject: [PATCH] Argonix: PureDarwin's Argon desktop as native Linux programs
 
 ---
@@ -31,7 +31,7 @@ Subject: [PATCH] Argonix: PureDarwin's Argon desktop as native Linux programs
  linux/assistant/argonix-name.py               |   41 +
  linux/assistant/argonix-names.txt             | 4447 ++++++++++++++
  linux/assistant/argonix-programs.py           |  295 +
- linux/assistant/argonix-say.py                |  139 +
+ linux/assistant/argonix-say.py                |  138 +
  linux/assistant/argonix-tools.py              |  420 ++
  linux/assistant/argonix-voice.c               | 1482 +++++
  linux/assistant/sherpa-onnx.h                 | 5428 +++++++++++++++++
@@ -488,7 +488,7 @@ Subject: [PATCH] Argonix: PureDarwin's Argon desktop as native Linux programs
  src/Userspace/Argon/pddecor/main.m            |   75 +-
  src/Userspace/Argon/pdwm/pdwm.c               |  311 +-
  src/Userspace/CLI/Network/wifiutil/PDWiFiUI.m |   31 +
- 484 files changed, 72730 insertions(+), 2165 deletions(-)
+ 484 files changed, 72729 insertions(+), 2165 deletions(-)
  create mode 100644 linux/accounts/argon-polkit-agent.c
  create mode 100644 linux/accounts/pdaccounts-linux.c
  create mode 100755 linux/addons/argonix-addon
@@ -11885,10 +11885,10 @@ index 00000000..0e9afadd
 +def program(service, model, quick=True): return KINDS[service](service, model, quick)
 diff --git a/linux/assistant/argonix-say.py b/linux/assistant/argonix-say.py
 new file mode 100644
-index 00000000..a0723dec
+index 00000000..9a54eff5
 --- /dev/null
 +++ b/linux/assistant/argonix-say.py
-@@ -0,0 +1,139 @@
+@@ -0,0 +1,138 @@
 +# argonix-say.py - turns what the assistant writes into what its voice reads. Part of argonix-assistant, which loads it
 +# Copyright (c) 2026 The Argonix contributors, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 +#
@@ -11898,8 +11898,7 @@ index 00000000..a0723dec
 +import difflib, os, re
 +
 +# what no dictionary has, or has otherwise than people there say it
-+OWN = dict(l.split(' ', 1) for l in """
-+Yosemite joʊsˈɛmɪɾi|Tijuana tiːwˈɑːnə|Oaxaca wəhˈɑːkə|Sonora sənˈɔːɹə|Mojave moʊhˈɑːvi|
++OWN = dict(l.split(' ', 1) for l in """Yosemite joʊsˈɛmɪɾi|Tijuana tiːwˈɑːnə|Oaxaca wəhˈɑːkə|Sonora sənˈɔːɹə|Mojave moʊhˈɑːvi
 +Louisville lˈuːivˌɪl|Worcester wˈʊstɚ|Boise bˈɔɪsi|Spokane spoʊkˈæn|Puyallup pjuːˈæləp|Sequim skwˈɪm|Schuylkill skˈuːkəl|Natchitoches nˈækətɪʃ|Nguyen wˈɪn|Siobhan ʃɪvˈɔːn|Saoirse sˈɜːʃə|Jalapeño hˌɑːləpˈeɪnjoʊ|Jalapeno hˌɑːləpˈeɪnjoʊ
 +Oregon ˈɔːɹɪɡən|NVIDIA ɛnvˈɪdiə|Linux lˈɪnəks|Wayland wˈeɪlənd|nginx ˈɛndʒɪn ˈɛks|Qwen kwˈɛn|Gitea ɡɪtˈiː|Argonix ˈɑːɹɡənɪks|Ubuntu uːbˈuːntuː|Debian dˈɛbiən|SQLite ˈɛskjuːɛl lˈaɪt|PostgreSQL pˈoʊstɡɹɛs kjuː ˈɛl|sudo sˈuːduː|Kubernetes kˌuːbɚnˈɛɾiːz|Anthropic ænθɹˈɑːpɪk|Ryzen ɹˈaɪzən|ASUS eɪsˈuːs|Huawei wˈɑːweɪ|Xiaomi ʃˈaʊmiː""".replace('\n', '|').split('|'))
 +PHRASES = {'saint louis': 'sˈeɪnt lˈuːɪs', 'las cruces': 'lɑːs kɹˈuːsəs', 'des moines': 'dəmˈɔɪn', 'terre haute': 'tˌɛɹə hˈoʊt', 'baton rouge': 'bˌætən ɹˈuːʒ'}
