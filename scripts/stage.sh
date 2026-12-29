@@ -136,6 +136,7 @@ PL
 echo "staged: $(tr -cd '\0' < "$jobs" | wc -c) images, version $version"
 sed "s|@argonRoot@|\$(cd \"\$(dirname \"\$(readlink -f \"\$0\")\")/..\" \&\& pwd)|" "$src/linux/argon-session" > "$out/bin/argon-session"; chmod 755 "$out/bin/argon-session"
 sed "s|@argonRoot@|\"\$(cd \"\$(dirname \"\$(readlink -f \"\$0\")\")/..\" \&\& pwd)\"|" "$src/linux/login/argon-login" > "$out/bin/argon-login"; chmod 755 "$out/bin/argon-login"
+install -m755 "$src/linux/login/argon-display-wait" "$out/bin/"
 rm -f "$out"/bin/argonix-*.py   # some of an earlier build are Rust programs now
 install -m755 "$top"/build/rust/release/argonix-{archive,assistant,bridge,disk,share,update} "$out/bin/"
 install -m755 "$src/linux/update/argonix-update-check" "$src/linux/update/argonix-browser" "$src/linux/addons/argonix-addon" "$src/linux/installer/argonix-install" "$src/linux/timezone/argonix-timezone" "$src/linux/boot/argonix-snapshots" "$src/linux/mail/argonix-maild" "$src/linux/firewall/argonix-firewall" "$src/linux/remotelogin/argonix-remote-login" "$src/linux/graphics/argonix-graphics" "$out/bin/"

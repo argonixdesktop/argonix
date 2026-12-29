@@ -84,12 +84,16 @@ for tag in shares:
         if (sock/tag).exists(): break
         time.sleep(.05)
 gpu = f'virtio-gpu{"-gl" if gl else ""}-pci,max_outputs={outputs},xres={size[0]},yres={size[1]}' + (',blob=true,venus=true,hostmem=4G' if vulkan else '')
+# the firmware's picture first, as on a real computer, until udev brings the driver
+late = any(pathlib.Path(f).name == 'late-gpu' for f in files)
+if late: gpu = gpu.replace('virtio-gpu-pci', 'virtio-vga')
 if vga: gpu = f'VGA,vgamem_mb=64,xres={size[0]},yres={size[1]}'
 q = ['qemu-system-x86_64', '-enable-kvm', '-cpu', 'host', '-smp', processors or ('8' if window else '4'), '-m', '3G', '-nodefaults', '-no-reboot',
      '-object', 'memory-backend-memfd,id=mem,size=3G,share=on', '-machine', 'q35,memory-backend=mem',
      '-kernel', f'/usr/lib/modules/{os.uname().release}/vmlinuz', '-append', 'rootfstype=virtiofs root=root ro init=/init console=ttyS0 loglevel=4 panic=1'
      # displays after the first count as unplugged until a viewer opens them, so the guest is told they are there
      # the VM's log is a serial console, which Plymouth would take for the only screen
+     + (' vga=0x38f' if late else '')
      + (' quiet splash vt.global_cursor_default=0 plymouth.ignore-serial-consoles' if login else '')
      + ''.join(f' video=Virtual-{i}:{others or f"{size[0]}x{size[1]}"}e' for i in range(1 if window else 2, outputs + 1)),
      '-serial', f'file:{out}/serial.log', '-qmp', f'unix:{sock}/qmp,server=on,wait=off', '-device', gpu,

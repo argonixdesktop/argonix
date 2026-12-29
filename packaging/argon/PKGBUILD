@@ -97,6 +97,7 @@ package_argonix-login() {
     install -d "$r/System/Library/CoreServices" "$pkgdir/usr/share/plymouth/themes" "$pkgdir/usr/share/licenses"
     cp -dR --preserve=mode,timestamps "$s/System/Library/CoreServices/loginwindow.app" "$r/System/Library/CoreServices/"
     install -Dm755 "$s/bin/argon-login" "$r/bin/argon-login"
+    install -Dm755 "$s/bin/argon-display-wait" "$r/bin/argon-display-wait"
     cp -r "$s/share/plymouth/themes/argon" "$pkgdir/usr/share/plymouth/themes/"
     sed 's|@argonRoot@|/usr/lib/argonix|' "$s/share/argon/greetd.toml" | install -Dm644 /dev/stdin "$pkgdir/usr/share/argon/greetd.toml"
     install -Dm644 "$s/share/argon/plymouth-quit.conf" "$u/plymouth-quit.service.d/argon.conf"

@@ -26,7 +26,9 @@ mount('proc', '/proc'); mount('sysfs', '/sys')
 if not os.path.ismount('/dev'): mount('devtmpfs', '/dev')
 mount('tmpfs', '/run', data='mode=755'); mount('virtiofs', '/out', source='out')
 for d in ('/tmp', '/root', '/home', '/var'): mount('tmpfs', d, data='mode=1777' if d == '/tmp' else 'mode=755')
-os.system('modprobe -a overlay virtio_gpu virtio_input psmouse usbhid')
+# --file tests/vm/login-late/late-gpu: udev brings the graphics driver, and takes as many seconds for it as the file says
+late = open('/out/late-gpu').read().strip() if os.path.exists('/out/late-gpu') else None
+os.system('modprobe -a overlay virtio_input psmouse usbhid' + ('' if late else ' virtio_gpu'))
 for d in ('upper', 'work', 'etc'): os.makedirs('/run/vm/' + d)
 mount('overlay', '/usr', data='lowerdir=/usr,upperdir=/run/vm/upper,workdir=/run/vm/work')
 login = os.path.exists('/out/login')
@@ -84,6 +86,9 @@ write(E + 'gshadow', ''.join(f'{g.split(":")[0]}:!::{g.strip().split(":")[3]}\n'
 write(E + 'machine-id', '0123456789abcdef0123456789abcdef\n'); write(E + 'hostname', 'argon-vm\n'); write(E + 'fstab', '')
 os.makedirs(E + 'polkit-1/rules.d')
 if os.path.exists('/argon/share/argon/50-argonix-volumes.rules'): shutil.copy('/argon/share/argon/50-argonix-volumes.rules', E + 'polkit-1/rules.d/')
+if late:
+    write(E + 'modprobe.d/late-gpu.conf', 'blacklist virtio_gpu\n')
+    write(E + 'udev/rules.d/99-late-gpu.rules', f'ACTION=="add", SUBSYSTEM=="pci", ATTR{{vendor}}=="0x1af4", ATTR{{device}}=="0x1050", RUN+="/bin/sh -c \'sleep {late}; modprobe virtio_gpu\'"\n')
 write(E + 'systemd/journald.conf', '[Journal]\nStorage=volatile\nForwardToConsole=no\n')
 for u in ('getty@tty1.service', 'systemd-networkd.service', 'systemd-resolved.service', 'systemd-homed.service', 'systemd-vconsole-setup.service',
           'systemd-firstboot.service', 'ldconfig.service', 'systemd-hwdb-update.service', 'systemd-update-done.service', 'systemd-timesyncd.service'):
