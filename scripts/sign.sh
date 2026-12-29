@@ -2,12 +2,14 @@
 # Signs the packages in FOLDER that have no signature yet, and the repository argon in it if there is one.
 # usage: sign.sh FOLDER, or sign.sh keyring: only build/keyring, the public keys that go into the package argonix-keyring
 # The key is in ARGONIX_SIGNING, ~/argonix/signing if not said. It never goes into this repository or a package: whoever has
-# it can make updates that every Argonix takes. packaging/keyring holds the public half. Without it a key is made for this folder
+# it can make updates that every Argonix takes. Each computer that makes packages has a key of its own, packaging/keyring holds the
+# public halves of all. Without one of them a key is made for this folder
 set -euo pipefail
 top=$(cd "$(dirname "$0")/.." && pwd); [ "$1" = keyring ] || cd "$1"
 export GNUPGHOME=${ARGONIX_SIGNING:-$HOME/argonix/signing}
-key=$(cut -d: -f1 "$top/packaging/keyring/argonix-trusted"); ring=$top/build/keyring; mkdir -p "$ring"
-if gpg --list-secret-keys "$key" > /dev/null 2>&1; then
+key=; while IFS=: read -r k _; do ! gpg --list-secret-keys "$k" > /dev/null 2>&1 || { key=$k; break; }; done < "$top/packaging/keyring/argonix-trusted"
+ring=$top/build/keyring; mkdir -p "$ring"
+if [ -n "$key" ]; then
     cp "$top"/packaging/keyring/argonix{.gpg,-trusted} "$ring/"
 else
     # somebody else's build: a key of its own, in build/signing. The systems made from it trust it beside Argonix's

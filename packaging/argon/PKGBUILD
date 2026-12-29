@@ -121,7 +121,7 @@ package_argonix-release() {
 
 # the public key that Argonix's own packages are signed with, scripts/sign.sh
 package_argonix-keyring() {
-    pkgdesc='Key that packages of Argonix are checked with'
+    pkgdesc='Keys that packages of Argonix are checked with'
     depends=(pacman)
     install=argonix-keyring.install
     install -Dm644 -t "$pkgdir/usr/share/pacman/keyrings" "$ARGON_TOP"/build/keyring/argonix{.gpg,-trusted}
