@@ -42,8 +42,9 @@ w = out.append
 ACFLAGS = '-fobjc-runtime=gnustep-2.2 -fblocks -fno-objc-arc -fPIC -fno-omit-frame-pointer ' + os.environ.get('ARGON_OPT', '-O2 -gline-tables-only') + ' ' + (HARD := os.environ.get('ARGON_HARD', 
     # old code counts on what C leaves open, -O2 must not make use of that. The rest stops a mistake before it is made use of
     '-fwrapv -fno-strict-aliasing -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3 -fstack-protector-strong -fstack-clash-protection' + (' -fcf-protection' if os.uname().machine == 'x86_64' else '')))
-# CachyOS's own startup objects mark every program as one for x86_64_v3, those of Arch in build/crt (deps.sh) do not
-HARDLD = f'-B{B}/crt -Wl,-z,relro,-z,now,-z,noexecstack'
+# CachyOS's own startup objects mark every program as one for x86_64_v3, those of Arch in build/crt (deps.sh) do not.
+# The same goes for libgcc.a, its 128 bit division stopped older processors
+HARDLD = f'-B{B}/crt -L{B}/crt -Wl,-z,relro,-z,now,-z,noexecstack'
 DEFS = '-D__PUREDARWIN__=1 -DARGON_LIBOBJC2=1 -D_GNU_SOURCE'
 SYS = pc('--cflags', *'freetype2 fontconfig libpng libjpeg libtiff-4 wayland-client xkbcommon libxml-2.0 libffi egl gl'.split())
 fcinc = pc('--variable=includedir', 'fontconfig') + '/fontconfig'

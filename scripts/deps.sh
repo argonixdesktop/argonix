@@ -34,4 +34,7 @@ for u in "${urls[@]}"; do bsdtar -xf "$cache/${u##*/}" -C "$deps" --exclude='.*'
 # the startup objects every program gets, for all x86_64 processors: CachyOS has them for newer ones only
 u=$(pacman --config "$db/pacman.conf" --dbpath "$db" -Sp --print-format %l core/glibc | tail -1); fetch "$cache" "$u"
 mkdir -p "$top/build/crt"; bsdtar -xf "$cache/${u##*/}" -C "$top/build/crt" --strip-components 2 usr/lib/crt1.o usr/lib/Scrt1.o
+# and the compiler's own library, a few of its functions end up inside ours
+u=$(pacman --config "$db/pacman.conf" --dbpath "$db" -Sp --print-format %l core/gcc | tail -1); fetch "$cache" "$u"
+bsdtar -xf "$cache/${u##*/}" -C "$top/build/crt" --strip-components 5 'usr/lib/gcc/x86_64-pc-linux-gnu/*/libgcc.a' 'usr/lib/gcc/x86_64-pc-linux-gnu/*/libgcc_eh.a' 'usr/lib/gcc/x86_64-pc-linux-gnu/*/crtbegin*.o' 'usr/lib/gcc/x86_64-pc-linux-gnu/*/crtend*.o'
 echo "deps: ${#urls[@]} packages unpacked into $deps"
