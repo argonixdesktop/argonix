@@ -1,0 +1,41 @@
+#!/bin/bash
+# PID 1 of the test VM: devices, udev, a session bus, then Argon's own session as on real hardware.
+export PATH=/usr/bin HOME=/root LANG=C.UTF-8 TERM=linux
+# mount(8) is setuid and its owner is nobody in the shared tree, so it would lose root: call mount(2) instead
+python3 - <<'P' || exec /bin/bash -c 'echo "guest mounts failed"; sleep 2'
+import ctypes, os
+c = ctypes.CDLL(None, use_errno=True)
+def mount(kind, where, flags=0, source=None, data=None):
+    b = lambda v: v.encode() if v else None
+    if c.mount(b(source or kind), b(where), b(kind), ctypes.c_ulong(flags), b(data)):
+        raise OSError(ctypes.get_errno(), os.strerror(ctypes.get_errno()), where)
+mount('', '/', 32 | 4096 | 2 | 1)   # MS_REMOUNT | MS_BIND | MS_NOSUID | MS_RDONLY
+mount('proc', '/proc'); mount('sysfs', '/sys')
+if not os.path.ismount('/dev'): mount('devtmpfs', '/dev')
+os.makedirs('/dev/pts', exist_ok=True); os.makedirs('/dev/shm', exist_ok=True)
+mount('devpts', '/dev/pts'); mount('tmpfs', '/dev/shm')
+for d in ('/run', '/tmp', '/root', '/home', '/var'): mount('tmpfs', d, data='mode=1777' if d == '/tmp' else 'mode=755')
+mount('virtiofs', '/out', source='out')
+P
+exec > /out/guest.log 2>&1
+modprobe -a virtio_gpu virtio_input psmouse usbhid
+/usr/lib/systemd/systemd-udevd --daemon --resolve-names=never
+udevadm trigger --action=add; udevadm settle -t 10
+ip link set lo up; ls -l /dev/dri /dev/input
+# a test of something below the session brings its own script, run as root instead of the session
+if [ -f /out/root.sh ]; then timeout 50 bash /out/root.sh; echo "root script: $?"; sync; echo o > /proc/sysrq-trigger; sleep 5; fi
+# and one that needs something of root beside the session leaves it here
+[ -f /out/prepare.sh ] && bash /out/prepare.sh
+# the session runs as uid 1000 and gets its devices from seatd, nothing in it is root
+chmod 777 /out; mkdir -p /home/user /run/user/1000 /out/logs; chown 1000:1000 /home/user /run/user/1000 /out/logs; chmod 700 /run/user/1000
+seatd -g video -l error & sleep .3
+export HOME=/home/user CFFIXED_USER_HOME=/home/user XDG_RUNTIME_DIR=/run/user/1000 ARGON_ROOT=/argon ARGON_LOG_DIR=/out/logs SHELL=/bin/bash
+cd $HOME; echo "PS1='$ '" > .bashrc
+[ -f /out/env ] && . /out/env
+# a second GPU of QEMU's has no GL of its own, Mesa draws for it in software and needs its card node to
+[ -e /dev/dri/card1 ] && chmod a+rw /dev/dri/card1
+# pictures of a session drawn by the GPU: run.py leaves NAME.want, grim answers with NAME.png
+setpriv --reuid 1000 --regid 1000 --clear-groups sh -c 'while sleep .1; do for w in /out/*.want; do [ -f "$w" ] || continue
+  . $XDG_RUNTIME_DIR/argon/display; export WAYLAND_DISPLAY; n=${w%.want}; rm -f "$w"; grim -c "$n.tmp" && mv "$n.tmp" "$n.png"; done; done' &
+setpriv --reuid 1000 --regid 1000 --groups "$(getent group video | cut -d: -f3)" dbus-run-session -- /bin/sh ${SESSION:-/argon/bin/argon-session}
+echo "session ended: $?"; dmesg | grep -iE 'segfault|oops|drm.*error' ; sync; echo o > /proc/sysrq-trigger; sleep 5

@@ -1,0 +1,129 @@
+#!/usr/bin/python3
+# PID 1 of the test VM when it boots systemd: a writable /etc with two test people and nobody of the host's, root's own
+# copies of the setuid programs, then systemd with logind, polkit and AccountsService as on an installed system.
+# Argon runs in a login session on tty1, or with /out/login greetd shows its login screen there. /out/root.sh runs beside it as root.
+import ctypes, os, shutil, stat
+c = ctypes.CDLL(None, use_errno=True)
+crypt = ctypes.CDLL('libcrypt.so.2'); crypt.crypt.restype = ctypes.c_char_p
+def mount(kind, where, flags=0, source=None, data=None):
+    b = lambda v: v.encode() if v else None
+    if c.mount(b(source or kind), b(where), b(kind), ctypes.c_ulong(flags), b(data)):
+        raise OSError(ctypes.get_errno(), os.strerror(ctypes.get_errno()), where)
+def write(path, text, mode=0o644):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, 'w') as f: f.write(text)
+    os.chmod(path, mode)
+# the share answers for the host's user: root here may read no more than that, whatever access(2) says
+def readable(p):
+    try:
+        if os.path.isdir(p): os.listdir(p)
+        else: open(p, 'rb').close()
+        return True
+    except OSError: return False
+os.environ['PATH'] = '/usr/bin'
+mount('', '/', 32 | 4096 | 1)
+mount('proc', '/proc'); mount('sysfs', '/sys')
+if not os.path.ismount('/dev'): mount('devtmpfs', '/dev')
+mount('tmpfs', '/run', data='mode=755'); mount('virtiofs', '/out', source='out')
+for d in ('/tmp', '/root', '/home', '/var'): mount('tmpfs', d, data='mode=1777' if d == '/tmp' else 'mode=755')
+os.system('modprobe -a overlay virtio_gpu virtio_input psmouse usbhid')
+for d in ('upper', 'work', 'etc'): os.makedirs('/run/vm/' + d)
+mount('overlay', '/usr', data='lowerdir=/usr,upperdir=/run/vm/upper,workdir=/run/vm/work')
+login = os.path.exists('/out/login')
+if login:
+    # this computer may have Argonix installed: the stage is tested here, not that
+    for p in ('/usr/lib/argonix', '/usr/share/plymouth/themes/argon', '/usr/lib/systemd/system/greetd.service.d', '/usr/lib/systemd/system/plymouth-quit.service.d'):
+        if os.path.isdir(p): mount('tmpfs', p, data='mode=755')
+    # the startup picture from here on, as an installed system's initramfs shows it
+    shutil.copytree('/argon/share/plymouth/themes/argon', '/usr/share/plymouth/themes/argon', dirs_exist_ok=True)
+    write('/run/vm/plymouthd.conf', '[Daemon]\nTheme=argon\nShowDelay=0\n')
+    mount('', '/etc/plymouth/plymouthd.conf', 4096, source='/run/vm/plymouthd.conf')
+    os.makedirs('/dev/pts', exist_ok=True); mount('devpts', '/dev/pts')
+    os.makedirs('/run/plymouth')
+    os.system('/usr/lib/systemd/systemd-udevd --daemon; udevadm trigger --action=add -s drm -s graphics -s tty -s input; udevadm settle -t 3; '
+              'plymouthd --mode=boot --pid-file=/run/plymouth/pid --attach-to-session; plymouth show-splash; udevadm control --exit')
+# the shared tree's files belong to nobody: a setuid program has to be root's again
+for p in ('bin/passwd', 'bin/unix_chkpwd', 'bin/su', 'bin/pkexec', 'bin/mount', 'bin/umount', 'lib/polkit-1/polkit-agent-helper-1'):
+    p = '/usr/' + p
+    if os.path.exists(p) and readable(p):
+        mode = os.stat(p).st_mode
+        os.chown(p, 0, 0); os.chmod(p, stat.S_IMODE(mode))
+def skip(path, names): return [n for n in names if not os.path.islink(p := os.path.join(path, n)) and not (stat.S_ISREG(m := os.lstat(p).st_mode) or stat.S_ISDIR(m)) or not (os.path.islink(p) or readable(p))]
+for n in os.listdir('/etc'):
+    s, d = '/etc/' + n, '/run/vm/etc/' + n
+    # what this computer mounts, starts, joins and calls itself stays out
+    if n in ('fstab', 'crypttab', 'systemd', 'shadow', 'gshadow', 'machine-id', 'NetworkManager', 'polkit-1', 'hostname', 'sudoers', 'subuid', 'subgid'): continue
+    if os.path.islink(s): os.symlink(os.readlink(s), d)
+    elif os.path.isdir(s) and readable(s): shutil.copytree(s, d, symlinks=True, ignore=skip, ignore_dangling_symlinks=True)
+    elif readable(s): shutil.copy(s, d)
+E = '/run/vm/etc/'
+people = [l.split(':') for l in open('/etc/passwd').read().split('\n') if l]
+people = [p for p in people if int(p[2]) < 1000 or p[0] == 'nobody']
+named = {p[0] for p in people}
+secret = lambda s: crypt.crypt(s.encode(), b'$6$argontest$').decode() if s else ''
+greeter = [['greeter', 'x', '961', '961', 'Login screen', '/', '/bin/bash']]
+people = [p for p in people if p[0] != 'greeter' and p[2] != '961'] + greeter
+tests = [('tester', 1000, 'Test Person', 'first-pass'), ('other', 1001, 'Other Person', 'other-pass')]
+# --file tests/vm/login/nopass: one person, without a password
+if os.path.exists('/out/nopass'): tests = [('tester', 1000, 'Test Person', '')]
+write(E + 'passwd', ''.join(':'.join(p) + '\n' for p in people) + ''.join(f'{n}:x:{u}:{u}:{r}:/home/{n}:/bin/bash\n' for n, u, r, _ in tests))
+write(E + 'shadow', ''.join(f'{p[0]}:!:20000::::::\n' for p in people) + ''.join(f'{n}:{secret(w)}:20000:0:99999:7:::\n' for n, _, _, w in tests), 0o600)
+groups = []
+for l in open('/etc/group').read().split('\n'):
+    if not l: continue
+    n, x, g, m = l.split(':')
+    if int(g) >= 1000 and n != 'nobody': continue
+    m = [u for u in m.split(',') if u in named]
+    if n == 'greeter' or g == '961': continue
+    if n in ('wheel', 'video'): m.append('tester')
+    if n == 'video': m.append('greeter')
+    groups.append(f'{n}:{x}:{g}:{",".join(m)}\n')
+groups.append('greeter:x:961:\n')
+write(E + 'group', ''.join(groups) + ''.join(f'{n}:x:{u}:\n' for n, u, _, _ in tests))
+write(E + 'gshadow', ''.join(f'{g.split(":")[0]}:!::{g.strip().split(":")[3]}\n' for g in groups) + ''.join(f'{n}:!::\n' for n, *_ in tests), 0o600)
+write(E + 'machine-id', '0123456789abcdef0123456789abcdef\n'); write(E + 'hostname', 'argon-vm\n'); write(E + 'fstab', '')
+os.makedirs(E + 'polkit-1/rules.d')
+if os.path.exists('/argon/share/argon/50-argonix-volumes.rules'): shutil.copy('/argon/share/argon/50-argonix-volumes.rules', E + 'polkit-1/rules.d/')
+write(E + 'systemd/journald.conf', '[Journal]\nStorage=volatile\nForwardToConsole=no\n')
+for u in ('getty@tty1.service', 'systemd-networkd.service', 'systemd-resolved.service', 'systemd-homed.service', 'systemd-vconsole-setup.service',
+          'systemd-firstboot.service', 'ldconfig.service', 'systemd-hwdb-update.service', 'systemd-update-done.service', 'systemd-timesyncd.service'):
+    os.makedirs(E + 'systemd/system', exist_ok=True); os.symlink('/dev/null', E + 'systemd/system/' + u)
+run = '. /out/env; export ARGON_ROOT=/argon ARGON_LOG_DIR=/out/logs SHELL=/bin/bash'
+write(E + 'systemd/system/argon-vm.service', f'''[Unit]
+After=systemd-user-sessions.service systemd-logind.service dbus.socket
+Wants=systemd-logind.service
+[Service]
+User=tester
+PAMName=login
+WorkingDirectory=~
+TTYPath=/dev/tty1
+StandardInput=tty-force
+Environment=XDG_SESSION_TYPE=wayland XDG_SESSION_CLASS=user XDG_SEAT=seat0 XDG_VTNR=1 LANG=C.UTF-8 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus
+ExecStart=/bin/sh -c '{run}; exec /argon/bin/argon-session > /out/guest.log 2>&1'
+''')
+write(E + 'systemd/system/argon-shots.service', '[Service]\nUser=' + ('root' if login else 'tester') + '''
+ExecStart=/bin/sh -c 'while sleep .1; do for w in /out/*.want; do [ -f "$w" ] || continue; d=$(ls -t /run/user/*/argon/display | head -1); . $d; export WAYLAND_DISPLAY XDG_RUNTIME_DIR=$${d%%/argon/display}; n=$${w%%.want}; rm -f "$w"; timeout 3 grim -c "$n.tmp" && mv "$n.tmp" "$n.png"; done; done'
+''')
+write(E + 'systemd/system/argon-root.service', '[Service]\nStandardOutput=append:/out/root.log\nStandardError=append:/out/root.log\nExecStart=/bin/bash /out/root.sh\n')
+if login:
+    # what the package will install, from linux/login
+    root = lambda t: open('/argon/share/argon/' + t).read().replace('@argonRoot@', '/argon')
+    write(E + 'greetd/config.toml', root('greetd.toml').replace('/argon/bin/argon-login', "sh -c '. /out/env; ARGON_LOG_DIR=/tmp/login-logs exec /argon/bin/argon-login'"))
+    write(E + 'pam.d/greetd', '#%PAM-1.0\nauth required pam_securetty.so\nauth requisite pam_nologin.so\n' + ''.join(f'{k} include system-local-login\n' for k in ('auth', 'account', 'session')))
+    write(E + 'systemd/system/plymouth-quit.service.d/argon.conf', root('plymouth-quit.conf'))
+    write(E + 'systemd/system/plymouth-quit-wait.service.d/argon.conf', root('plymouth-quit-wait.conf'))
+    write(E + 'systemd/system/argon-screen-hold.service', root('argon-screen-hold.service'))
+    shutil.copy('/run/vm/plymouthd.conf', E + 'plymouth/plymouthd.conf')
+    # the share takes files from tester only, so the login screen logs elsewhere
+    write(E + 'environment', open(E + 'environment').read() + 'ARGON_LOG_DIR=/out/logs\n' + open('/out/env').read().replace('export ', ''))
+    os.makedirs('/var/lib/argon-login'); os.chown('/var/lib/argon-login', 961, 961)
+    os.makedirs('/var/lib/argonix-look'); os.chmod('/var/lib/argonix-look', 0o1777)
+w = E + 'systemd/system/multi-user.target.wants/'; os.makedirs(w)
+for u in ('greetd' if login else 'argon-vm', 'argon-shots') + (('argon-root',) if os.path.exists('/out/root.sh') else ()): os.symlink(f'/usr/lib/systemd/system/{u}.service' if u == 'greetd' else f'../{u}.service', f'{w}{u}.service')
+mount('', '/etc', 4096, source='/run/vm/etc')
+os.makedirs('/run/faillock', exist_ok=True)
+os.makedirs('/out/logs', exist_ok=True); os.chmod('/out', 0o777); os.chmod('/out/logs', 0o777)
+for n, u, *_ in tests:
+    os.makedirs(f'/home/{n}'); write(f'/home/{n}/.bashrc', "PS1='$ '\n"); os.chmod(f'/home/{n}', 0o700)
+    for p in (f'/home/{n}', f'/home/{n}/.bashrc'): os.chown(p, u, u)
+os.execv('/usr/lib/systemd/systemd', ['/usr/lib/systemd/systemd'])

@@ -1,0 +1,19 @@
+Argonix is made of parts with licences of their own.
+
+What was written for Argonix, unless a file says otherwise, may be used under the
+Mozilla Public License 2.0 or the BSD 2-Clause License, whichever you prefer
+(SPDX: MPL-2.0 OR BSD-2-Clause). Both texts are in LICENSES/.
+
+patches/ changes the source of PureDarwin and of projects inside it. Each changed
+file keeps the licence stated in that file. PureDarwin's NOTICE, which
+scripts/prepare.sh puts into build/src, says which part comes from where.
+
+    PureDarwin, Argon      MPL-2.0 OR BSD-2-Clause, some files APSL-2.0
+    neuswc, neuwld         MIT
+    lzfse                  BSD-3-Clause
+    libobjc2               MIT
+    Limine                 BSD-2-Clause
+    Inter (font)           OFL-1.1
+
+An image also holds packages of CachyOS and Arch Linux, under their own licences.
+They are in /usr/share/licenses of every system, and in Settings > About > Licences.

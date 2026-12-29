@@ -1,0 +1,166 @@
+# The desktop, from what scripts/build.sh and scripts/stage.sh made. Run by scripts/package.sh, which sets ARGON_TOP and ARGON_VERSION
+pkgbase=argonix
+pkgname=(argonix argonix-login argonix-release argonix-boot argonix-installer argonix-keyring)
+pkgver=${ARGON_VERSION:?run scripts/package.sh}
+pkgrel=1
+arch=(x86_64)
+url='https://github.com/argonixdesktop/argonix'
+license=('MPL-2.0 OR BSD-2-Clause' MIT APSL-2.0 custom)
+options=(!debug strip)
+
+package_argonix() {
+    pkgdesc='The Argonix desktop: Argon of PureDarwin, on Linux'
+    depends=(glibc libstdc++ libgcc bash coreutils dbus fontconfig freetype2 harfbuzz fribidi icu libjpeg-turbo libpng libtiff libxml2
+             libffi libglvnd mesa libdrm libinput libxkbcommon libpulse pam pixman polkit systemd-libs systemd wayland
+             libdispatch seatd libvterm glib2 libxcb xcb-util-wm accountsservice hicolor-icon-theme xdg-utils xdg-desktop-portal desktop-file-utils libxcrypt grim python libarchive curl pipewire-audio wpewebkit nftables udisks2 avahi smbclient cifs-utils acl espeak-ng openssh)
+    optdepends=('argonix-login: the login screen and startup picture'
+                'xorg-xwayland: X11 programs'
+                'git: updates of Argonix from a git server'
+                'networkmanager: Wi-Fi and networks'
+                'pipewire-pulse: sound'
+                'power-profiles-daemon: power modes'
+                'upower: battery'
+                'bluez: Bluetooth')
+    backup=(etc/ssh/sshd_config.d/20-argonix.conf)
+    local s=$ARGON_TOP/build/stage r=$pkgdir/usr/lib/argonix f
+    install -d "$r/bin" "$r/lib" "$pkgdir/usr/bin"
+    cp -dR --preserve=mode,timestamps "$s"/{Applications,System,Library,etc} "$r/"
+    # the login screen goes with the other package
+    rm -rf "$r/System/Library/CoreServices/loginwindow.app" "$r/Applications/Install Argonix.app"
+    for f in argonix-addon argonix-assistant argonix-bridge argonix-browser argonix-disk argonix-firewall argonix-graphics argonix-maild argonix-mic argonix-mail-notify argonix-mailview argonix-remote-login argonix-share argonix-timezone argonix-update argonix-update-check argonix-update-notify argonix-voice argonix-volumes argon-fans argon-displays argon-gpu argon-polkit-agent argon-session neuswc; do install -m755 "$s/bin/$f" "$r/bin/"; done
+    install -m644 "$s"/bin/argonix-*.py "$s"/bin/argonix-name{.bin,s.txt} "$r/bin/"
+    # AppKit looks for its key bindings and pictures in the framework beside its library
+    cp -dR --preserve=mode,timestamps "$s"/lib/*.so* "$s"/lib/*.framework "$s/lib/argonix-mic.conf" "$r/lib/"
+    local l=$ARGON_TOP/build/src/linux
+    install -Dm644 "$l/fans/argon-fans.service" "$pkgdir/usr/lib/systemd/system/argon-fans.service"
+    install -Dm755 "$l/power/argon-power" "$r/bin/argon-power"
+    install -Dm644 "$l/power/argon-power.service" "$pkgdir/usr/lib/systemd/system/argon-power.service"
+    install -Dm644 "$l/power/90-argon-power.rules" "$pkgdir/usr/lib/udev/rules.d/90-argon-power.rules"
+    install -Dm644 "$l/power/20-argonix.conf" "$pkgdir/etc/security/limits.d/20-argonix.conf"
+    install -d "$pkgdir/usr/lib/systemd/system/graphical.target.wants"
+    ln -s ../argon-power.service "$pkgdir/usr/lib/systemd/system/graphical.target.wants/argon-power.service"
+    install -Dm644 -t "$pkgdir/usr/lib/systemd/system" "$l"/timezone/argonix-timezone.{service,timer}
+    install -Dm644 "$l/firewall/argonix-firewall.service" "$pkgdir/usr/lib/systemd/system/argonix-firewall.service"
+    install -d "$pkgdir/usr/lib/systemd/system/sysinit.target.wants"
+    ln -s ../argonix-firewall.service "$pkgdir/usr/lib/systemd/system/sysinit.target.wants/argonix-firewall.service"
+    # the server is off until Settings turns it on. Who may reach it
+    install -Dm644 "$l/remotelogin/20-argonix.conf" "$pkgdir/etc/ssh/sshd_config.d/20-argonix.conf"
+    install -Dm644 "$l/remotelogin/sshd-argonix.conf" "$pkgdir/usr/lib/systemd/system/sshd.service.d/argonix.conf"
+    # its file is only there after a change of the GPU the display hangs on
+    install -Dm644 "$l/graphics/argonix-graphics.service" "$pkgdir/usr/lib/systemd/system/argonix-graphics.service"
+    install -d "$pkgdir/usr/lib/systemd/system/multi-user.target.wants"
+    ln -s ../argonix-graphics.service "$pkgdir/usr/lib/systemd/system/multi-user.target.wants/argonix-graphics.service"
+    # hears which computers share files. Asked for by name it starts too, but Finder only listens
+    install -d "$pkgdir/usr/lib/systemd/system/multi-user.target.wants"
+    ln -s ../avahi-daemon.service "$pkgdir/usr/lib/systemd/system/multi-user.target.wants/avahi-daemon.service"
+    install -d "$pkgdir/usr/lib/systemd/system/timers.target.wants"
+    ln -s ../argonix-timezone.timer "$pkgdir/usr/lib/systemd/system/timers.target.wants/argonix-timezone.timer"
+    install -Dm644 -t "$pkgdir/usr/lib/systemd/system" "$l"/update/argonix-update.{service,timer}
+    ln -s ../argonix-update.timer "$pkgdir/usr/lib/systemd/system/timers.target.wants/argonix-update.timer"
+    install -Dm644 "$l/update/argonix-browser.service" "$pkgdir/usr/lib/systemd/system/argonix-browser.service"
+    ln -s ../argonix-browser.service "$pkgdir/usr/lib/systemd/system/multi-user.target.wants/argonix-browser.service"
+    install -Dm644 "$l/fans/org.argonix.policy" "$pkgdir/usr/share/polkit-1/actions/org.argonix.policy"
+    install -Dm644 "$l/volumes/50-argonix-volumes.rules" "$pkgdir/usr/share/polkit-1/rules.d/50-argonix-volumes.rules"
+    for f in "$l"/addons/*/about; do install -Dm644 "$f" "$pkgdir/usr/share/argonix/addons/$(basename "$(dirname "$f")")/about"; done
+    ln -s ../lib/argonix/bin/argonix-addon "$pkgdir/usr/bin/argonix-addon"
+    ln -s argonix-maild "$r/bin/argonix-mail"; ln -s ../lib/argonix/bin/argonix-mail "$pkgdir/usr/bin/argonix-mail"
+    for f in session gpu displays; do ln -s "../lib/argonix/bin/argon-$f" "$pkgdir/usr/bin/argonix-$f"; done
+    local config=$ARGON_TOP/packaging/argon
+    install -Dm644 "$config/argonix-finder.desktop" "$pkgdir/usr/share/applications/argonix-finder.desktop"
+    install -Dm644 "$config/argonix-mail.desktop" "$pkgdir/usr/share/applications/argonix-mail.desktop"
+    install -Dm644 "$config/argonix-calendar.desktop" "$pkgdir/usr/share/applications/argonix-calendar.desktop"
+    install -Dm644 "$config/argonix-get-browser.desktop" "$pkgdir/usr/share/applications/argonix-get-browser.desktop"
+    install -d "$pkgdir/usr/share/icons/hicolor/256x256/apps"; rsvg-convert -w 256 -o "$pkgdir/usr/share/icons/hicolor/256x256/apps/argonix-get-browser.png" "$config/argonix-get-browser.svg"
+    install -Dm644 "$config/argonix-mimeapps.list" "$pkgdir/usr/share/applications/argonix-mimeapps.list"
+    install -Dm644 "$config/argonix.portal" "$pkgdir/usr/share/xdg-desktop-portal/portals/argonix.portal"
+    install -Dm644 "$config/argonix-portals.conf" "$pkgdir/usr/share/xdg-desktop-portal/argonix-portals.conf"
+    install -Dm644 "$ARGON_TOP/packaging/argon/argonix.desktop" "$pkgdir/usr/share/wayland-sessions/argonix.desktop"
+    install -Dm644 "$ARGON_TOP/icons/argonix-symbol-black.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/argonix.svg"
+    install -Dm644 -t "$pkgdir/usr/share/licenses/argonix" "$ARGON_TOP"/build/src/{NOTICE,APPLE_LICENSE.txt,PUREDARWIN_LICENSE.txt}
+    [ ! -d "$ARGON_TOP/build/src/LICENSES" ] || cp -r "$ARGON_TOP/build/src/LICENSES" "$pkgdir/usr/share/licenses/argonix/"
+    chmod -R u=rwX,go=rX "$r"
+}
+
+package_argonix-login() {
+    pkgdesc='Login screen and startup picture of the Argonix desktop'
+    depends=("argonix=$pkgver" greetd plymouth)
+    local s=$ARGON_TOP/build/stage r=$pkgdir/usr/lib/argonix u=$pkgdir/usr/lib/systemd/system
+    install -d "$r/System/Library/CoreServices" "$pkgdir/usr/share/plymouth/themes" "$pkgdir/usr/share/licenses"
+    cp -dR --preserve=mode,timestamps "$s/System/Library/CoreServices/loginwindow.app" "$r/System/Library/CoreServices/"
+    install -Dm755 "$s/bin/argon-login" "$r/bin/argon-login"
+    cp -r "$s/share/plymouth/themes/argon" "$pkgdir/usr/share/plymouth/themes/"
+    sed 's|@argonRoot@|/usr/lib/argonix|' "$s/share/argon/greetd.toml" | install -Dm644 /dev/stdin "$pkgdir/usr/share/argon/greetd.toml"
+    install -Dm644 "$s/share/argon/plymouth-quit.conf" "$u/plymouth-quit.service.d/argon.conf"
+    install -Dm644 "$s/share/argon/plymouth-quit-wait.conf" "$u/plymouth-quit-wait.service.d/argon.conf"
+    sed 's|@argonRoot@|/usr/lib/argonix|' "$s/share/argon/argon-screen-hold.service" | install -Dm644 /dev/stdin "$u/argon-screen-hold.service"
+    install -Dm755 "$s/bin/argon-screen-hold" "$r/bin/argon-screen-hold"
+    # after 90-mkinitcpio-install, which only looks at kernels and its own files
+    install -Dm644 "$ARGON_TOP/packaging/argon/argonix-startup-picture.hook" "$pkgdir/usr/share/libalpm/hooks/91-argonix-startup-picture.hook"
+    # greetd's own settings stay as they are, this takes effect where greetd is the login chosen
+    printf '[Service]\nExecStart=\nExecStart=/usr/bin/greetd --config /usr/share/argon/greetd.toml\n# argon-session passes it on to the compositor and Force Quit only\nOOMScoreAdjust=-600\n' |
+        install -Dm644 /dev/stdin "$u/greetd.service.d/argon.conf"
+    # the second is for each person's background, which their lock screen leaves there
+    printf '%s\n' 'd /var/lib/argon-login 0750 greeter greeter -' 'd /var/lib/argonix-look 1777 root root -' | install -Dm644 /dev/stdin "$pkgdir/usr/lib/tmpfiles.d/argon-login.conf"
+    ln -s argonix "$pkgdir/usr/share/licenses/argonix-login"
+    chmod -R u=rwX,go=rX "$r"
+}
+
+# for the distribution only: its name, kept when the package filesystem brings its own back
+package_argonix-release() {
+    pkgdesc='Name of the Argonix distribution'
+    depends=(fastfetch argonix-keyring)
+    local l=$ARGON_TOP/build/src/linux/greeting
+    install -Dm644 -t "$pkgdir/usr/share/argonix" "$l/logo.txt" "$l/fastfetch.jsonc"
+    install -Dm644 -t "$pkgdir/usr/share/fish/vendor_functions.d" "$l/fish_greeting.fish"
+    # kernel addresses are for administrators, and nobody is led into a file somebody else put into /tmp
+    printf '%s\n' 'kernel.kptr_restrict = 1' 'fs.protected_regular = 2' 'fs.protected_fifos = 2' | install -Dm644 /dev/stdin "$pkgdir/usr/lib/sysctl.d/60-argonix.conf"
+    install -Dm644 "$ARGON_TOP/packaging/argon/os-release" "$pkgdir/usr/share/argonix-release/os-release"
+    install -Dm644 "$ARGON_TOP/packaging/argon/argonix-release.hook" "$pkgdir/usr/share/libalpm/hooks/argonix-release.hook"
+}
+
+# the public key that Argonix's own packages are signed with, scripts/sign.sh
+package_argonix-keyring() {
+    pkgdesc='Key that packages of Argonix are checked with'
+    depends=(pacman)
+    install=argonix-keyring.install
+    install -Dm644 -t "$pkgdir/usr/share/pacman/keyrings" "$ARGON_TOP"/build/keyring/argonix{.gpg,-trusted}
+}
+
+# Limine with the startup picker, and snapshots. Changes nothing until "argonix-snapshots setup"
+package_argonix-boot() {
+    pkgdesc='Startup picker and snapshots of the Argonix system'
+    depends=(bash btrfs-progs coreutils cryptsetup efibootmgr findutils mkinitcpio util-linux)
+    license=('MPL-2.0 OR BSD-2-Clause' BSD-2-Clause)
+    local l=$ARGON_TOP/build/src/linux/boot s=$ARGON_TOP/build/stage/share/boot
+    install -Dm755 "$l/argonix-snapshots" "$pkgdir/usr/lib/argonix/bin/argonix-snapshots"
+    install -d "$pkgdir/usr/bin"; ln -s ../lib/argonix/bin/argonix-snapshots "$pkgdir/usr/bin/argonix-snapshots"
+    install -Dm644 -t "$pkgdir/usr/share/argonix/boot" "$s/argonix.efi" "$s/startup.bin"
+    install -Dm644 "$s/LIMINE-LICENSE" "$pkgdir/usr/share/licenses/argonix-boot/LIMINE-LICENSE"
+    install -Dm644 -t "$pkgdir/usr/share/libalpm/hooks" "$l"/*.hook
+    install -Dm644 "$l/initcpio-hook" "$pkgdir/usr/lib/initcpio/hooks/argonix_snapshot"
+    install -Dm644 "$l/initcpio-install" "$pkgdir/usr/lib/initcpio/install/argonix_snapshot"
+    install -Dm755 "$l/argonix-gpu-later" "$pkgdir/usr/share/argonix/boot/argonix-gpu-later"
+    install -Dm644 "$l/81-argonix-gpu-later.rules" "$pkgdir/usr/share/argonix/boot/81-argonix-gpu-later.rules"
+    # the password of an encrypted disk
+    install -Dm644 "$l/../disk/unlock-hook" "$pkgdir/usr/lib/initcpio/hooks/argonix_unlock"
+    install -Dm644 "$l/../disk/unlock-install" "$pkgdir/usr/lib/initcpio/install/argonix_unlock"
+    install -Dm755 "$l/../disk/unlock-try" "$pkgdir/usr/share/argonix/boot/unlock-try"
+}
+
+# for the live image only, the installer takes it off the system it makes
+package_argonix-installer() {
+    pkgdesc='Puts the running live system of Argonix onto a disk'
+    depends=("argonix=$pkgver" arch-install-scripts "argonix-boot=$pkgver" btrfs-progs dosfstools e2fsprogs ntfsprogs parted polkit mkinitcpio)
+    local s=$ARGON_TOP/build/stage r=$pkgdir/usr/lib/argonix l=$ARGON_TOP/build/src/linux
+    install -d "$r/Applications" "$pkgdir/usr/share/licenses"
+    cp -dR --preserve=mode,timestamps "$s/Applications/Install Argonix.app" "$r/Applications/"
+    install -Dm755 "$s/bin/argonix-install" "$r/bin/argonix-install"
+    install -Dm644 "$l/installer/org.argonix.install.policy" "$pkgdir/usr/share/polkit-1/actions/org.argonix.install.policy"
+    install -Dm644 "$l/installer/49-argonix-live.rules" "$pkgdir/usr/share/polkit-1/rules.d/49-argonix-live.rules"
+    install -Dm644 "$l/installer/argonix-live-addons.service" "$pkgdir/usr/lib/systemd/system/argonix-live-addons.service"
+    install -Dm644 "$l/installer/argonix-keyring.service" "$pkgdir/usr/lib/systemd/system/argonix-keyring.service"
+    install -Dm644 "$l/live/hook" "$pkgdir/usr/lib/initcpio/hooks/argonix_stick"
+    install -Dm644 "$l/live/install" "$pkgdir/usr/lib/initcpio/install/argonix_stick"
+    ln -s argonix "$pkgdir/usr/share/licenses/argonix-installer"
+    chmod -R u=rwX,go=rX "$r"
+}

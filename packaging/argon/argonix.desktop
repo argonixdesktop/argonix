@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=Argonix
+Comment=The Argonix desktop
+Exec=/usr/bin/argonix-session
+Type=Application
+DesktopNames=Argonix

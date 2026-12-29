@@ -1,0 +1,8 @@
+NAME="Argonix"
+PRETTY_NAME="Argonix"
+ID=argonix
+ID_LIKE="cachyos arch"
+BUILD_ID=rolling
+HOME_URL="https://github.com/argonixdesktop/argonix"
+ANSI_COLOR="38;2;23;147;209"
+LOGO=argonix

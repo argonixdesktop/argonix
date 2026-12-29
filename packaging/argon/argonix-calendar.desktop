@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Calendar
+NoDisplay=true
+Exec=/usr/lib/argonix/bin/argonix-mail calendar %u
+Icon=/usr/lib/argonix/Applications/Calendar.app/Contents/Resources/AppIcon.png
+MimeType=text/calendar;x-scheme-handler/webcal;x-scheme-handler/webcals;

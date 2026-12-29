@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Get a Browser
+Name[de]=Browser holen
+NoDisplay=true
+Exec=/usr/lib/argonix/Applications/Settings.app/Contents/MacOS/Settings
+Icon=argonix-get-browser

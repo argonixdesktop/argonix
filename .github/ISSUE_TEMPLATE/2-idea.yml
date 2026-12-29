@@ -1,0 +1,19 @@
+name: An idea
+description: Something Argonix should do, or do better.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: want
+    attributes:
+      label: What would you like to do?
+      description: Start with what you want to get done, the best way there can follow.
+    validations:
+      required: true
+  - type: textarea
+    id: now
+    attributes:
+      label: How do you do it today?
+  - type: textarea
+    id: like
+    attributes:
+      label: Has another system solved it well?

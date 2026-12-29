@@ -1,0 +1,42 @@
+name: How it runs on my computer
+description: Tell others whether Argonix works on your model, good news too.
+labels: [hardware]
+body:
+  - type: input
+    id: model
+    attributes:
+      label: Computer
+      placeholder: iMac 27-inch, mid 2011
+    validations:
+      required: true
+  - type: input
+    id: parts
+    attributes:
+      label: Processor, graphics and memory
+      placeholder: Core i5-2400, Radeon HD 6770M, 8 GB
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Settings > About
+    validations:
+      required: true
+  - type: checkboxes
+    id: works
+    attributes:
+      label: What works?
+      options:
+        - label: Starts from the USB stick
+        - label: Installs and starts from the disk
+        - label: Picture and brightness
+        - label: Sound and microphone
+        - label: Wi-Fi
+        - label: Bluetooth
+        - label: Sleep and waking up
+        - label: Touchpad or touchscreen
+  - type: textarea
+    id: notes
+    attributes:
+      label: What does not, and anything worth knowing

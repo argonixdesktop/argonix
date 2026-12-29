@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Mail
+NoDisplay=true
+Exec=/usr/lib/argonix/bin/argonix-mail write %u
+Icon=/usr/lib/argonix/Applications/Mail.app/Contents/Resources/AppIcon.png
+MimeType=x-scheme-handler/mailto;

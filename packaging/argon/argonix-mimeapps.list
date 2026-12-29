@@ -1,0 +1,6 @@
+[Default Applications]
+inode/directory=argonix-finder.desktop;
+x-scheme-handler/mailto=argonix-mail.desktop;
+text/calendar=argonix-calendar.desktop;
+x-scheme-handler/webcal=argonix-calendar.desktop;
+x-scheme-handler/webcals=argonix-calendar.desktop;
