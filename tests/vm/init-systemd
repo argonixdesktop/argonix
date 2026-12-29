@@ -38,7 +38,7 @@ if login:
         if os.path.isdir(p): mount('tmpfs', p, data='mode=755')
     # the startup picture from here on, as an installed system's initramfs shows it
     shutil.copytree('/argon/share/plymouth/themes/argon', '/usr/share/plymouth/themes/argon', dirs_exist_ok=True)
-    write('/run/vm/plymouthd.conf', '[Daemon]\nTheme=argon\nShowDelay=0\n')
+    write('/run/vm/plymouthd.conf', '[Daemon]\nTheme=argon\nShowDelay=0\nUseSimpledrm=1\n')
     mount('', '/etc/plymouth/plymouthd.conf', 4096, source='/run/vm/plymouthd.conf')
     os.makedirs('/dev/pts', exist_ok=True); mount('devpts', '/dev/pts')
     os.makedirs('/run/plymouth')

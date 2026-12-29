@@ -61,6 +61,12 @@ for n in black white; do r -w 400 -h 400 --keep-aspect-ratio "$top/icons/argonix
 plymouth=$out/share/plymouth/themes/argon; mkdir -p "$plymouth" "$out/share/argon"
 cp "$src"/linux/login/plymouth/argon.* "$plymouth/"; cp "$src"/linux/login/plymouth-quit.conf "$src"/linux/login/plymouth-quit-wait.conf "$src"/linux/login/argon-screen-hold.service "$src"/linux/login/greetd.toml "$src"/linux/volumes/50-argonix-volumes.rules "$out/share/argon/"
 r -w 512 -h 512 --keep-aspect-ratio "$white" -o "$plymouth/logo.png"
+# its outline as it draws itself, both halves at once. 215 is the way around one
+halves=$(sed -n 's/.* d="\([^"]*\)".*/\1/p' "$white")
+for n in {1..40}; do
+    echo "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><path d=\"$halves\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.3\" stroke-linejoin=\"round\" stroke-dasharray=\"$((215 * n / 40)) 1000\"/></svg>" > "$tmp/draw-$n.svg"
+    r -w 320 -h 320 "$tmp/draw-$n.svg" -o "$plymouth/draw-$n.png"
+done
 echo '<svg xmlns="http://www.w3.org/2000/svg" width="960" height="24"><rect width="960" height="24" rx="12" fill="#fff"/></svg>' > "$tmp/bar.svg"
 r "$tmp/bar.svg" -o "$plymouth/bar.png"
 # where the password of an encrypted disk goes, linux/disk. Two of its texts are twice as wide as the field
