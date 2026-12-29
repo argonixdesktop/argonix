@@ -36,6 +36,7 @@ package_argonix() {
     install -Dm755 "$l/power/argon-power" "$r/bin/argon-power"
     install -Dm644 "$l/power/argon-power.service" "$pkgdir/usr/lib/systemd/system/argon-power.service"
     install -Dm644 "$l/power/90-argon-power.rules" "$pkgdir/usr/lib/udev/rules.d/90-argon-power.rules"
+    install -Dm755 "$l/power/argonix-8723de.shutdown" "$pkgdir/usr/lib/systemd/system-shutdown/argonix-8723de.shutdown"
     install -Dm644 "$l/power/20-argonix.conf" "$pkgdir/etc/security/limits.d/20-argonix.conf"
     install -d "$pkgdir/usr/lib/systemd/system/graphical.target.wants"
     ln -s ../argon-power.service "$pkgdir/usr/lib/systemd/system/graphical.target.wants/argon-power.service"

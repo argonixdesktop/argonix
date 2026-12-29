@@ -1,0 +1,476 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Argonix <argonix@localhost>
+Date: Tue, 29 Dec 2026 12:43:19 -0600
+Subject: [PATCH 6/6] Every program stops losing memory as it draws, and a
+ restart frees the RTL8723DE
+
+Foundation: +alloc of the classes CF stands behind gives one shared placeholder, each [[NSMutableArray alloc] init] lost 32 bytes.
+The strings of NSStringFromClass and the like and what UTF8String converts go with the autorelease pool.
+Onyx2D: the path of a gradient is freed. AppKit: a new window title no longer copies and archives the whole menu for nobody.
+Terminal: a title change does not free the command it was opened with.
+Compositor: a crash in a program's request is contained before the frame walk of the log, which could crash itself.
+Power: the drivers of the RTL8723DE go out at the very end of a shutdown, its Wi-Fi did not come up after a restart.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ linux/power/argonix-8723de.shutdown           | 15 ++++++++
+ src/Frameworks/AppKit/NSApplication.m         | 11 ++----
+ .../Foundation/Collections.subproj/NSArray.m  |  8 ++++-
+ .../Collections.subproj/NSDictionary.m        |  8 ++++-
+ .../Foundation/Collections.subproj/NSSet.m    |  8 ++++-
+ .../Foundation/Date.subproj/NSDate.m          |  9 +++--
+ .../Runtime.subproj/NSObjCRuntime.m           |  5 +--
+ .../Runtime.subproj/NSPlaceholder.h           | 35 ++++++++++++++++++
+ .../String.subproj/NSAttributedString.m       |  9 ++++-
+ .../Foundation/String.subproj/NSCFString.m    |  9 +++--
+ .../Foundation/String.subproj/NSString.m      |  8 ++++-
+ src/Frameworks/Onyx2D/O2Context_builtin.m     |  1 +
+ src/Userspace/Argon/Terminal/TerminalView.m   |  1 -
+ src/Userspace/Argon/pdwm/pdwm.c               | 36 +++++++++----------
+ 14 files changed, 124 insertions(+), 39 deletions(-)
+ create mode 100755 linux/power/argonix-8723de.shutdown
+ create mode 100644 src/Frameworks/Foundation/Runtime.subproj/NSPlaceholder.h
+
+diff --git a/linux/power/argonix-8723de.shutdown b/linux/power/argonix-8723de.shutdown
+new file mode 100755
+index 00000000..f5d0851f
+--- /dev/null
++++ b/linux/power/argonix-8723de.shutdown
+@@ -0,0 +1,15 @@
++#!/bin/sh
++# The RTL8723DE has Wi-Fi and Bluetooth on one chip. The kernel leaves its Bluetooth half running over a restart, and then the
++# Wi-Fi half does not power on until the computer was really off. Taking both drivers out resets the chip.
++# systemd-shutdown runs this last, after bluetoothd and NetworkManager have ended, so nothing holds the drivers
++# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
++grep -qsix 0x10ec:0xd723 <<X || exit 0
++$(for d in /sys/bus/pci/devices/*; do echo "$(cat "$d/vendor"):$(cat "$d/device")"; done 2>/dev/null)
++X
++# Bluetooth first. rmmod and not modprobe, which finds nothing any more once an update has replaced the running kernel's files
++for m in btusb rtw88_8723de; do
++    [ -d "/sys/module/$m" ] || continue
++    if timeout 10 /usr/bin/rmmod "$m"; then r=out; else r='still in'; fi
++    echo "argonix: RTL8723DE, $m is $r" > /dev/kmsg
++done 2>/dev/null
++exit 0
+diff --git a/src/Frameworks/AppKit/NSApplication.m b/src/Frameworks/AppKit/NSApplication.m
+index 68b0d91c..243e4573 100644
+--- a/src/Frameworks/AppKit/NSApplication.m
++++ b/src/Frameworks/AppKit/NSApplication.m
+@@ -1701,7 +1701,9 @@ static NSMenu *_plainMenu(NSMenu *menu) {
+ }
+ 
+ -(void)sendMenusToWindowServer {
+-    if(_mainMenu == nil)
++    // the window server runs in this process and takes no menus, so none are copied and archived: a terminal's
++    // title changes many times a second. The menu bar gets them through _publishMainMenu
++    if(_mainMenu == nil || _wsSvcPort == MACH_PORT_NULL)
+         return;
+ 
+     NSMenu *menuCopy = [_plainMenu(_mainMenu) retain];
+@@ -1724,13 +1726,6 @@ static NSMenu *_plainMenu(NSMenu *menu) {
+         return;
+     }
+ 
+-    if(_wsSvcPort == MACH_PORT_NULL) {
+-        /* The window server runs in this process; there is no menu transport
+-         * and nothing to render a menu bar yet. */
+-        [menuCopy release];
+-        return;
+-    }
+-
+     Message msg = {0};
+     msg.header.msgh_remote_port = _wsSvcPort;
+     msg.header.msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_COPY_SEND, 0, 0, 0);
+diff --git a/src/Frameworks/Foundation/Collections.subproj/NSArray.m b/src/Frameworks/Foundation/Collections.subproj/NSArray.m
+index 8b6bdce9..5fba2d23 100644
+--- a/src/Frameworks/Foundation/Collections.subproj/NSArray.m
++++ b/src/Frameworks/Foundation/Collections.subproj/NSArray.m
+@@ -25,6 +25,7 @@
+ #include <objc/runtime.h>
+ #include <stdarg.h>
+ #include <stdlib.h>
++#import "../Runtime.subproj/NSPlaceholder.h"
+ 
+ // a class constructor hands back an autoreleased object, CF creates are owned and may be NULL
+ static inline id __NSAutoreleaseCF(CFTypeRef cf) {
+@@ -105,10 +106,13 @@ extern Boolean _CFIsObjC(CFTypeID typeID, void *obj);
+ 
+ // a subclass that is not a CFArray (Swift's bridged arrays, NSConstantArray): the abstract methods work through its primitives
+ // the cluster's own classes are not: an +alloc'd NSMutableArray is a placeholder whose -init returns a CFArray
++NS_PLACEHOLDER(NSArray)
++NS_PLACEHOLDER(NSMutableArray)
++
+ static inline BOOL __NSArrayIsForeign(id array) {
+     Class cls = object_getClass(array);
+ 
+-    if (cls == [NSArray class] || cls == [NSMutableArray class])
++    if (cls == [NSArray class] || cls == [NSMutableArray class] || NS_IS_PLACEHOLDER(cls, NSArray, NSMutableArray))
+         return NO;
+     return _CFIsObjC(CFArrayGetTypeID(), (void *)array) ? YES : NO;
+ }
+@@ -159,6 +163,8 @@ static void __NSArrayAbstract(id self, SEL _cmd) {
+ 
+ @implementation NSArray
+ 
++NS_PLACEHOLDER_ALLOC(NSArray, NSMutableArray)
++
+ /* See the note in NSDictionary.m: bridged onto CF, so +new/-init must produce a
+  * real CF object rather than NSObject's plain allocation. */
+ + (instancetype)new {
+diff --git a/src/Frameworks/Foundation/Collections.subproj/NSDictionary.m b/src/Frameworks/Foundation/Collections.subproj/NSDictionary.m
+index 86a38e8a..6a7bca0a 100644
+--- a/src/Frameworks/Foundation/Collections.subproj/NSDictionary.m
++++ b/src/Frameworks/Foundation/Collections.subproj/NSDictionary.m
+@@ -28,6 +28,7 @@
+ #include <stdlib.h>
+ #include <unistd.h>
+ #include <sys/param.h>
++#import "../Runtime.subproj/NSPlaceholder.h"
+ 
+ // a class constructor hands back an autoreleased object, CF creates are owned and may be NULL
+ static inline id __NSAutoreleaseCF(CFTypeRef cf) {
+@@ -177,10 +178,13 @@ extern Boolean _CFIsObjC(CFTypeID typeID, void *obj);
+ 
+ // a subclass that is not a CFDictionary (Swift's bridged dictionaries, NSConstantDictionary): the abstract methods work through its primitives
+ // the cluster's own classes are not: an +alloc'd NSMutableDictionary is a placeholder whose -init returns a CFDictionary
++NS_PLACEHOLDER(NSDictionary)
++NS_PLACEHOLDER(NSMutableDictionary)
++
+ static inline BOOL __NSDictionaryIsForeign(id dictionary) {
+     Class cls = object_getClass(dictionary);
+ 
+-    if (cls == [NSDictionary class] || cls == [NSMutableDictionary class])
++    if (cls == [NSDictionary class] || cls == [NSMutableDictionary class] || NS_IS_PLACEHOLDER(cls, NSDictionary, NSMutableDictionary))
+         return NO;
+     return _CFIsObjC(CFDictionaryGetTypeID(), (void *)dictionary) ? YES : NO;
+ }
+@@ -201,6 +205,8 @@ static void __NSDictionaryAbstract(id self, SEL _cmd) {
+ 
+ @implementation NSDictionary
+ 
++NS_PLACEHOLDER_ALLOC(NSDictionary, NSMutableDictionary)
++
+ /* These classes are bridged onto CF, so an instance has to be a CF object.
+  * NSObject's +new/-init would hand back a plain ObjC allocation, and the first
+  * CFDictionaryGetValue() on it crashes. */
+diff --git a/src/Frameworks/Foundation/Collections.subproj/NSSet.m b/src/Frameworks/Foundation/Collections.subproj/NSSet.m
+index 21f8093a..34f1917c 100644
+--- a/src/Frameworks/Foundation/Collections.subproj/NSSet.m
++++ b/src/Frameworks/Foundation/Collections.subproj/NSSet.m
+@@ -17,6 +17,7 @@
+ #include <stdlib.h>
+ #include <objc/runtime.h>
+ #import <Foundation/NSException.h>
++#import "../Runtime.subproj/NSPlaceholder.h"
+ 
+ extern int __CFConstantStringClassReference[];
+ 
+@@ -72,10 +73,13 @@ extern Boolean _CFIsObjC(CFTypeID typeID, void *obj);
+ 
+ // a subclass that is not a CFSet (Swift's bridged sets, NSCountedSet): the abstract methods work through its primitives
+ // the cluster's own classes are not: an +alloc'd NSMutableSet is a placeholder whose -init returns a CFSet
++NS_PLACEHOLDER(NSSet)
++NS_PLACEHOLDER(NSMutableSet)
++
+ static inline BOOL __NSSetIsForeign(id set) {
+     Class cls = object_getClass(set);
+ 
+-    if (cls == [NSSet class] || cls == [NSMutableSet class])
++    if (cls == [NSSet class] || cls == [NSMutableSet class] || NS_IS_PLACEHOLDER(cls, NSSet, NSMutableSet))
+         return NO;
+     return _CFIsObjC(CFSetGetTypeID(), (void *)set) ? YES : NO;
+ }
+@@ -96,6 +100,8 @@ static void __NSSetAbstract(id self, SEL _cmd) {
+ 
+ @implementation NSSet
+ 
++NS_PLACEHOLDER_ALLOC(NSSet, NSMutableSet)
++
+ + (instancetype)new {
+     // a subclass outside the cluster gets a real instance of itself
+     if (self != [NSSet class])
+diff --git a/src/Frameworks/Foundation/Date.subproj/NSDate.m b/src/Frameworks/Foundation/Date.subproj/NSDate.m
+index e005a4cc..c1e61aa9 100644
+--- a/src/Frameworks/Foundation/Date.subproj/NSDate.m
++++ b/src/Frameworks/Foundation/Date.subproj/NSDate.m
+@@ -15,14 +15,19 @@
+ #include <time.h>
+ #include <CoreFoundation/CFDate.h>
+ #include <CoreFoundation/ForFoundationOnly.h>
++#import "../Runtime.subproj/NSPlaceholder.h"
+ 
+ extern Boolean _CFIsObjC(CFTypeID typeID, void *obj);
+ 
++NS_PLACEHOLDER(NSDate)
++
+ /* NSDate and CFDate share the same epoch - 2001-01-01 00:00:00 GMT - so the
+  * reference-date interval passes through untouched. Only the 1970 accessors
+  * need the offset. */
+ @implementation NSDate
+ 
++NS_PLACEHOLDER_ALLOC(NSDate, NSDate)
++
+ /* Immutable and with no mutable counterpart, so a copy is the object itself.
+  * Without this -copy raised "unrecognized selector". */
+ - (id)copyWithZone:(NSZone *)zone {
+@@ -31,14 +36,14 @@ extern Boolean _CFIsObjC(CFTypeID typeID, void *obj);
+ 
+ // the instance +alloc made is not a CFDate, so these hand back a real one. Subclasses keep theirs
+ - (instancetype)initWithTimeIntervalSinceReferenceDate:(NSTimeInterval)seconds {
+-    if (_CFIsObjC(CFDateGetTypeID(), (void *)self))
++    if (object_getClass(self) != [__NSPlaceholder_NSDate class] && _CFIsObjC(CFDateGetTypeID(), (void *)self))
+         return [super init];
+     return (id)CFDateCreate(kCFAllocatorDefault, (CFAbsoluteTime)seconds);
+ }
+ 
+ // subclasses such as NSCalendarDate call this from their own initializers
+ - (instancetype)init {
+-    if (_CFIsObjC(CFDateGetTypeID(), (void *)self))
++    if (object_getClass(self) != [__NSPlaceholder_NSDate class] && _CFIsObjC(CFDateGetTypeID(), (void *)self))
+         return [super init];
+     return (id)CFDateCreate(kCFAllocatorDefault, CFAbsoluteTimeGetCurrent());
+ }
+diff --git a/src/Frameworks/Foundation/Runtime.subproj/NSObjCRuntime.m b/src/Frameworks/Foundation/Runtime.subproj/NSObjCRuntime.m
+index f22ea9d1..358a9ed1 100644
+--- a/src/Frameworks/Foundation/Runtime.subproj/NSObjCRuntime.m
++++ b/src/Frameworks/Foundation/Runtime.subproj/NSObjCRuntime.m
+@@ -15,8 +15,9 @@ static NSString *_stringFromCString(const char *cString) {
+     if (cString == NULL) {
+         return nil;
+     }
+-    return (NSString *)CFStringCreateWithCString(kCFAllocatorDefault, cString,
+-                                                 kCFStringEncodingUTF8);
++    // the callers of NSStringFromClass and the like do not own the result
++    return [(NSString *)CFStringCreateWithCString(kCFAllocatorDefault, cString,
++                                                  kCFStringEncodingUTF8) autorelease];
+ }
+ 
+ /* CFStringGetCStringPtr can refuse, so go through a bounded copy. */
+diff --git a/src/Frameworks/Foundation/Runtime.subproj/NSPlaceholder.h b/src/Frameworks/Foundation/Runtime.subproj/NSPlaceholder.h
+new file mode 100644
+index 00000000..6dba0ba7
+--- /dev/null
++++ b/src/Frameworks/Foundation/Runtime.subproj/NSPlaceholder.h
+@@ -0,0 +1,35 @@
++// NSPlaceholder.h - what +alloc gives for a class whose -init returns a CF object
++// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0
++
++// The -init of a bridged class returns another object than the one +alloc made, which nothing then frees: each
++// [[NSMutableArray alloc] init] lost 16 bytes. So +alloc gives one object per class that is never freed, as Apple's do.
++// Callers from other languages release the result of +alloc and that of -init, so its count does not change
++#include <dispatch/dispatch.h>
++#include <objc/runtime.h>
++
++#define NS_PLACEHOLDER(CLASS) \
++@interface __NSPlaceholder_##CLASS : CLASS \
++@end \
++@implementation __NSPlaceholder_##CLASS \
++- (id)retain { return self; } \
++- (oneway void)release {} \
++- (id)autorelease { return self; } \
++- (NSUInteger)retainCount { return NSUIntegerMax; } \
++@end
++
++// +allocWithZone: of a class PLAIN with the mutable subclass CHANGING, other subclasses get an instance of their own
++#define NS_PLACEHOLDER_ALLOC(PLAIN, CHANGING) \
+++ (instancetype)allocWithZone:(NSZone *)zone { \
++    static id plain, changing; \
++    static dispatch_once_t once; \
++    if (self != [PLAIN class] && self != [CHANGING class]) \
++        return [super allocWithZone:zone]; \
++    dispatch_once(&once, ^{ \
++        plain = NSAllocateObject([__NSPlaceholder_##PLAIN class], 0, NULL); \
++        changing = NSAllocateObject([__NSPlaceholder_##CHANGING class], 0, NULL); \
++    }); \
++    return self == [PLAIN class] ? plain : changing; \
++}
++
++#define NS_IS_PLACEHOLDER(CLS, PLAIN, CHANGING) \
++    ((CLS) == [__NSPlaceholder_##PLAIN class] || (CLS) == [__NSPlaceholder_##CHANGING class])
+diff --git a/src/Frameworks/Foundation/String.subproj/NSAttributedString.m b/src/Frameworks/Foundation/String.subproj/NSAttributedString.m
+index bc57227d..100830c3 100644
+--- a/src/Frameworks/Foundation/String.subproj/NSAttributedString.m
++++ b/src/Frameworks/Foundation/String.subproj/NSAttributedString.m
+@@ -15,6 +15,7 @@
+ #include <CoreFoundation/CFAttributedString.h>
+ #include <CoreFoundation/ForFoundationOnly.h>
+ #include <objc/runtime.h>
++#import "../Runtime.subproj/NSPlaceholder.h"
+ 
+ extern void __NSCheckRange(id self, SEL cmd, NSRange range, NSUInteger length) __attribute__((visibility("hidden")));
+ 
+@@ -32,6 +33,9 @@ static inline CFRange NSToCFRange(NSRange range) {
+ @interface __NSCFAttributedString : NSMutableAttributedString
+ @end
+ 
++NS_PLACEHOLDER(NSAttributedString)
++NS_PLACEHOLDER(NSMutableAttributedString)
++
+ static inline BOOL isCFInstance(id object) {
+     return object_getClass(object) == [__NSCFAttributedString class];
+ }
+@@ -45,11 +49,14 @@ static inline void CFToNSRange(CFRange cf, NSRangePointer out) {
+ 
+ @implementation NSAttributedString
+ 
++NS_PLACEHOLDER_ALLOC(NSAttributedString, NSMutableAttributedString)
++
+ // a plain alloc/init is an empty string, a subclass with its own storage keeps its own init
+ - (instancetype)init {
+     Class c = object_getClass(self);
+ 
+-    if (c == [NSAttributedString class] || c == [NSMutableAttributedString class])
++    if (c == [NSAttributedString class] || c == [NSMutableAttributedString class] ||
++        NS_IS_PLACEHOLDER(c, NSAttributedString, NSMutableAttributedString))
+         return [self initWithString:@"" attributes:nil];
+     return [super init];
+ }
+diff --git a/src/Frameworks/Foundation/String.subproj/NSCFString.m b/src/Frameworks/Foundation/String.subproj/NSCFString.m
+index 058486d6..94bccc0f 100644
+--- a/src/Frameworks/Foundation/String.subproj/NSCFString.m
++++ b/src/Frameworks/Foundation/String.subproj/NSCFString.m
+@@ -9,6 +9,7 @@
+ 
+ #import "NSCFString.h"
+ #import <Foundation/NSArray.h>
++#import <Foundation/NSData.h>
+ #import <Foundation/NSException.h>
+ #include <stdarg.h>
+ #include <stdlib.h>
+@@ -235,11 +236,13 @@ extern int __CFConstantStringClassReference[];
+ 
+     CFIndex length = CFStringGetLength((CFStringRef)self);
+     CFIndex maxSize = CFStringGetMaximumSizeForEncoding(length, kCFStringEncodingUTF8) + 1;
+-    char *buffer = (char *)CFAllocatorAllocate(CFGetAllocator((CFStringRef)self), maxSize, 0);
+-    if (!CFStringGetCString((CFStringRef)self, buffer, maxSize, kCFStringEncodingUTF8)) {
+-        CFAllocatorDeallocate(CFGetAllocator((CFStringRef)self), buffer);
++    char *buffer = malloc(maxSize);
++    if (buffer == NULL || !CFStringGetCString((CFStringRef)self, buffer, maxSize, kCFStringEncodingUTF8)) {
++        free(buffer);
+         return NULL;
+     }
++    // the caller does not free the result, it goes with the autorelease pool
++    [[[NSData alloc] initWithBytesNoCopy:buffer length:maxSize freeWhenDone:YES] autorelease];
+     return buffer;
+ }
+ 
+diff --git a/src/Frameworks/Foundation/String.subproj/NSString.m b/src/Frameworks/Foundation/String.subproj/NSString.m
+index d6be37d1..f52a151b 100644
+--- a/src/Frameworks/Foundation/String.subproj/NSString.m
++++ b/src/Frameworks/Foundation/String.subproj/NSString.m
+@@ -20,6 +20,7 @@
+ #include <objc/runtime.h>
+ #include <stdarg.h>
+ #include <stdlib.h>
++#import "../Runtime.subproj/NSPlaceholder.h"
+ 
+ // a class constructor hands back an autoreleased object, CF creates are owned and may be NULL
+ static inline id __NSAutoreleaseCF(CFTypeRef cf) {
+@@ -77,10 +78,13 @@ extern Boolean _CFIsObjC(CFTypeID typeID, void *obj);
+ 
+ // a subclass that is not a CFString (Swift's string storage): the abstract methods work through its primitives
+ // the cluster's own classes are not: an +alloc'd NSMutableString is a placeholder whose -init returns a CFString
++NS_PLACEHOLDER(NSString)
++NS_PLACEHOLDER(NSMutableString)
++
+ static inline BOOL __NSStringIsForeign(id string) {
+     Class cls = object_getClass(string);
+ 
+-    if (cls == [NSString class] || cls == [NSMutableString class])
++    if (cls == [NSString class] || cls == [NSMutableString class] || NS_IS_PLACEHOLDER(cls, NSString, NSMutableString))
+         return NO;
+     return _CFIsObjC(CFStringGetTypeID(), (void *)string) ? YES : NO;
+ }
+@@ -104,6 +108,8 @@ __attribute__((visibility("hidden"))) CFMutableStringRef __NSStringCreateCFCopy(
+ 
+ @implementation NSString
+ 
++NS_PLACEHOLDER_ALLOC(NSString, NSMutableString)
++
+ - (NSUInteger)length {
+     __NSStringAbstract(self, _cmd);
+     return 0;
+diff --git a/src/Frameworks/Onyx2D/O2Context_builtin.m b/src/Frameworks/Onyx2D/O2Context_builtin.m
+index 6135b002..355ca23f 100644
+--- a/src/Frameworks/Onyx2D/O2Context_builtin.m
++++ b/src/Frameworks/Onyx2D/O2Context_builtin.m
+@@ -1392,6 +1392,7 @@ static O2GlyphCacheEntry *cachedGlyph(FT_Face face,FT_F26Dot6 size,FT_F26Dot6 si
+     case O2ClipStateTypeOneRectOnePath:;
+      VGPath *vgPath=[[VGPath alloc] initWithKGPath:O2ClipStateOnePath(clipState)];
+      VGPathFill(vgPath,O2AffineTransformIdentity,self);
++     [vgPath release];
+      break;
+     
+     default:
+diff --git a/src/Userspace/Argon/Terminal/TerminalView.m b/src/Userspace/Argon/Terminal/TerminalView.m
+index 56fbbdf7..24f04da1 100644
+--- a/src/Userspace/Argon/Terminal/TerminalView.m
++++ b/src/Userspace/Argon/Terminal/TerminalView.m
+@@ -955,7 +955,6 @@ static VTermModifier modifiersForEvent(NSEvent *event)
+             NSString *title = [[NSString alloc] initWithData:_title encoding:NSUTF8StringEncoding];
+             if (title != nil) {
+                 [_titleString release];
+-                [_command release];
+                 _titleString = [title retain];
+                 if (_delegate != nil)
+                     [_delegate terminalViewTitleChanged:self];
+diff --git a/src/Userspace/Argon/pdwm/pdwm.c b/src/Userspace/Argon/pdwm/pdwm.c
+index 147029f5..2aa981eb 100644
+--- a/src/Userspace/Argon/pdwm/pdwm.c
++++ b/src/Userspace/Argon/pdwm/pdwm.c
+@@ -454,13 +454,30 @@ crashed(int sig, siginfo_t *info, void *context)
+ #endif
+ 
+ 	fprintf(stderr, "neuswc: signal %d at %p, pc %p\n", sig, info->si_addr, pc);
+-	// before the frame walk, which can fault itself in code built without frame pointers
+ 	if (pc != NULL && dladdr(pc, &at) && at.dli_fname != NULL)
+ 		fprintf(stderr, "  in %s + %#lx\n", at.dli_fname, (long)((char *)pc - (char *)at.dli_fbase));
+ 	for (int i = 0; i < count; i++)
+ 		if (dladdr(frames[i], &at) && at.dli_fname != NULL)
+ 			fprintf(stderr, "  bt%-2d %s + %#lx %s\n", i, at.dli_fname, (long)((char *)frames[i] - (char *)at.dli_fbase), at.dli_sname ? at.dli_sname : "");
+ 	fflush(stderr);
++	// what saves the desktop comes before the frame walk, which can fault itself in code built without frame pointers
++	bool requested, rescued = sig != SIGABRT && containable(frames, count, &requested);
++
++	if (rescued) {
++		struct timespec now;
++
++		clock_gettime(CLOCK_MONOTONIC, &now);
++		last_rescue = now.tv_sec;
++		rescue_ready = 0;
++		nested = 0;
++		siglongjmp(rescue, 1);
++	}
++	// the others may come back to the next compositor, the one that caused it may not
++	if (sig != SIGABRT && requested && serving) {
++		wl_client_get_credentials(serving, &culprit, NULL, NULL);
++		if (culprit > 1 && culprit != getpid())
++			kill(culprit, SIGTERM);
++	}
+ 	// the handler runs on its own stack, so walk the crashed thread's frame pointers
+ #if defined(__APPLE__) && defined(__x86_64__)
+ 	void **fp = (void **)uc->uc_mcontext->__ss.__rbp;
+@@ -489,23 +506,6 @@ crashed(int sig, siginfo_t *info, void *context)
+ 			fprintf(stderr, "  %2d %p\n", i, frames[i]);
+ 	}
+ 	fflush(stderr);
+-	bool requested, rescued = sig != SIGABRT && containable(frames, count, &requested);
+-
+-	if (rescued) {
+-		struct timespec now;
+-
+-		clock_gettime(CLOCK_MONOTONIC, &now);
+-		last_rescue = now.tv_sec;
+-		rescue_ready = 0;
+-		nested = 0;
+-		siglongjmp(rescue, 1);
+-	}
+-	// the others may come back to the next compositor, the one that caused it may not
+-	if (sig != SIGABRT && requested && serving) {
+-		wl_client_get_credentials(serving, &culprit, NULL, NULL);
+-		if (culprit > 1 && culprit != getpid())
+-			kill(culprit, SIGTERM);
+-	}
+ 	signal(sig, SIG_DFL);
+ 	raise(sig);
+ }
