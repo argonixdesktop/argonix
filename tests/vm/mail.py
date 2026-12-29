@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Mail in the VM with a provider on this computer: mail.py DOVECOT_ROOT OUTDIR [--dark] [--size WxH] [--blank] [--new SECONDS] STEPS...
+"""Mail in the VM with a provider on this computer: mail.py DOVECOT_ROOT OUTDIR [--dark] [--wall NAME] [--size WxH] [--blank] [--new SECONDS] STEPS...
 --blank: no account yet. --new: another message arrives so many seconds after the start. STEPS as for run.py"""
 import argparse, os, pathlib, shutil, subprocess, sys, threading, time
 from email.message import EmailMessage
 here = pathlib.Path(__file__).resolve().parent; sys.path.insert(0, str(here.parent/'mail'))
 from server import Provider, PASSWORD
-a = argparse.ArgumentParser(); a.add_argument('root'); a.add_argument('out'); a.add_argument('--dark', action='store_true'); a.add_argument('--size', default='1280x800')
+a = argparse.ArgumentParser(); a.add_argument('root'); a.add_argument('out'); a.add_argument('--dark', action='store_true'); a.add_argument('--wall', help='a wallpaper by its name'); a.add_argument('--size', default='1280x800')
 a.add_argument('--blank', action='store_true'); a.add_argument('--ports', default='0,0', help='IMAP,SMTP'); a.add_argument('--new', type=float); a.add_argument('--file', action='append', default=[]); a.add_argument('steps', nargs='+'); o = a.parse_args()
 work = pathlib.Path(o.out + '-server').resolve(); shutil.rmtree(work, ignore_errors=True); me = 'jo@mail.test'
 p = Provider(o.root, work, *map(int, o.ports.split(','))); now = time.time(); ids = 0
@@ -53,6 +53,7 @@ extra = []
 if o.dark:
     (work/'dark.sh').write_text('while [ ! -d /home/tester ]; do sleep .1; done\nmkdir -p /home/tester/.config; python3 -I -c "import plistlib; plistlib.dump({\'AppleInterfaceStyle\':\'Dark\'},open(\'/home/tester/.config/.GlobalPreferences.plist\',\'wb\'))"; chown -R tester: /home/tester/.config\n')
     root.write_text((work/'dark.sh').read_text() + root.read_text())
+if o.wall: root.write_text(f'while [ ! -d /home/tester ]; do sleep .1; done\nmkdir -p /home/tester/.config; python3 -I -c "import plistlib; plistlib.dump({{\'DesktopPicture\':\'{o.wall}\'}},open(\'/home/tester/.config/org.puredarwin.Dock.plist\',\'wb\'))"; chown -R tester: /home/tester/.config\n' + root.read_text())
 def later():
     time.sleep(o.new); global now; now = time.time(); mail('The train is late', 'I am at the station at 18:40, not before.\n\nTom', 'Tom Okafor <tom@example.org>', 0, seen=False)
 if o.new: threading.Thread(target=later, daemon=True).start()

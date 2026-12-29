@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Calendar in the VM with two CalDAV accounts on this computer: calendar.py OUTDIR [--dark] [--size WxH] [--blank] [--file F] STEPS...
+"""Calendar in the VM with two CalDAV accounts on this computer: calendar.py OUTDIR [--dark] [--wall NAME] [--size WxH] [--blank] [--file F] STEPS...
 STEPS as for run.py. /out/more.sh, when given, runs in the guest once Calendar is open. What the servers hold at the end is printed"""
 import argparse, datetime as dt, pathlib, shutil, subprocess, sys
 here = pathlib.Path(__file__).resolve().parent; sys.path.insert(0, str(here.parent/'calendar'))
 from server import Server, Calendar, event, PASSWORD
-a = argparse.ArgumentParser(); a.add_argument('out'); a.add_argument('--dark', action='store_true'); a.add_argument('--size', default='1280x800'); a.add_argument('--blank', action='store_true'); a.add_argument('--app', default='Calendar')
+a = argparse.ArgumentParser(); a.add_argument('out'); a.add_argument('--dark', action='store_true'); a.add_argument('--wall', help='a wallpaper by its name'); a.add_argument('--size', default='1280x800'); a.add_argument('--blank', action='store_true'); a.add_argument('--app', default='Calendar')
 a.add_argument('--file', action='append', default=[]); a.add_argument('steps', nargs='+'); o = a.parse_args(); work = pathlib.Path(o.out + '-server').resolve(); shutil.rmtree(work, ignore_errors=True)
 one = Server(work/'one'); two = Server(work/'two', me='anna.berg@work.test', ca=one.ca); two.calendars = {'cal': Calendar('Team', '#cc73e1'), 'hol': Calendar('Holidays', '#a2845e', readonly=True)}; one.calendars.pop('tasks'); one.calendars.pop('team')
 today = dt.date.today(); monday = today - dt.timedelta(today.weekday()); n = 0
@@ -35,6 +35,7 @@ as "$ARGON_ROOT/Applications/{o.app}.app/Contents/MacOS/{o.app}" > /out/calendar
 sleep 600
 ''')
 if o.dark: root.write_text('while [ ! -d /home/tester ]; do sleep .1; done\nmkdir -p /home/tester/.config; python3 -I -c "import plistlib; plistlib.dump({\'AppleInterfaceStyle\':\'Dark\'},open(\'/home/tester/.config/.GlobalPreferences.plist\',\'wb\'))"; chown -R tester: /home/tester/.config\n' + root.read_text())
+if o.wall: root.write_text(f'while [ ! -d /home/tester ]; do sleep .1; done\nmkdir -p /home/tester/.config; python3 -I -c "import plistlib; plistlib.dump({{\'DesktopPicture\':\'{o.wall}\'}},open(\'/home/tester/.config/org.puredarwin.Dock.plist\',\'wb\'))"; chown -R tester: /home/tester/.config\n' + root.read_text())
 r = subprocess.run([sys.executable, here/'run.py', o.out, '--net', '--gl', '--systemd', '--size', o.size, '--env', 'SSL_CERT_FILE=/out/ca.pem', '--file', one.ca, '--file', root, *(x for f in o.file for x in ('--file', f)), *o.steps]).returncode
 for s in (one, two):
     for k, c in s.calendars.items(): print('==', s.me, c.name, '\n' + '\n'.join(' | '.join(l for l in d.replace('\r\n ', '').split('\r\n') if l.startswith(('SUMMARY', 'DTSTART', 'DTEND', 'RRULE', 'LOCATION', 'EXDATE', 'RECUR', 'TRIGGER', 'ATTENDEE'))) for _, d in c.items.values()))
