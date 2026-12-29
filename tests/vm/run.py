@@ -194,6 +194,7 @@ try:
             x1, y1, x2, y2 = map(int, v.split(','))
             for i in range(1, 13): pos(x1 + (x2 - x1) * i // 12, y1 + (y2 - y1) * i // 12)
         elif op == 'key': keys(v.split('+'))
+        elif op in ('hold', 'release'): ev({'type': 'key', 'data': {'down': op == 'hold', 'key': {'type': 'qcode', 'data': v}}})
         elif op == 'plug':
             f_ = str(pathlib.Path(v).resolve()); n = 'plug' + pathlib.Path(v).stem
             cmd('blockdev-add', **{'driver': 'raw', 'node-name': n, 'file': {'driver': 'file', 'filename': f_}}); cmd('device_add', driver='usb-storage', id=n, drive=n, removable=True)

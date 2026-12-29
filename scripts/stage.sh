@@ -19,7 +19,7 @@ r -w 192 -h 192 --keep-aspect-ratio "$black" -o "$d/logo-large.png"
 r -w 192 -h 192 --keep-aspect-ratio "$white" -o "$d/logo-large-white.png"
 r -w 44 -h 44 "$u/MenuBar/Resources/search.svg" -o "$d/search-large.png"
 d=$(res "$cs/Finder")
-install -Dm644 "$top/linux/finder/extract-zip.py" "$d/extract-zip.py"
+rm -f "$d/extract-zip.py"
 for s in "$u"/Finder/Resources/*.svg; do n=$(basename "$s" .svg); r -w 128 -h 128 "$s" -o "$d/$n.png"; r -w 32 -h 32 "$s" -o "$d/$n-small.png"; done
 r -w 256 -h 256 "$u/Finder/Resources/files.svg" -o "$d/AppIcon.png"
 d=$(res "$out/Applications/Settings")
@@ -137,7 +137,7 @@ echo "staged: $(tr -cd '\0' < "$jobs" | wc -c) images, version $version"
 sed "s|@argonRoot@|\$(cd \"\$(dirname \"\$(readlink -f \"\$0\")\")/..\" \&\& pwd)|" "$src/linux/argon-session" > "$out/bin/argon-session"; chmod 755 "$out/bin/argon-session"
 sed "s|@argonRoot@|\"\$(cd \"\$(dirname \"\$(readlink -f \"\$0\")\")/..\" \&\& pwd)\"|" "$src/linux/login/argon-login" > "$out/bin/argon-login"; chmod 755 "$out/bin/argon-login"
 rm -f "$out"/bin/argonix-*.py   # some of an earlier build are Rust programs now
-install -m755 "$top"/build/rust/release/argonix-{assistant,bridge,disk,share,update} "$out/bin/"
+install -m755 "$top"/build/rust/release/argonix-{archive,assistant,bridge,disk,share,update} "$out/bin/"
 install -m755 "$src/linux/update/argonix-update-check" "$src/linux/update/argonix-browser" "$src/linux/addons/argonix-addon" "$src/linux/installer/argonix-install" "$src/linux/timezone/argonix-timezone" "$src/linux/boot/argonix-snapshots" "$src/linux/mail/argonix-maild" "$src/linux/firewall/argonix-firewall" "$src/linux/remotelogin/argonix-remote-login" "$src/linux/graphics/argonix-graphics" "$out/bin/"
 install -m755 "$src/linux/assistant/argonix-mic" "$out/bin/"; install -m644 "$src/linux/assistant/argonix-mic.conf" "$out/lib/"
 install -m644 "$src"/linux/assistant/argonix-name{.bin,s.txt} "$out/bin/"

@@ -1,0 +1,1089 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Argonix <argonix@localhost>
+Date: Tue, 29 Dec 2026 11:50:06 -0600
+Subject: [PATCH 4/4] Files: pick with a band, control and shift, compress and
+ extract, room on the disks
+
+A band drawn in a window picks what it touches and scrolls at the edge. Control adds or takes away one item, shift picks a run.
+The right-click menu compresses and extracts, and the sidebar shows how full each disk is.
+AppKit: several invalid rects are drawn as the one around them by every view, gaps showed the window's background.
+WindowServer: Finder's icons always lie over Dock's wallpaper, and the desktop takes the keyboard with a click.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ linux/finder/FinderSearch.inc                 |   2 +
+ src/Frameworks/AppKit/NSView.m                |  59 +-
+ src/Frameworks/WindowServer/rpc_wayland.c     |  10 +-
+ src/Userspace/Argon/Finder/FinderView.h       |  14 +-
+ src/Userspace/Argon/Finder/FinderView.m       | 567 +++++++++++++++---
+ .../Argon/Finder/de.lproj/Localizable.strings |   8 +
+ 6 files changed, 522 insertions(+), 138 deletions(-)
+
+diff --git a/linux/finder/FinderSearch.inc b/linux/finder/FinderSearch.inc
+index 5bc3460b..80857a20 100644
+--- a/linux/finder/FinderSearch.inc
++++ b/linux/finder/FinderSearch.inc
+@@ -244,6 +244,7 @@ static void walkFolderDone(void *data)
+     NSMutableArray *found = [NSMutableArray array];
+ 
+     [self stopWalk];
++    [self endBand];
+     _more = NO;
+     // what is right here shows with the keystroke
+     for (FinderEntry *e in [self entriesAtPath:[self scopePath]])
+@@ -645,6 +646,7 @@ static void walkFolderDone(void *data)
+         [fitted(e->name, sel ? pickedName : name, w) drawAtPoint:NSMakePoint(x, NSMinY(r) + 7) withAttributes:sel ? pickedName : name];
+         [fitted([self whereIs:e], sel ? pickedPlace : place, w) drawAtPoint:NSMakePoint(x, NSMinY(r) + 25) withAttributes:sel ? pickedPlace : place];
+     }
++    [self drawBand];
+     [self drawScroller];
+     [NSGraphicsContext restoreGraphicsState];
+ }
+diff --git a/src/Frameworks/AppKit/NSView.m b/src/Frameworks/AppKit/NSView.m
+index 8eafb3cb..5f989c19 100755
+--- a/src/Frameworks/AppKit/NSView.m
++++ b/src/Frameworks/AppKit/NSView.m
+@@ -2763,61 +2763,19 @@ static NSGraphicsContext *graphicsContextForView(NSView *view){
+     }
+ }
+ 
+-// the parts of rect outside the first count of seen, one at a time and without overlap
+-static void eachNewPart(NSRect rect,const NSRect *seen,NSUInteger count,void (^part)(NSRect)) {
+-   for(NSUInteger i=0;i<count;i++){
+-    NSRect both=NSIntersectionRect(rect,seen[i]);
+-
+-    if(NSIsEmptyRect(both))
+-     continue;
+-    NSRect rest[4]={
+-     NSMakeRect(NSMinX(rect),NSMinY(rect),NSWidth(rect),NSMinY(both)-NSMinY(rect)),
+-     NSMakeRect(NSMinX(rect),NSMaxY(both),NSWidth(rect),NSMaxY(rect)-NSMaxY(both)),
+-     NSMakeRect(NSMinX(rect),NSMinY(both),NSMinX(both)-NSMinX(rect),NSHeight(both)),
+-     NSMakeRect(NSMaxX(both),NSMinY(both),NSMaxX(rect)-NSMaxX(both),NSHeight(both)),
+-    };
+-    for(int k=0;k<4;k++)
+-     if(!NSIsEmptyRect(rest[k]))
+-      eachNewPart(rest[k],seen+i+1,count-i-1,part);
+-    return;
+-   }
+-   part(rect);
+-}
+-
+ -(void)displayRect:(NSRect)rect {
+    NSView *opaque=[self opaqueAncestor];
+    NSWindow *window=[self window];
+-   const NSRect *rects=NULL;
+-   NSInteger count=0;
+-   NSRect *drawn=NULL;
+ 
+    if(opaque!=self)
+     rect=[self convertRect:rect toView:opaque];
+    rect=NSIntersectionRect(rect,[opaque visibleRect]);
+    if(opaque==nil || NSIsEmptyRect(rect))
+     return;
+-   // several rects are what gets drawn, not all of their union, and drawing clears them
+-   [opaque getRectsBeingDrawn:&rects count:&count];
+-   if(count>1){
+-    drawn=NSZoneMalloc(NULL,sizeof(NSRect)*count);
+-    memcpy(drawn,rects,sizeof(NSRect)*count);
+-   }
+-
+    // shown together with the views in front, which would be missing for a moment
+    [window disableFlushWindow];
+    [opaque displayRectIgnoringOpacity:rect];
+-   // each part once, a see-through view drawn twice in a place would get darker there
+-   if(drawn==NULL)
+-    [opaque _displayViewsInFrontOfRect:rect];
+-   else {
+-    for(NSInteger i=0;i<count;i++){
+-     NSRect r=NSIntersectionRect(drawn[i],rect);
+-
+-     if(!NSIsEmptyRect(r))
+-      eachNewPart(r,drawn,i,^(NSRect part){ [opaque _displayViewsInFrontOfRect:part]; });
+-    }
+-    NSZoneFree(NULL,drawn);
+-   }
++   [opaque _displayViewsInFrontOfRect:rect];
+    [window enableFlushWindow];
+    [window flushWindow];
+ }
+@@ -2874,6 +2832,14 @@ static void eachNewPart(NSRect rect,const NSRect *seen,NSUInteger count,void (^p
+        }
+    }
+    else if ([self canDraw]) {
++      // several invalid rects are drawn as the one around them, by every view alike: a clip of several rects takes in all
++      // of that box, unless another shape clips too. The background was then drawn in the gaps and what is on it was not,
++      // and -needsToDrawRect: has to answer for the gaps as well
++      clearRectsBeingRedrawn(self);
++      _rectsBeingRedrawn=NSZoneCalloc(NULL,1,sizeof(NSRect));
++      _rectsBeingRedrawn[0]=rect;
++      _rectsBeingRedrawnCount=1;
++
+       // This view must be locked/unlocked prior to drawing subviews otherwise gState changes may affect subviews.
+       focusDamage=&rect;
+       [self lockFocus];
+@@ -2884,13 +2850,6 @@ static void eachNewPart(NSRect rect,const NSRect *seen,NSUInteger count,void (^p
+ 
+        CGContextClipToRect(graphicsPort,rect);
+ 
+-       const NSRect *rects;
+-       NSUInteger rectsCount;
+-       [self getRectsBeingDrawn:&rects count:&rectsCount];
+-       // If there is only one rect, it's the visible rect - it's already clipped
+-       if (rectsCount > 1)
+-           CGContextClipToRects(graphicsPort, rects, rectsCount);
+-
+       // [_window dirtyRect:[self convertRect:rect toView:nil]];
+        if ([NSGraphicsContext inQuartzDebugMode]) {
+            [[NSColor yellowColor] set];
+diff --git a/src/Frameworks/WindowServer/rpc_wayland.c b/src/Frameworks/WindowServer/rpc_wayland.c
+index 01dbbd9a..2b885ff4 100644
+--- a/src/Frameworks/WindowServer/rpc_wayland.c
++++ b/src/Frameworks/WindowServer/rpc_wayland.c
+@@ -1613,7 +1613,8 @@ static int layerForWindowLevel(int level, uint32_t *layerOut) {
+     if (level >= kWSShieldingLevel && ws.positionVersion >= 3)
+         return 0;
+     if (level <= kWSDesktopIconLevel) {
+-        *layerOut = ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND;
++        // Finder's icons over Dock's wallpaper, whichever of the two is there first: in one layer the last one covered the other
++        *layerOut = level == kWSDesktopIconLevel ? ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM : ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND;
+         return 1;
+     }
+     /* The dock sits on the TOP layer; the menu bar and anything above it are
+@@ -1649,8 +1650,8 @@ static uint32_t layerExtent(double v) {
+ }
+ 
+ static void windowApplyLayerGeometry(struct wsWindow *window, uint32_t layer) {
+-    /* Background surfaces cover the output; nothing to derive. */
+-    if (layer == ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND || window->level == kWSUnderDockLevel) {
++    /* Desktop surfaces cover the output; nothing to derive. */
++    if (layer == ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND || layer == ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM || window->level == kWSUnderDockLevel) {
+         zwlr_layer_surface_v1_set_anchor(window->layerSurface,
+             ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM |
+             ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
+@@ -3648,7 +3649,8 @@ static void windowSetLayerProperties(struct wsWindow *window, uint32_t layer) {
+             keys = ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE;
+         else if (window->level == kWSModalPanelLevel || window->level == kWSUnderDockLevel || window->level >= kWSScreenSaverLevel || windowIsFullScreen(window))
+             keys = ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE;
+-        else if (window->level <= kWSPopUpMenuLevel)
++        // Finder's desktop takes it with a click: without it no key held with one is known, and none works on what was picked
++        else if (window->level <= kWSPopUpMenuLevel && window->level != kWSDesktopIconLevel)
+             keys = ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE;
+         zwlr_layer_surface_v1_set_keyboard_interactivity(window->layerSurface, keys);
+     }
+diff --git a/src/Userspace/Argon/Finder/FinderView.h b/src/Userspace/Argon/Finder/FinderView.h
+index 1be47114..315fae11 100644
+--- a/src/Userspace/Argon/Finder/FinderView.h
++++ b/src/Userspace/Argon/Finder/FinderView.h
+@@ -31,6 +31,17 @@
+     NSInteger _pendingClickCount;
+     NSPoint _dragStart;
+     CGFloat _scroll;
++    // a band drawn over the items picks them. In a window it starts in the folder, which scrolls under it
++    NSPoint _bandStart, _bandTo;
++    NSRect _band, _dirty;
++    BOOL _banding;
++    NSIndexSet *_bandBase;   // picked before, with Shift or Command they stay
++    BOOL _bandToggles;
++    NSTimer *_bandTimer;
++    NSInteger _pickOnUp;     // one of several was pressed: alone it stays picked when they are not dragged, else -1
++    // where a run picked with shift starts, -1 for none
++    NSInteger _pickedLast;
++    BOOL _reloadLate;
+     id<FinderViewDelegate> _delegate;
+ #ifdef __linux__
+     // the search, linux/finder/FinderSearch.inc
+@@ -80,9 +91,6 @@
+     NSColor *_pictureColor;
+     int _pictureMode;
+     NSString *_prefState;
+-    NSPoint _bandStart;
+-    NSRect _band;
+-    BOOL _banding;
+     NSArray *_laidOut;
+     NSSize _laidOutSize;
+     NSPoint _dropPoint;
+diff --git a/src/Userspace/Argon/Finder/FinderView.m b/src/Userspace/Argon/Finder/FinderView.m
+index 4f1419d4..8ef9bc69 100644
+--- a/src/Userspace/Argon/Finder/FinderView.m
++++ b/src/Userspace/Argon/Finder/FinderView.m
+@@ -51,6 +51,8 @@
+ #define LABEL_H 18
+ #define ITEM_H (4 + ICON + 4 + LABEL_H + 4)
+ #define ROW_H 22
++// a disk also shows how full it is
++#define DISK_H 40
+ #define LINE_SCROLL 24
+ // the sidebar starts below the traffic lights, which sit over it
+ #define SIDE_TOP 40
+@@ -528,6 +530,59 @@ static NSArray *currentVolumes(void)
+     return list;
+ }
+ 
++#ifdef __linux__
++// how full the disks are: what is shown of each path that was asked for, @[ part that is used, "1.2 TB", "2 TB" ] of free and all.
++// Asked in the background, a server that is gone would hold everything up
++static NSMutableDictionary *diskUse;
++static NSMutableSet *diskAsked;
++
++static NSString *diskSize(double n)
++{
++    if (n >= 999.5e9)
++        return [NSString stringWithFormat:NSLocalizedString(@"%.1f TB", @""), n / 1e12];
++    if (n >= 999.5e6)
++        return [NSString stringWithFormat:NSLocalizedString(n < 9.95e9 ? @"%.1f GB" : @"%.0f GB", @""), n / 1e9];
++    return [NSString stringWithFormat:NSLocalizedString(@"%.0f MB", @""), n / 1e6];
++}
++
++static void askDiskUse(NSArray *paths, void (^changed)(void))
++{
++    if (diskUse == nil) {
++        diskUse = [[NSMutableDictionary alloc] init];
++        diskAsked = [[NSMutableSet alloc] init];
++    }
++    for (NSString *path in paths) {
++        if ([diskAsked containsObject:path])
++            continue;
++        [diskAsked addObject:path];
++        dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
++            NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
++            struct statfs sf;
++            BOOL known = statfs([path fileSystemRepresentation], &sf) == 0 && sf.f_blocks > 0;
++            double unit = known ? sf.f_bsize : 0, used = known ? (double)(sf.f_blocks - sf.f_bfree) : 0, left = known ? (double)sf.f_bavail : 0;
++            // in steps too small to see, so that nothing is drawn for a change nobody notices. What is kept for the system counts as used
++            NSNumber *part = @(known && used + left > 0 ? round((1 - left / (double)sf.f_blocks) * 200) / 200 : 0);
++            NSArray *now = known ? [@[ part, diskSize(left * unit), diskSize((double)sf.f_blocks * unit) ] retain] : nil;
++
++            dispatch_async(dispatch_get_main_queue(), ^{
++                NSArray *was = diskUse[path];
++
++                [diskAsked removeObject:path];
++                if (now != was && ![now isEqual:was]) {
++                    if (now != nil)
++                        diskUse[path] = now;
++                    else
++                        [diskUse removeObjectForKey:path];
++                    changed();
++                }
++                [now release];
++            });
++            [pool release];
++        });
++    }
++}
++#endif
++
+ // a drive without a name of its own is mounted under its number: it goes by its size
+ static NSString *volumeName(NSString *path)
+ {
+@@ -793,10 +848,13 @@ static void drawAliasBadge(NSRect icon, BOOL flipped)
+ - (void)drawResults;
+ - (NSString *)searchStatus;
+ @end
++static NSUInteger archivesBusy;   // how many are being made or opened, the windows say so
+ @interface FinderView (SearchNeeds)
+ - (FinderEntry *)entryForPath:(NSString *)full;
+ - (void)selectionChanged;
+ - (void)drawScroller;
++- (void)drawBand;
++- (void)endBand;
+ - (void)clampScroll;
+ - (void)drawFile:(FinderEntry *)entry inRect:(NSRect)rect;
+ - (NSRect)itemRect:(NSUInteger)i;
+@@ -848,6 +906,7 @@ static void drawAliasBadge(NSRect icon, BOOL flipped)
+         return nil;
+     _delegate = delegate;
+     _selection = [[NSMutableIndexSet alloc] init];
++    _pickOnUp = _pickedLast = -1;
+     _back = [[NSMutableArray alloc] init];
+     _forward = [[NSMutableArray alloc] init];
+     // a nil path marks a section heading
+@@ -884,6 +943,7 @@ static void drawAliasBadge(NSRect icon, BOOL flipped)
+     [_pendingClickPath release];
+     [_entries release];
+     [_selection release];
++    [_bandBase release];
+     [_back release];
+     [_forward release];
+     [_places release];
+@@ -910,6 +970,8 @@ static void drawAliasBadge(NSRect icon, BOOL flipped)
+     [super viewDidMoveToWindow];
+     [_volumeTimer invalidate];
+     _volumeTimer = nil;
++    if ([self window] != nil)
++        dispatch_async(dispatch_get_main_queue(), ^{ [self refreshVolumes]; });
+     if ([self window] != nil)
+         _volumeTimer = [NSTimer scheduledTimerWithTimeInterval:2 target:self selector:@selector(refreshVolumes) userInfo:nil repeats:YES];
+ #ifdef ARGON_FINDER_SERVICES
+@@ -919,10 +981,41 @@ static void drawAliasBadge(NSRect icon, BOOL flipped)
+ #endif
+ }
+ 
++#ifdef __linux__
++- (void)refreshDiskUse
++{
++    if ([self isKindOfClass:[FinderDesktopView class]] || [self window] == nil || ![[self window] isVisible])
++        return;
++    NSMutableArray *paths = [NSMutableArray arrayWithObject:@"/"];
++
++    [paths addObjectsFromArray:_volumes];
++    if (_path != nil && ![paths containsObject:_path])
++        [paths addObject:_path];
++    askDiskUse(paths, ^{ [self setNeedsDisplay:YES]; });
++}
++
++- (NSArray *)useOfPlace:(NSArray *)place
++{
++    return [place count] > 1 && ([place[1] isEqualToString:@"/"] || [_volumes containsObject:place[1]]) ? diskUse[place[1]] : nil;
++}
++#endif
++
++- (CGFloat)heightOfPlace:(NSArray *)place
++{
++#ifdef __linux__
++    if ([self useOfPlace:place] != nil)
++        return DISK_H;
++#endif
++    return ROW_H;
++}
++
+ - (void)refreshVolumes
+ {
+     NSArray *now = currentVolumes();
+ 
++#ifdef __linux__
++    [self refreshDiskUse];
++#endif
+     if ([now isEqualToArray:_volumes])
+         return;
+     [_volumes release];
+@@ -1075,12 +1168,16 @@ static void drawAliasBadge(NSRect icon, BOOL flipped)
+ #ifdef __linux__
+     [self forgetSearch];
+ #endif
++    [self endBand];
+     [_path release];
+     _path = [path copy];
+     [_entries release];
+     _entries = [[self entriesAtPath:path] retain];
+     [_selection removeAllIndexes];
+     _scroll = 0;
++#ifdef __linux__
++    [self refreshDiskUse];
++#endif
+     [self setNeedsDisplay:YES];
+     [_delegate finderView:self didChangePath:_path];
+ }
+@@ -1219,7 +1316,8 @@ static void drawAliasBadge(NSRect icon, BOOL flipped)
+             y += 14 + 4;
+             continue;
+         }
+-        NSRect r = NSMakeRect(SIDE_INSET - 8, y, SIDE_W - 2 * (SIDE_INSET - 8), ROW_H);
++        CGFloat height = [self heightOfPlace:place];
++        NSRect r = NSMakeRect(SIDE_INSET - 8, y, SIDE_W - 2 * (SIDE_INSET - 8), height);
+ 
+         if ([place[1] isEqualToString:_path] && PDThemeDrawPart(@"sidebarSelection", nil, r, [self isFlipped], darkNow()))
+             ;
+@@ -1233,7 +1331,24 @@ static void drawAliasBadge(NSRect icon, BOOL flipped)
+             drawAtPoint:NSMakePoint(NSMinX(r) + 8 + 16 + 7, NSMinY(r) + 3) withAttributes:row];
+         if ([place count] > 2)
+             drawEject([self ejectRectInRow:r], rgb(0x77, 0x77, 0x77));
+-        y += ROW_H;
++#ifdef __linux__
++        NSArray *use = [self useOfPlace:place];
++
++        if (use != nil) {
++            NSDictionary *small = @{ NSFontAttributeName: font(@"Inter-Regular", 10), NSForegroundColorAttributeName: rgb(0x77, 0x77, 0x77) };
++            NSRect bar = NSMakeRect(NSMinX(r) + 31, NSMinY(r) + 21, NSWidth(r) - 31 - 8, 3);
++            CGFloat part = MIN(1, MAX(0, [use[0] doubleValue]));
++
++            [[NSColor colorWithCalibratedWhite:darkNow() ? 1 : 0 alpha:0.13] setFill];
++            [[NSBezierPath bezierPathWithRoundedRect:bar xRadius:1.5 yRadius:1.5] fill];
++            // nearly full is worth a look
++            [(part >= 0.9 ? [NSColor colorWithCalibratedRed:0.9 green:0.28 blue:0.25 alpha:1] : [NSColor controlAccentColor]) setFill];
++            [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(NSMinX(bar), NSMinY(bar), MAX(3, NSWidth(bar) * part), 3) xRadius:1.5 yRadius:1.5] fill];
++            [fitted([NSString stringWithFormat:NSLocalizedString(@"%@ free of %@", @""), use[1], use[2]], small, NSWidth(bar) + 6)
++                drawAtPoint:NSMakePoint(NSMinX(bar), NSMinY(r) + 25) withAttributes:small];
++        }
++#endif
++        y += height;
+     }
+ }
+ 
+@@ -1330,6 +1445,41 @@ static void drawAliasBadge(NSRect icon, BOOL flipped)
+     }
+ }
+ 
++- (NSRect)gridIconInCell:(NSRect)cell
++{
++    return NSMakeRect(floor(NSMidX(cell) - ICON / 2), NSMinY(cell) + 4, ICON, ICON);
++}
++
++- (NSRect)gridLabelInCell:(NSRect)cell width:(CGFloat)width
++{
++    return NSMakeRect(floor(NSMidX(cell) - width / 2) - 5, NSMinY(cell) + 4 + ICON + 4, ceil(width) + 10, LABEL_H);
++}
++
++// whether a rect reaches an item's icon or its name, the paper around them belongs to the folder
++- (BOOL)item:(NSUInteger)i touches:(NSRect)r
++{
++    NSRect cell = [self itemRect:i];
++
++    if (!NSIntersectsRect(r, cell))
++        return NO;
++    if (SEARCHING || NSContainsRect(r, cell) || NSIntersectsRect(r, NSInsetRect([self gridIconInCell:cell], -4, -4)))
++        return YES;
++    NSDictionary *a = @{ NSFontAttributeName: font(@"Inter-Regular", 12) };
++    NSString *name = fitted(((FinderEntry *)[_entries objectAtIndex:i])->name, a, NSWidth(cell) - 10);
++
++    return NSIntersectsRect(r, [self gridLabelInCell:cell width:[name sizeWithAttributes:a].width]);
++}
++
++- (void)drawBand
++{
++    if (!_banding || NSWidth(_band) <= 0 || NSHeight(_band) <= 0)
++        return;
++    [[[NSColor controlAccentColor] colorWithAlphaComponent:0.14] setFill];
++    NSRectFillUsingOperation(_band, NSCompositeSourceOver);
++    [[[NSColor controlAccentColor] colorWithAlphaComponent:0.7] setStroke];
++    [NSBezierPath strokeRect:NSInsetRect(_band, 0.5, 0.5)];
++}
++
+ - (void)drawGrid
+ {
+     NSRect grid = [self gridRect];
+@@ -1344,14 +1494,14 @@ static void drawAliasBadge(NSRect icon, BOOL flipped)
+     for (i = 0; i < [_entries count]; i++) {
+         FinderEntry *e = [_entries objectAtIndex:i];
+         NSRect cell = [self itemRect:i];
+-        NSRect iconRect = NSMakeRect(floor(NSMidX(cell) - ICON / 2), NSMinY(cell) + 4, ICON, ICON);
++        NSRect iconRect = [self gridIconInCell:cell];
+         BOOL sel = [_selection containsIndex:i];
+         NSDictionary *attrs = sel ? picked : label;
+         NSString *text;
+         NSSize size;
+         NSRect pill;
+ 
+-        if (NSMaxY(cell) < NSMinY(grid) || NSMinY(cell) > NSMaxY(grid))
++        if (NSMaxY(cell) < NSMinY(grid) || NSMinY(cell) > NSMaxY(grid) || !NSIntersectsRect(NSInsetRect(cell, -4, -4), _dirty))
+             continue;
+         if (sel && PDThemeDrawPart(@"finderIconSelection", nil, NSInsetRect(iconRect, -4, -4), [self isFlipped], darkNow()))
+             ;
+@@ -1368,7 +1518,7 @@ static void drawAliasBadge(NSRect icon, BOOL flipped)
+ 
+         text = fitted(e->name, attrs, NSWidth(cell) - 10);
+         size = [text sizeWithAttributes:attrs];
+-        pill = NSMakeRect(floor(NSMidX(cell) - size.width / 2) - 5, NSMaxY(iconRect) + 4, ceil(size.width) + 10, LABEL_H);
++        pill = [self gridLabelInCell:cell width:size.width];
+         if (sel && PDThemeDrawPart(@"finderLabelSelection", nil, pill, [self isFlipped], darkNow()))
+             ;
+         else if (sel) {
+@@ -1378,6 +1528,7 @@ static void drawAliasBadge(NSRect icon, BOOL flipped)
+         [text drawAtPoint:NSMakePoint(NSMinX(pill) + 5, NSMinY(pill) + floor((LABEL_H - size.height) / 2)) withAttributes:attrs];
+     }
+ 
++    [self drawBand];
+     [self drawScroller];
+     [NSGraphicsContext restoreGraphicsState];
+ }
+@@ -1392,6 +1543,10 @@ static void drawAliasBadge(NSRect icon, BOOL flipped)
+ #ifdef __linux__
+     if (SEARCHING)
+         text = [self searchStatus];
++    if (diskUse[_path] != nil)
++        text = [NSString stringWithFormat:NSLocalizedString(@"%@, %@ free", @""), text, diskUse[_path][1]];
++    if (archivesBusy > 0)
++        text = [NSString stringWithFormat:@"%@ – %@", text, NSLocalizedString(@"working on an archive…", @"")];
+ #endif
+     NSSize size = [text sizeWithAttributes:attrs];
+     CGFloat top = NSHeight(b) - STATUS_H;
+@@ -1409,9 +1564,13 @@ static void drawAliasBadge(NSRect icon, BOOL flipped)
+     // the content runs under the title bar, so it keeps to the frame's rounded corners
+     [[NSBezierPath bezierPathWithRoundedRect:[self bounds] xRadius:PDWindowCornerRadius() yRadius:PDWindowCornerRadius()] addClip];
+     [self clampScroll];
+-    if (!_sidebarHidden)
++    _dirty = dirty;
++    // while a band is drawn only the folder changes
++    BOOL around = !NSContainsRect([self gridRect], dirty);
++    if (!_sidebarHidden && around)
+         [self drawSidebar];
+-    [self drawToolbar];
++    if (around)
++        [self drawToolbar];
+ #ifdef __linux__
+     if (SEARCHING) {
+         [self drawScopes];
+@@ -1419,7 +1578,8 @@ static void drawAliasBadge(NSRect icon, BOOL flipped)
+     } else
+ #endif
+         [self drawGrid];
+-    [self drawStatus];
++    if (around)
++        [self drawStatus];
+ }
+ 
+ - (NSInteger)itemAtPoint:(NSPoint)p
+@@ -1447,12 +1607,14 @@ static void drawAliasBadge(NSRect icon, BOOL flipped)
+             y += 10 + 14 + 4;
+             continue;
+         }
+-        if (p.y >= y && p.y < y + ROW_H) {
++        CGFloat height = [self heightOfPlace:place];
++
++        if (p.y >= y && p.y < y + height) {
+             if (rect != NULL)
+-                *rect = NSMakeRect(SIDE_INSET - 8, y, SIDE_W - 2 * (SIDE_INSET - 8), ROW_H);
++                *rect = NSMakeRect(SIDE_INSET - 8, y, SIDE_W - 2 * (SIDE_INSET - 8), height);
+             return place;
+         }
+-        y += ROW_H;
++        y += height;
+     }
+     return nil;
+ }
+@@ -1540,23 +1702,17 @@ static void drawAliasBadge(NSRect icon, BOOL flipped)
+         return;
+ 
+     i = [self itemAtPoint:p];
+-    // command toggles one item, shift extends from the first selected, a plain click picks one
+-    if (([event modifierFlags] & NSCommandKeyMask) && i >= 0) {
+-        if ([_selection containsIndex:i])
+-            [_selection removeIndex:i];
+-        else
+-            [_selection addIndex:i];
+-    } else if (([event modifierFlags] & NSShiftKeyMask) && i >= 0 && [_selection count] > 0) {
+-        NSUInteger from = MIN((NSUInteger)i, [_selection firstIndex]), to = MAX((NSUInteger)i, [_selection lastIndex]);
+-
+-        [_selection addIndexesInRange:NSMakeRange(from, to - from + 1)];
+-    } else {
+-        [_selection removeAllIndexes];
+-        if (i >= 0)
+-            [_selection addIndex:i];
++    // from the paper between the items a band is drawn over them
++    if (i < 0 || ![self item:i touches:NSMakeRect(p.x, p.y, 1, 1)]) {
++        [self isDoubleClick:event atIndex:-1];
++        [self beginBand:event at:p];
++        return;
+     }
++    BOOL one = [self pick:i with:[event modifierFlags]];
++
+     [self setNeedsDisplay:YES];
+-    if ([self isDoubleClick:event atIndex:i]) {
++    // two quick clicks that pick are no double click
++    if ([self isDoubleClick:event atIndex:one ? i : -1]) {
+         [self openEntry:[_entries objectAtIndex:i]];
+     } else if (i >= 0 && [_selection containsIndex:i]) {
+         _mayDrag = YES;
+@@ -1564,14 +1720,154 @@ static void drawAliasBadge(NSRect icon, BOOL flipped)
+     }
+ }
+ 
++static BOOL togglesPick(NSUInteger mods)
++{
++#ifdef __linux__
++    return (mods & (NSCommandKeyMask | NSControlKeyMask)) != 0;
++#else
++    return (mods & NSCommandKeyMask) != 0;
++#endif
++}
++
++// what lies between two items: all in the order they are shown in
++- (NSIndexSet *)itemsFrom:(NSUInteger)a to:(NSUInteger)b
++{
++    return [NSIndexSet indexSetWithIndexesInRange:NSMakeRange(MIN(a, b), MAX(a, b) - MIN(a, b) + 1)];
++}
++
++// a press on an item. Control or command adds it or takes it away, shift picks everything from the item pressed before it,
++// both together add that. Answers whether it was a plain one
++- (BOOL)pick:(NSInteger)i with:(NSUInteger)mods
++{
++    BOOL toggles = togglesPick(mods);
++
++    _pickOnUp = -1;
++    if ((mods & NSShiftKeyMask) && [_selection count] > 0) {
++        if (_pickedLast < 0 || _pickedLast >= (NSInteger)[_entries count])
++            _pickedLast = [_selection firstIndex];
++        if (!toggles)
++            [_selection removeAllIndexes];
++        // the next one with shift starts at the same item, so that a run can be made shorter again
++        [_selection addIndexes:[self itemsFrom:_pickedLast to:i]];
++        return NO;
++    }
++    _pickedLast = i;
++    if (toggles && [_selection containsIndex:i])
++        [_selection removeIndex:i];
++    else if (toggles)
++        [_selection addIndex:i];
++    else if ([_selection count] > 1 && [_selection containsIndex:i])
++        // all of them may be about to be dragged
++        _pickOnUp = i;
++    else {
++        [_selection removeAllIndexes];
++        [_selection addIndex:i];
++    }
++    return !toggles && !(mods & NSShiftKeyMask);
++}
++
++// ---- the band ----
++
++- (void)beginBand:(NSEvent *)event at:(NSPoint)p
++{
++    BOOL toggles = togglesPick([event modifierFlags]);
++
++    _pickedLast = -1;
++    if (!toggles && !([event modifierFlags] & NSShiftKeyMask))
++        [_selection removeAllIndexes];
++    [_bandBase release];
++    _bandBase = [_selection copy];
++    _bandToggles = toggles;
++    _banding = YES;
++    _band = NSZeroRect;
++    _bandTo = p;
++    _bandStart = NSMakePoint(p.x, p.y + _scroll);
++#ifdef __linux__
++    [self selectionChanged];
++#endif
++    [self setNeedsDisplay:YES];
++}
++
++- (void)endBand
++{
++    [_bandTimer invalidate];
++    _bandTimer = nil;
++    if (!_banding)
++        return;
++    _banding = NO;
++    [self setNeedsDisplay:YES];
++}
++
++// picks what the band reaches. Only what changed is drawn again, on a big folder that is what keeps it at the pointer
++- (void)stretchBand
++{
++    NSRect grid = [self gridRect], was = _band;
++    CGFloat y = _bandStart.y - _scroll;
++    NSRect all = NSMakeRect(MIN(_bandTo.x, _bandStart.x), MIN(_bandTo.y, y), fabs(_bandTo.x - _bandStart.x), fabs(_bandTo.y - y));
++    BOOL changed = NO;
++
++    _band = NSIntersectionRect(all, grid);
++    [self setNeedsDisplayInRect:NSIntersectionRect(NSInsetRect(was, -2, -2), grid)];
++    [self setNeedsDisplayInRect:NSIntersectionRect(NSInsetRect(_band, -2, -2), grid)];
++    // a band without a width still has an edge
++    all.size.width = MAX(all.size.width, 1);
++    all.size.height = MAX(all.size.height, 1);
++    for (NSUInteger i = 0; i < [_entries count]; i++) {
++        BOOL base = [_bandBase containsIndex:i], in = [self item:i touches:all], pick = in ? !(_bandToggles && base) : base;
++
++        if (pick == [_selection containsIndex:i])
++            continue;
++        if (pick)
++            [_selection addIndex:i];
++        else
++            [_selection removeIndex:i];
++        changed = YES;
++        [self setNeedsDisplayInRect:NSIntersectionRect(NSInsetRect([self itemRect:i], -4, -4), grid)];
++    }
++#ifdef __linux__
++    if (changed)
++        [self selectionChanged];
++#endif
++    (void)changed;
++}
++
++// held above or below the folder's edge it goes on by itself, the farther the faster
++- (void)bandTick:(NSTimer *)timer
++{
++    NSRect grid = [self gridRect];
++    CGFloat past = _bandTo.y < NSMinY(grid) ? _bandTo.y - NSMinY(grid) : _bandTo.y > NSMaxY(grid) ? _bandTo.y - NSMaxY(grid) : 0, before = _scroll;
++
++    _scroll += past < 0 ? MAX(-40, past / 4 - 1) : past > 0 ? MIN(40, past / 4 + 1) : 0;
++    [self clampScroll];
++    if (past != 0 && _scroll != before) {
++        [self stretchBand];
++        [self setNeedsDisplayInRect:grid];
++        return;
++    }
++    [_bandTimer invalidate];
++    _bandTimer = nil;
++}
++
+ - (void)mouseDragged:(NSEvent *)event
+ {
+     NSPoint p = [self convertPoint:[event locationInWindow] fromView:nil];
+ 
++    if (_banding) {
++        NSRect grid = [self gridRect];
++
++        _bandTo = p;
++        [self stretchBand];
++        if (_bandTimer == nil && (p.y < NSMinY(grid) || p.y > NSMaxY(grid))) {
++            _bandTimer = [NSTimer timerWithTimeInterval:1 / 60. target:self selector:@selector(bandTick:) userInfo:nil repeats:YES];
++            [[NSRunLoop currentRunLoop] addTimer:_bandTimer forMode:NSRunLoopCommonModes];
++        }
++        return;
++    }
+     if (!_mayDrag || (fabs(p.x - _dragStart.x) < 4 && fabs(p.y - _dragStart.y) < 4))
+         return;
+ 
+     _mayDrag = NO;
++    _pickOnUp = -1;
+     [_pendingClickPath release];
+     _pendingClickPath = nil;
+     NSArray *paths = [self selectedPaths];
+@@ -1597,6 +1893,18 @@ static void drawAliasBadge(NSRect icon, BOOL flipped)
+ - (void)mouseUp:(NSEvent *)event
+ {
+     _mayDrag = NO;
++    [self endBand];
++    if (_reloadLate)
++        [self reload];
++    if (_pickOnUp >= 0 && _pickOnUp < (NSInteger)[_entries count]) {
++        [_selection removeAllIndexes];
++        [_selection addIndex:_pickOnUp];
++#ifdef __linux__
++        [self selectionChanged];
++#endif
++        [self setNeedsDisplay:YES];
++    }
++    _pickOnUp = -1;
+ }
+ 
+ // inside Finder the drop decides between copy and move, other apps get a copy
+@@ -1614,6 +1922,8 @@ static void drawAliasBadge(NSRect icon, BOOL flipped)
+     // deltaY counts lines and is positive when scrolling up
+     _scroll -= [event deltaY] * LINE_SCROLL;
+     [self clampScroll];
++    if (_banding)
++        [self stretchBand];
+     [self setNeedsDisplay:YES];
+ }
+ 
+@@ -1779,6 +2089,10 @@ static void drawAliasBadge(NSRect icon, BOOL flipped)
+ // rereads the folder after a change, keeping the given items selected
+ - (void)reloadSelecting:(NSArray *)paths
+ {
++    // the numbers of the items may be others afterwards
++    _pickOnUp = _pickedLast = -1;
++    _reloadLate = NO;
++    [self endBand];
+ #ifdef __linux__
+     if (SEARCHING) {
+         [self refreshResultsSelecting:paths];
+@@ -1811,6 +2125,11 @@ static void drawAliasBadge(NSRect icon, BOOL flipped)
+ 
+ - (void)reload
+ {
++    // a file that comes or goes meanwhile would take the band from the pointer, so that waits until it is let go
++    if (_banding) {
++        _reloadLate = YES;
++        return;
++    }
+     [self reloadSelecting:[self selectedPaths]];
+ }
+ 
+@@ -2466,53 +2785,85 @@ static NSMenuItem *contextItem(NSMenu *menu, NSString *title, SEL action, id tar
+ }
+ 
+ #ifdef __linux__
+-- (NSString *)selectedZip
++// what is picked when it can be extracted, nil when something among it is no archive
++- (NSArray *)selectedArchives
+ {
+-    NSArray *paths = [self selectedPaths];
+-    NSString *path = [paths firstObject];
++    NSArray *paths = [self selectedPaths], *kinds = @[ @"zip", @"tar", @"tgz", @"tbz", @"tbz2", @"txz", @"tzst", @"7z", @"rar" ], *packed = @[ @"gz", @"bz2", @"xz", @"zst" ];
+     struct stat info;
+ 
+-    if ([paths count] != 1 || [self inTrash] || ![[[path pathExtension] lowercaseString] isEqualToString:@"zip"])
++    if ([paths count] == 0 || [self inTrash])
+         return nil;
+-    return stat([path fileSystemRepresentation], &info) == 0 && S_ISREG(info.st_mode) ? path : nil;
++    for (NSString *path in paths) {
++        NSString *kind = [[path pathExtension] lowercaseString];
++        BOOL tar = [packed containsObject:kind] && [[[[path stringByDeletingPathExtension] pathExtension] lowercaseString] isEqualToString:@"tar"];
++
++        if ((!tar && ![kinds containsObject:kind]) || stat([path fileSystemRepresentation], &info) != 0 || !S_ISREG(info.st_mode))
++            return nil;
++    }
++    return paths;
+ }
+ 
+-- (void)zipFinished:(NSString *)path
++- (BOOL)canCompress
+ {
+-    if (path) {
+-        reloadWindowsShowing([path stringByDeletingLastPathComponent], @[]);
+-        if ([self isKindOfClass:[FinderDesktopView class]])
+-            [self reload];
+-    } else {
+-        FinderShowError([self window], NSLocalizedString(@"Could not extract the ZIP. Check the archive, permissions and free space.", @""), nil);
+-    }
++    if ([_selection count] == 0 || [self inTrash])
++        return NO;
++#ifdef ARGON_FINDER_SERVICES
++    if ([self pickedInstalled])
++        return NO;
++#endif
++    for (NSString *path in [self selectedPaths])
++        if ([path isEqualToString:@"/"] || [_volumes containsObject:path])
++            return NO;
++    return YES;
++}
++
++// Extract and Compress, for the menus of a window and of the desktop
++- (void)addArchiveItems:(NSMenu *)menu
++{
++    NSUInteger n = [_selection count];
++
++    if ([self selectedArchives] != nil)
++        contextItem(menu, NSLocalizedString(@"Extract", @""), @selector(extractArchives:), self, nil);
++    if ([self canCompress])
++        contextItem(menu, n == 1 ? [NSString stringWithFormat:NSLocalizedString(@"Compress “%@”", @""), ((FinderEntry *)[_entries objectAtIndex:[_selection firstIndex]])->name]
++                                 : [NSString stringWithFormat:NSLocalizedString(@"Compress %lu Items", @""), (unsigned long)n], @selector(compress:), self, nil);
++}
++
++static void archivesChanged(NSInteger by)
++{
++    archivesBusy += by;
++    for (NSWindow *w in [NSApp windows])
++        if ([[w contentView] isKindOfClass:[FinderView class]] && ![[w contentView] isKindOfClass:[FinderDesktopView class]])
++            [[w contentView] setNeedsDisplay:YES];
+ }
+ 
+-- (void)runZipHelper:(NSArray *)job
++// job is what argonix-archive is called with. It answers with the paths of what it made, each ended by a zero, when all of it is there
++- (void)runArchiver:(NSArray *)job
+ {
+     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+     extern char **environ;
+-    char *args[] = { "/usr/bin/python3", "-I", (char *)[job[0] fileSystemRepresentation],
+-                     (char *)[job[1] fileSystemRepresentation], NULL };
++    char **args = calloc([job count] + 1, sizeof(char *));
++    NSMutableData *answer = [NSMutableData data];
++    NSMutableArray *made = [NSMutableArray array];
+     pid_t pid;
+     int reply[2];
+-    BOOL ok = NO;
+ 
+-    // Dock starts Finder with SIGCHLD ignored. A successful helper writes one byte
+-    // after extraction, so status works even when the kernel reaps the process.
+-    if (pipe2(reply, O_CLOEXEC) == 0) {
++    for (NSUInteger i = 0; args != NULL && i < [job count]; i++)
++        args[i] = (char *)[job[i] fileSystemRepresentation];
++    // Dock starts Finder with SIGCHLD ignored, so how it ended may not be known. The answer is
++    if (args != NULL && pipe2(reply, O_CLOEXEC) == 0) {
+         posix_spawn_file_actions_t actions;
++
+         if (posix_spawn_file_actions_init(&actions) == 0) {
+-            if (posix_spawn_file_actions_adddup2(&actions, reply[1], STDOUT_FILENO) == 0 &&
+-                posix_spawn(&pid, args[0], &actions, NULL, args, environ) == 0) {
+-                char marker;
++            if (posix_spawn_file_actions_adddup2(&actions, reply[1], STDOUT_FILENO) == 0 && posix_spawn(&pid, args[0], &actions, NULL, args, environ) == 0) {
++                char part[4096];
+                 ssize_t n;
++
+                 close(reply[1]);
+                 reply[1] = -1;
+-                do {
+-                    n = read(reply[0], &marker, 1);
+-                } while (n < 0 && errno == EINTR);
+-                ok = n == 1 && marker == '1';
++                while ((n = read(reply[0], part, sizeof(part))) > 0 || (n < 0 && errno == EINTR))
++                    if (n > 0)
++                        [answer appendBytes:part length:n];
+                 while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) {}
+             }
+             posix_spawn_file_actions_destroy(&actions);
+@@ -2521,19 +2872,57 @@ static NSMenuItem *contextItem(NSMenu *menu, NSString *title, SEL action, id tar
+         if (reply[1] != -1)
+             close(reply[1]);
+     }
+-    [self performSelectorOnMainThread:@selector(zipFinished:) withObject:(ok ? job[1] : nil)
++    free(args);
++    const char *p = [answer bytes], *end = p + [answer length], *stop;
++    while (p < end && (stop = memchr(p, 0, end - p)) != NULL) {
++        NSString *path = [[NSFileManager defaultManager] stringWithFileSystemRepresentation:p length:stop - p];
++
++        if (path != nil)
++            [made addObject:path];
++        p = stop + 1;
++    }
++    [self performSelectorOnMainThread:@selector(archiverDone:) withObject:@[ job, made ]
+                         waitUntilDone:NO modes:@[ NSDefaultRunLoopMode, NSModalPanelRunLoopMode, NSEventTrackingRunLoopMode ]];
+     [pool release];
+ }
+ 
+-- (void)extractZip:(id)sender
++- (void)archiverDone:(NSArray *)what
+ {
+-    NSString *path = [self selectedZip];
+-    NSString *helper = [[NSBundle mainBundle] pathForResource:@"extract-zip" ofType:@"py"];
+-    if (path && helper)
+-        [NSThread detachNewThreadSelector:@selector(runZipHelper:) toTarget:self withObject:@[ helper, path ]];
+-    else
+-        [self zipFinished:nil];
++    NSArray *job = what[0], *made = what[1];
++    BOOL extracting = [job[1] isEqualToString:@"extract"];
++
++    archivesChanged(-1);
++    if ([made count] > 0) {
++        reloadWindowsShowing([made[0] stringByDeletingLastPathComponent], made);
++        if ([self isKindOfClass:[FinderDesktopView class]])
++            [self reload];
++    }
++    if ([made count] < (extracting ? [job count] - 2 : 1))
++        FinderShowError([self window], extracting ? NSLocalizedString(@"Could not extract the archive. Check that it is whole and has no password, and that there is enough free space.", @"")
++                                                  : NSLocalizedString(@"Could not compress. Check the permissions and the free space.", @""), nil);
++}
++
++- (void)startArchiver:(NSString *)verb with:(NSArray *)paths
++{
++    NSString *root = [[NSProcessInfo processInfo] environment][@"ARGON_ROOT"] ?: @"/usr/lib/argonix";
++
++    archivesChanged(1);
++    [NSThread detachNewThreadSelector:@selector(runArchiver:) toTarget:self
++                           withObject:[@[ [root stringByAppendingPathComponent:@"bin/argonix-archive"], verb ] arrayByAddingObjectsFromArray:paths]];
++}
++
++- (void)extractArchives:(id)sender
++{
++    NSArray *paths = [self selectedArchives];
++
++    if (paths != nil)
++        [self startArchiver:@"extract" with:paths];
++}
++
++- (void)compress:(id)sender
++{
++    if ([self canCompress])
++        [self startArchiver:@"zip" with:[self selectedPaths]];
+ }
+ #endif
+ 
+@@ -2572,8 +2961,7 @@ static NSMenuItem *contextItem(NSMenu *menu, NSString *title, SEL action, id tar
+         if ([_selection count] == 1 && entry->kind == KindFile)
+             contextItem(menu, NSLocalizedString(@"Open With…", @""), @selector(openWith:), self, entry->full);
+ #endif
+-        if ([self selectedZip])
+-            contextItem(menu, NSLocalizedString(@"Extract ZIP", @""), @selector(extractZip:), self, nil);
++        [self addArchiveItems:menu];
+ #endif
+ #ifdef __linux__
+         if (SEARCHING)
+@@ -2642,8 +3030,10 @@ static NSMenuItem *contextItem(NSMenu *menu, NSString *title, SEL action, id tar
+     if (sel_isEqual(action, @selector(putBack:)))
+         return [self inTrash] && [_selection count] > 0;
+ #ifdef __linux__
+-    if (sel_isEqual(action, @selector(extractZip:)))
+-        return [self selectedZip] != nil;
++    if (sel_isEqual(action, @selector(extractArchives:)))
++        return [self selectedArchives] != nil;
++    if (sel_isEqual(action, @selector(compress:)))
++        return [self canCompress];
+     if (sel_isEqual(action, @selector(find:)))
+         return _field != nil;
+     if (sel_isEqual(action, @selector(showInFolder:)))
+@@ -3107,27 +3497,26 @@ static id dockPref(CFStringRef key)
+ 
+     _mayDrag = NO;
+     _banding = NO;
+-    if ((mods & NSCommandKeyMask) && i >= 0) {
+-        if ([_selection containsIndex:i])
+-            [_selection removeIndex:i];
+-        else
+-            [_selection addIndex:i];
+-    } else if ((mods & NSShiftKeyMask) && i >= 0) {
+-        [_selection addIndex:i];
+-    } else if (i < 0 || ![_selection containsIndex:i]) {
+-        if (!(mods & (NSShiftKeyMask | NSCommandKeyMask)))
++    BOOL one = YES;
++
++    if (i >= 0)
++        one = [self pick:i with:mods];
++    else {
++        _pickedLast = -1;
++        if (!togglesPick(mods) && !(mods & NSShiftKeyMask))
+             [_selection removeAllIndexes];
+-        if (i >= 0)
+-            [_selection addIndex:i];
+     }
+     [self setNeedsDisplay:YES];
+-    if ([self isDoubleClick:event atIndex:i]) {
++    if ([self isDoubleClick:event atIndex:one ? i : -1]) {
+         [self openSelection:nil];
+     } else if (i >= 0 && [_selection containsIndex:i]) {
+         _mayDrag = YES;
+         _dragStart = p;
+     } else if (i < 0) {
+         _banding = YES;
++        [_bandBase release];
++        _bandBase = [_selection copy];
++        _bandToggles = togglesPick(mods);
+         _bandStart = p;
+         _band = NSZeroRect;
+     }
+@@ -3151,21 +3540,38 @@ static id dockPref(CFStringRef key)
+     [_selection removeAllIndexes];
+     for (NSUInteger i = 0; i < [_entries count]; i++) {
+         NSRect cell = [self itemRect:i];
++        BOOL base = [_bandBase containsIndex:i];
+ 
+-        if (NSIntersectsRect(_band, [self iconRectInCell:cell]))
++        if (NSIntersectsRect(_band, [self iconRectInCell:cell]) ? !(_bandToggles && base) : base)
+             [_selection addIndex:i];
+         if ([was containsIndex:i] != [_selection containsIndex:i])
+             [self setNeedsDisplayInRect:NSInsetRect(cell, -2, -2)];
+     }
+ }
+ 
++// the icons lie anywhere, so between two of them is what the box around both holds
++- (NSIndexSet *)itemsFrom:(NSUInteger)a to:(NSUInteger)b
++{
++    NSMutableIndexSet *in = [NSMutableIndexSet indexSet];
++    NSRect box = NSUnionRect([self iconRectInCell:[self itemRect:a]], [self iconRectInCell:[self itemRect:b]]);
++
++    for (NSUInteger i = 0; i < [_entries count]; i++)
++        if (NSIntersectsRect(box, [self iconRectInCell:[self itemRect:i]]))
++            [in addIndex:i];
++    return in;
++}
++
+ - (void)mouseUp:(NSEvent *)event
+ {
+-    _mayDrag = NO;
+     if (_banding) {
++        _mayDrag = NO;
+         _banding = NO;
+         [self setNeedsDisplayInRect:NSInsetRect(_band, -2, -2)];
++        if (_reloadLate)
++            [self reload];
++        return;
+     }
++    [super mouseUp:event];
+ }
+ 
+ - (void)scrollWheel:(NSEvent *)event
+@@ -3463,8 +3869,7 @@ static id dockPref(CFStringRef key)
+         if ([_selection count] == 1 && entry->kind == KindFile)
+             contextItem(menu, NSLocalizedString(@"Open With…", @""), @selector(openWith:), self, entry->full);
+ #endif
+-        if ([self selectedZip])
+-            contextItem(menu, NSLocalizedString(@"Extract ZIP", @""), @selector(extractZip:), self, nil);
++        [self addArchiveItems:menu];
+ #endif
+         [menu addItem:[NSMenuItem separatorItem]];
+         if (!disk) {
+diff --git a/src/Userspace/Argon/Finder/de.lproj/Localizable.strings b/src/Userspace/Argon/Finder/de.lproj/Localizable.strings
+index e40af5fd..7db95316 100644
+--- a/src/Userspace/Argon/Finder/de.lproj/Localizable.strings
++++ b/src/Userspace/Argon/Finder/de.lproj/Localizable.strings
+@@ -226,3 +226,11 @@
+ "Enter the name or the address of a computer that shares files, with a folder if you know it." = "Gib den Namen oder die Adresse eines Computers ein, der Dateien freigibt, mit einem Ordner, falls du ihn kennst.";
+ "Only servers of the kind smb:// can be opened." = "Nur Server der Art smb:// können geöffnet werden.";
+ "That is what Windows, Macs and most network drives use." = "Diese Art verwenden Windows, Macs und die meisten Netzwerklaufwerke.";
++"Extract" = "Entpacken";
++"Compress “%@”" = "„%@“ komprimieren";
++"Compress %lu Items" = "%lu Objekte komprimieren";
++"working on an archive…" = "ein Archiv wird bearbeitet …";
++"%@ free of %@" = "%@ von %@ frei";
++"%@, %@ free" = "%@, %@ frei";
++"Could not extract the archive. Check that it is whole and has no password, and that there is enough free space." = "Das Archiv konnte nicht entpackt werden. Prüfe, ob es vollständig ist und kein Passwort hat und ob genug Platz frei ist.";
++"Could not compress. Check the permissions and the free space." = "Komprimieren ist fehlgeschlagen. Prüfe die Zugriffsrechte und den freien Speicherplatz.";
