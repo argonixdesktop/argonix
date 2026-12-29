@@ -10,7 +10,8 @@ play silence.wav & sleep 1
 play dark.wav & sleep 2.2; shot listening; wait $!; until_ 'grep -qi dark /tmp/asked 2>/dev/null' 60; echo "asked: $(cat /tmp/asked 2> /dev/null)"; check "Hey Argonix in one breath" 'grep -qi dark /tmp/asked'; sleep 1.5; shot dark
 until_ '[[ "$(call state)" == *idle* ]]' 60; sleep 1.5
 play delete.wav; until_ 'grep -qi delete /tmp/asked' 60; sleep 2; shot card; check "waits for the yes" '[ -e /home/tester/Documents/old.txt ]'; sleep 5; play yes.wav; until_ '[ ! -e /home/tester/Documents/old.txt ]' 40; check "a spoken yes does it" '[ ! -e /home/tester/Documents/old.txt ]' 'cat /tmp/asked; call state'
-sleep 6; n=$(wc -l < /tmp/asked); play other.wav; sleep 5; check "talk that is not for it is left alone" '[ $(wc -l < /tmp/asked) = '$n' ]' 'cat /tmp/asked'
+# talking back and forth it would listen on after its answer
+call set '{"flow":false}' > /dev/null; until_ '[[ "$(call state)" == *idle* ]]' 60; sleep 2; n=$(wc -l < /tmp/asked); play other.wav; sleep 5; check "talk that is not for it is left alone" '[ $(wc -l < /tmp/asked) = '$n' ]' 'cat /tmp/asked'
 # taught by one voice, it leaves another alone
 until_ '[[ "$(call state)" == *idle* ]]' 30; call learn_voice > /dev/null; sleep .5; for i in 0 1 2 3 4; do play me-$i.wav; sleep 1.5; done; check "it learns a voice" '[[ "$(call config)" == *\"knows_me\":\ true* ]]' 'call config'
 n=$(wc -l < /tmp/asked); play them-steam.wav; sleep 5; check "another voice is left alone" '[ $(wc -l < /tmp/asked) = '$n' ]' 'cat /tmp/asked'

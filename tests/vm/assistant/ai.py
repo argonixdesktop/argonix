@@ -10,7 +10,7 @@ class AI(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         m = json.loads(self.rfile.read(int(self.headers['Content-Length'])))['messages']; self.send_response(200); self.end_headers()
         put = lambda d, why=None: (self.wfile.write(('data: ' + json.dumps({'choices': [{'delta': d, 'finish_reason': why}]}) + '\n\n').encode()), self.wfile.flush())
-        q = next(x['content'] for x in reversed(m) if x['role'] == 'user').split('\n', 1)[1].lower(); open('/tmp/asked', 'a').write(q + '\n')
+        q = next(x['content'] for x in reversed(m) if x['role'] == 'user').split('\n', 1)[-1].lower(); open('/tmp/asked', 'a').write(q + '\n')
         k = next((k for k in KNOWN if k[0] in q), (None, None, 'You said: ' + q)); time.sleep(.8)
         if m[-1]['role'] == 'user' and k[1]: put({'tool_calls': [{'index': i, 'id': f'c{len(m)}{i}', 'function': {'name': n, 'arguments': json.dumps(a)}} for i, (n, a) in enumerate(k[1])]}); put({}, 'tool_calls'); return
         text = k[2] if m[-1]['role'] == 'user' or 'said no' not in m[-1]['content'] else 'All right, it stays.'

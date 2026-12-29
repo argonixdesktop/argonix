@@ -10,8 +10,11 @@ publish = false
 [dependencies]
 libc = "0.2"
 regex-lite = "0.1"
-serde_json = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.10"
+serde = "1"
+# only the assistant has it: how words are said depends on what stands before and after them
+fancy-regex = "0.22"
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
@@ -21,7 +24,6 @@ unused_must_use = "deny"
 opt-level = "s"
 lto = true
 codegen-units = 1
-panic = "abort"
 strip = true
 # a sum that does not fit ends the program, it does not go on with a wrong one
 overflow-checks = true

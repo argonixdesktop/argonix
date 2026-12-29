@@ -27,7 +27,7 @@ CachyOS and Arch Linux. It aims to be light enough for older computers and quick
 
 <img src="docs/pictures/assistant.jpg" alt="Argonix Intelligence answering a question, beside its settings">
 
-An assistant that is part of the desktop. Say "Hey Argonix", hold <kbd>Super</kbd> + <kbd>Space</kbd>, or type.
+An assistant that is part of the desktop. Say "Hey Argonix", or click its icon and type.
 
 - **It does things:** opens programs, finds files, writes mail, plans your calendar, sets timers, changes settings.
 - **You choose what it thinks with:** Claude, ChatGPT, Grok or Gemini, with the plan you already have or an API key. Or a server of your own.

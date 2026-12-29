@@ -7,6 +7,8 @@ use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+#[allow(clippy::unit_arg, clippy::type_complexity)]   // one line for each method, and calls as they come in
+pub mod assistant;
 pub mod update;
 
 /// Says why and ends the program.
@@ -58,10 +60,17 @@ pub struct Run<'a> {
     fds: Vec<RawFd>,
     limit: Option<Duration>,
 }
+impl From<Command> for Run<'_> { fn from(command: Command) -> Self { Run { command, input: b"", fds: vec![], limit: None } } }
 impl<'a> Run<'a> {
     pub fn new(program: &str) -> Self {
         let mut command = Command::new(format!("/usr/bin/{program}"));
         command.env_clear().env("PATH", "/usr/bin").env("LC_ALL", "C.UTF-8");
+        Run { command, input: b"", fds: vec![], limit: None }
+    }
+    /// A program of the person's session: found where their session looks, with their environment.
+    pub fn session(program: impl AsRef<OsStr>) -> Self {
+        let mut command = Command::new(program);
+        command.env("LC_ALL", "C.UTF-8");
         Run { command, input: b"", fds: vec![], limit: None }
     }
     pub fn args<I: IntoIterator<Item = S>, S: AsRef<OsStr>>(mut self, a: I) -> Self { self.command.args(a); self }

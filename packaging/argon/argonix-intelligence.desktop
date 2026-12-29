@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Argonix Intelligence
+Comment=Choose an AI and set it up
+Comment[de]=Eine KI wählen und einrichten
+Exec=/usr/lib/argonix/System/Library/CoreServices/Argonix.app/Contents/MacOS/Argonix do settings assistant
+Icon=argonix-intelligence
+Categories=Utility;
+Keywords=AI;assistant;Claude;Codex;ChatGPT;Grok;Gemini;voice;

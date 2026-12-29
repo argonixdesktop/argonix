@@ -18,7 +18,7 @@ from before it. The chooser is built on the Limine boot loader.
 
 <img src="pictures/assistant.jpg" width="800" alt="Argonix Intelligence answering a question">
 
-An assistant that is part of the desktop. Hold <kbd>Super</kbd> and <kbd>Space</kbd> to talk to it, say "Hey Argonix", or click its icon
+An assistant that is part of the desktop. Say "Hey Argonix", or click its icon
 in the menu bar and type.
 
 - **It does things:** opens programs, finds files, writes mail, looks at your calendar, sets timers and changes settings.
