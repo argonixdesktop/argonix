@@ -12,7 +12,8 @@ usage: argonix-update check      looks what there is. Changes nothing of the sys
        argonix-update install    loads all of it, looks whether the desktop still runs with it, then puts it on
 What was found is in /var/lib/argonix/update/state, how far it is in /run/argonix-update, both JSON that everybody may read.
 /etc/argonix/update says where the packages of Argonix come from:
-    source=URL       a folder with the repository argon on the web, or a git repository: ssh://...
+    source=URL       a folder with the repository argon on the web, or a git repository: ssh://... Without it they come from
+                     Argonix's own place on GitHub, and with source=none from nowhere
     branch=updates   for git
 /etc/argonix/update-key is this computer's own key for git, one that may only read";
 

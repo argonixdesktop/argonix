@@ -11,22 +11,26 @@ const CONF: &str = "/etc/argonix/update";
 const KEY: &str = "/etc/argonix/update-key";
 const HOSTS: &str = "/etc/argonix/update-hosts";
 
+/// Where the packages of Argonix are when nobody says otherwise: a branch of its repository, see scripts/publish.sh.
+const PUBLIC: &str = "https://raw.githubusercontent.com/argonixdesktop/argonix/updates";
+
 /// Where the packages of Argonix come from: the address, and the branch for git.
 fn settings(text: &str) -> (String, String) {
     let (mut source, mut branch) = (String::new(), "updates".to_string());
     for (k, v) in text.lines().map(str::trim).filter(|l| !l.starts_with('#')).filter_map(|l| l.split_once('=')) {
         match k.trim() { "source" => source = v.trim().into(), "branch" => branch = v.trim().into(), _ => () }
     }
+    if source.is_empty() { source = PUBLIC.into(); }
     (source, branch)
 }
 /// Whether it is one word after one of these beginnings.
 fn address(at: &str, kinds: &[&str]) -> bool { kinds.iter().any(|k| at.strip_prefix(k).is_some_and(|r| !r.is_empty() && !r.contains(char::is_whitespace))) }
 fn good_branch(b: &str) -> bool { !b.is_empty() && !b.starts_with('-') && b.chars().all(|c| c.is_ascii_alphanumeric() || "_./-".contains(c)) }
 
-/// The address of Argonix's own packages for pacman. Nothing when none is set. Their signatures are what counts, not the way.
+/// The address of Argonix's own packages for pacman. Nothing with source=none. Their signatures are what counts, not the way.
 pub fn ours() -> Res<Option<String>> {
     let (at, branch) = settings(&read(CONF).unwrap_or_default());
-    if at.is_empty() { return Ok(None); }
+    if at == "none" { return Ok(None); }
     if address(&at, &["https://", "http://"]) { return Ok(Some(at.trim_end_matches('/').into())); }
     if !address(&at, &["ssh://", "file://"]) || !good_branch(&branch) { return Err(Trouble::new("source", format!("not an address: {at}"))); }
     let d = format!("{HERE}/argonix");
@@ -101,14 +105,21 @@ fn listed(c: &str, db: &[&str]) -> Res<Vec<Package>> {
 /// Looks what there is, and gives back pacman's settings for it too.
 pub fn check() -> Res<(Vec<Package>, String)> {
     step("check", None, Value::Null)?;
-    let c = config(ours()?.as_deref())?; let d = format!("{HERE}/db"); std::fs::create_dir_all(format!("{d}/sync"))?;
+    let at = ours()?; let mut c = config(at.as_deref())?; let d = format!("{HERE}/db"); std::fs::create_dir_all(format!("{d}/sync"))?;
     // lists of its own: with new ones in pacman's place the next program somebody installs would not fit the rest
     let local = format!("{d}/local");
     if !Path::new(&local).is_symlink() { std::os::unix::fs::symlink("/var/lib/pacman/local", &local)?; }
     gone(format!("{d}/db.lck"))?; // argonix-update runs once at a time
     gone(format!("{d}/sync/browsers.db"))?;
-    let s = run("pacman", &["--config", &c, "--dbpath", &d, "--logfile", "/dev/null", "-Sy", "--noconfirm"])?;
-    if !s.ok() { return Err(why(&s.error())); }
+    let sync = |c: &str| run("pacman", &["--config", c, "--dbpath", &d, "--logfile", "/dev/null", "-Sy", "--noconfirm"]);
+    let s = sync(&c)?;
+    if !s.ok() {
+        // the public place is out of reach, or being filled right now: that keeps nobody from the updates of the system
+        if at.as_deref() != Some(PUBLIC) { return Err(why(&s.error())); }
+        eprintln!("Argonix's own packages are left out this time: {}", tail(&s.error(), 400));
+        c = config(None)?; let s = sync(&c)?;
+        if !s.ok() { return Err(why(&s.error())); }
+    }
     let mut all = listed(&c, &["--dbpath", &d])?; all.extend(browsers::newer());
     Ok((all, c))
 }
@@ -202,7 +213,7 @@ mod tests {
     #[test]
     fn where_from() {
         assert_eq!(settings("# source=no\nsource = ssh://git@host/a=b \nx\nbranch=main\n"), ("ssh://git@host/a=b".into(), "main".into()));
-        assert_eq!(settings(""), ("".into(), "updates".into()));
+        assert_eq!(settings(""), (PUBLIC.into(), "updates".into())); assert_eq!(settings("source=none").0, "none"); assert!(address(PUBLIC, &["https://"]));
         assert!(address("https://a.b/c", &["https://"]) && !address("https://", &["https://"]) && !address("https://a b", &["https://"]) && !address("ext::sh -c x", &["ssh://", "file://"]));
         assert!(good_branch("a/b-c.1") && !good_branch("--upload-pack=x") && !good_branch("a b") && !good_branch(""));
     }

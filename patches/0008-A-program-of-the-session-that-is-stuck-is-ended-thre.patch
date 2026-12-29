@@ -1,0 +1,78 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Argonix <argonix@localhost>
+Date: Tue, 29 Dec 2026 13:24:05 -0600
+Subject: [PATCH 8/8] A program of the session that is stuck is ended three
+ seconds after a restart asked it to
+
+A hang up comes right behind the word to end, and took the one away that would have done it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ linux/argon-session | 17 +++++++++--------
+ 1 file changed, 9 insertions(+), 8 deletions(-)
+
+diff --git a/linux/argon-session b/linux/argon-session
+index ae4f2000..4b31be27 100755
+--- a/linux/argon-session
++++ b/linux/argon-session
+@@ -38,11 +38,12 @@ echo 0 2> /dev/null > /proc/self/oom_score_adj
+ app() { "$ARGON_ROOT/$1/$2.app/Contents/MacOS/$2" > "$logs/$2.log" 2>&1 & }
+ # ends what a helper started and waits for it. One left behind would find the next compositor, and there would be two Docks
+ finish() {
++    # a hang up comes right behind the word to end when the session is stopped. It would leave the one below without its end
++    trap : TERM HUP
+     [ -n "$child" ] && kill "$child" 2> /dev/null || exit 0
+-    ( sleep 3; kill -KILL "$child" 2> /dev/null ) &
+-    hard=$!
++    # three seconds at most. This looks ten times a second, so it is not what the session waits for
++    ( trap '' TERM HUP; for i in $(seq 30); do sleep .1; kill -0 "$child" 2> /dev/null || exit; done; kill -KILL "$child" 2> /dev/null ) &
+     while kill -0 "$child" 2> /dev/null; do wait "$child"; done
+-    kill "$hard" 2> /dev/null
+     exit 0
+ }
+ # a pause a signal can end
+@@ -51,7 +52,7 @@ rest() { sleep "$1" & child=$!; wait "$child"; child=; }
+ keep() {
+     (
+         child=
+-        trap finish TERM
++        trap finish TERM HUP
+         while kill -0 "$compositor" 2> /dev/null; do
+             start=$(date +%s)
+             ARGON_KEPT=1 "$ARGON_ROOT/$1/$2.app/Contents/MacOS/$2" ${3:+"$3"} >> "$logs/$2.log" 2>&1 &
+@@ -114,7 +115,7 @@ start_compositor() {
+     # programs that need an administrator's rights ask through it. Status 2: no login session to answer for
+     (
+         child=
+-        trap finish TERM
++        trap finish TERM HUP
+         while kill -0 "$compositor" 2> /dev/null; do
+             "$ARGON_ROOT/bin/argon-polkit-agent" "$ARGON_ROOT/System/Library/CoreServices/SecurityAgent.app/Contents/MacOS/SecurityAgent" >> "$logs/polkit-agent.log" 2>&1 &
+             child=$!
+@@ -128,7 +129,7 @@ start_compositor() {
+     if [ ! -d /run/archiso ] && [ -x "$ARGON_ROOT/bin/argonix-volumes" ]; then
+         (
+             child=
+-            trap finish TERM
++            trap finish TERM HUP
+             while kill -0 "$compositor" 2> /dev/null; do
+                 "$ARGON_ROOT/bin/argonix-volumes" >> "$logs/argonix-volumes.log" 2>&1 &
+                 child=$!
+@@ -143,7 +144,7 @@ start_compositor() {
+     if [ -e "${XDG_DATA_HOME:-$HOME/.local/share}/argonix/mail/mail.db" ] && [ -x "$ARGON_ROOT/bin/argonix-maild" ]; then
+         (
+             child=
+-            trap finish TERM
++            trap finish TERM HUP
+             while kill -0 "$compositor" 2> /dev/null; do
+                 "$ARGON_ROOT/bin/argonix-maild" >> "$logs/argonix-maild.log" 2>&1 &
+                 child=$!
+@@ -162,7 +163,7 @@ start_compositor() {
+     if [ -e "${XDG_CONFIG_HOME:-$HOME/.config}/argonix/assistant/config.json" ] && [ -x "$ARGON_ROOT/bin/argonix-assistant" ]; then
+         (
+             child=
+-            trap finish TERM
++            trap finish TERM HUP
+             while kill -0 "$compositor" 2> /dev/null; do
+                 "$ARGON_ROOT/bin/argonix-assistant" >> "$logs/argonix-assistant.log" 2>&1 &
+                 child=$!
