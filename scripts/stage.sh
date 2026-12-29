@@ -5,6 +5,14 @@ top=$(cd "$(dirname "$0")/.." && pwd); src=$top/build/src; out=$top/build/stage;
 cs=$out/System/Library/CoreServices; tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 jobs=$tmp/jobs
 r() { printf '%s\0' "$*" >> "$jobs"; }
+# Inter comes first: pictures with words in them have it too, whatever fonts the computer has that builds
+mkdir -p "$top/build/pkgcache"
+zip=$top/build/pkgcache/Inter-4.1.zip
+[ -s "$zip" ] || { curl -fsSL -o "$zip.part" https://github.com/rsms/inter/releases/download/v4.1/Inter-4.1.zip; mv "$zip.part" "$zip"; }
+sha256sum -c --quiet <<< "$(cat "$top/scripts/inter.sha256")  $zip"
+bsdtar -xf "$zip" -C "$tmp" extras/otf LICENSE.txt
+echo "<fontconfig><dir>$tmp/extras/otf</dir><cachedir>$tmp/fontcache</cachedir></fontconfig>" > "$tmp/fonts.conf"; export FONTCONFIG_FILE=$tmp/fonts.conf
+[ "$(fc-match -f '%{family[0]}' Inter)" = Inter ] || { echo "stage.sh: the font Inter is not found" >&2; exit 1; }
 # the logo of Argonix takes the place of upstream's bird everywhere
 black=$top/icons/argonix-symbol-black.svg white=$top/icons/argonix-symbol-white.svg
 res() { echo "$1.app/Contents/Resources"; }
@@ -99,11 +107,7 @@ faces="$out/Library/User Pictures/PureDarwin"
 [ -d "$faces" ] || { mkdir -p "$faces"; python3 "$u/loginwindow/make-pictures.py" "$faces"; }
 
 # Inter, the interface font: the static faces, AppKit's FreeType path takes no variable font
-zip=$top/build/pkgcache/Inter-4.1.zip
-[ -s "$zip" ] || { curl -fsSL -o "$zip.part" https://github.com/rsms/inter/releases/download/v4.1/Inter-4.1.zip; mv "$zip.part" "$zip"; }
-sha256sum -c --quiet <<< "$(cat "$top/scripts/inter.sha256")  $zip"
 mkdir -p "$out/System/Library/Fonts/Inter" "$out/System/Library/Fonts/SourceCodePro"
-bsdtar -xf "$zip" -C "$tmp" extras/otf LICENSE.txt
 rm -f "$tmp"/extras/otf/InterDisplay*; cp "$tmp"/extras/otf/Inter-*.otf "$tmp/LICENSE.txt" "$out/System/Library/Fonts/Inter/"
 find "$top/build/deps/usr/share/fonts" -iname 'SourceCodePro*.otf' -exec cp {} "$out/System/Library/Fonts/SourceCodePro/" \;
 
