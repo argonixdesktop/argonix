@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Boot Argon's session in a throwaway VM and drive it.
 
-usage: run.py OUTDIR [--iso FILE] [--disk FILE]... [--memory GB] [--cpu NAME] [--processors N] [--net] [--plain] [--offline] [--vga] [--vars FILE] [--gl] [--vulkan] [--window] [--systemd|--login] [--gpus N] [--outputs N] [--size WxH] [--env K=V]... [--sh SCRIPT] [--file FILE]... STEP...
+usage: run.py OUTDIR [--iso FILE] [--disk FILE]... [--memory GB] [--cpu NAME] [--processors N] [--net] [--plain] [--offline] [--vga] [--vars FILE] [--gl] [--vulkan] [--window] [--systemd|--login] [--gpus N] [--outputs N] [--size WxH] [--others WxH] [--env K=V]... [--sh SCRIPT] [--file FILE]... STEP...
        SCRIPT lands in the guest as /out/t.sh, type 'sh /out/t.sh' to run it. FILEs land in /out, a root.sh among them
        runs as root instead of the session
        --systemd boots systemd with logind, polkit and AccountsService and the people tester (administrator, password
        first-pass) and other (other-pass). root.sh runs beside the session then
        --login is --systemd with the startup picture and the login screen, nobody is logged in
+       --others is the size of every display but the first
        --iso starts the image FILE as a USB stick in a computer with UEFI and no disk, nothing of this computer is in it.
        Pictures come from the VM's screen then, which takes a VM without --gl
        --disk adds the raw FILE as an NVMe disk that is written to. Without --iso the computer starts from the first one
@@ -31,7 +32,7 @@ processors = None
 iso, disks = None, []
 vulkan, memory, net, vga, vars, cpu = False, 4, False, False, None, None
 offline = plain = False
-gl, outputs, size, env, steps, script, files = False, 1, (1920, 1080), [], [], '', []
+others, gl, outputs, size, env, steps, script, files = None, False, 1, (1920, 1080), [], [], '', []
 while args:
     a = args.pop(0)
     if a == '--gl': gl = True
@@ -52,6 +53,7 @@ while args:
     elif a == '--login': init, login = 'init-systemd', True
     elif a == '--gpus': gpus = int(args.pop(0))
     elif a == '--outputs': outputs = int(args.pop(0))
+    elif a == '--others': others = args.pop(0)
     elif a == '--size': size = tuple(map(int, args.pop(0).split('x')))
     elif a == '--env': env.append(args.pop(0))
     elif a == '--sh': script = args.pop(0)
@@ -89,7 +91,7 @@ q = ['qemu-system-x86_64', '-enable-kvm', '-cpu', 'host', '-smp', processors or 
      # displays after the first count as unplugged until a viewer opens them, so the guest is told they are there
      # the VM's log is a serial console, which Plymouth would take for the only screen
      + (' quiet splash vt.global_cursor_default=0 plymouth.ignore-serial-consoles' if login else '')
-     + ''.join(f' video=Virtual-{i}:{size[0]}x{size[1]}e' for i in range(1 if window else 2, outputs + 1)),
+     + ''.join(f' video=Virtual-{i}:{others or f"{size[0]}x{size[1]}"}e' for i in range(1 if window else 2, outputs + 1)),
      '-serial', f'file:{out}/serial.log', '-qmp', f'unix:{sock}/qmp,server=on,wait=off', '-device', gpu,
      '-device', 'virtio-tablet-pci', '-device', 'virtio-keyboard-pci', '-display',
      f'sdl,full-screen=on,gl={"on" if gl else "off"}' if window else 'egl-headless,rendernode=/dev/dri/renderD128' if gl else 'none']

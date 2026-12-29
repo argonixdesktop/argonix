@@ -12,5 +12,6 @@ for i in $(seq 300); do [ -e /out/before.png ] && break; sleep .2; done
 terminal=$(pgrep -x Terminal); old=$(pgrep -x neuswc); kill -SEGV "$old"; sleep 2; ready; sleep 6; touch /out/back
 for i in $(seq 300); do [ -e /out/end.png ] && break; sleep .2; done
 [ "$(pgrep -x neuswc)" != "$old" ] && [ "$(pgrep -x Terminal)" = "$terminal" ] && echo "PASS: the same Terminal on another compositor" || echo "FAIL: Terminal or compositor"
-for n in program hidden mouse after window; do [ -e /tmp/ok-$n ] && echo "PASS: pasted, $n" || echo "FAIL: not pasted, $n"; done
-ls /tmp/bad-* 2>/dev/null && echo "FAIL: the middle button's text on the clipboard"; echo done
+for n in program hidden mouse after shift interrupt window; do [ -e /tmp/ok-$n ] && echo "PASS: pasted, $n" || echo "FAIL: not pasted, $n"; done
+[ -e /tmp/bad-interrupt ] && echo 'FAIL: Ctrl-C did not interrupt'
+ls /tmp/bad-primary 2>/dev/null && echo "FAIL: the middle button's text on the clipboard"; echo done
