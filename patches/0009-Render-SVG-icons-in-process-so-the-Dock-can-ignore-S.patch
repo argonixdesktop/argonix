@@ -1,0 +1,64 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Argon-Linux <argon-linux@localhost>
+Date: Tue, 29 Dec 2026 14:48:27 -0600
+Subject: [PATCH 09/11] Render SVG icons in process so the Dock can ignore
+ SIGCHLD
+
+---
+ linux/desktop-apps/ArgonDesktopApps.m | 34 +++++++++++++++++----------
+ 1 file changed, 22 insertions(+), 12 deletions(-)
+
+diff --git a/linux/desktop-apps/ArgonDesktopApps.m b/linux/desktop-apps/ArgonDesktopApps.m
+index 6a24acbb..85040ba3 100644
+--- a/linux/desktop-apps/ArgonDesktopApps.m
++++ b/linux/desktop-apps/ArgonDesktopApps.m
+@@ -4,6 +4,7 @@
+ // Follows the Desktop Entry and Icon Theme specifications as far as an application list needs them.
+ #import "ArgonDesktopApps.h"
+ #include "argon_gpu.h"
++#include <librsvg/rsvg.h>
+ #include <errno.h>
+ #include <fcntl.h>
+ #include <signal.h>
+@@ -258,20 +259,29 @@ static NSString *render(NSString *svg, NSString *name, int size)
+         return out;
+     [fm createDirectoryAtPath:cache withIntermediateDirectories:YES attributes:nil error:NULL];
+ 
+-    NSString *part = [out stringByAppendingFormat:@".%d", getpid()], *side = [NSString stringWithFormat:@"%d", size];
+-    char *const argv[] = { "rsvg-convert", "--keep-aspect-ratio", "-w", (char *)[side UTF8String], "-h", (char *)[side UTF8String], "-o",
+-                           (char *)[part fileSystemRepresentation], (char *)[svg fileSystemRepresentation], NULL };
+-    pid_t pid;
+-    int status = -1;
+-
+-    if (posix_spawnp(&pid, argv[0], NULL, NULL, argv, environ) != 0)
+-        return nil;
+-    while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
+-        ;
+-    if (status != 0 || rename([part fileSystemRepresentation], [out fileSystemRepresentation]) != 0) {
+-        unlink([part fileSystemRepresentation]);
++    // The Dock ignores SIGCHLD, so a converter subprocess cannot report its exit status.
++    RsvgHandle *handle = rsvg_handle_new_from_file([svg fileSystemRepresentation], NULL);
++    if (handle == NULL)
+         return nil;
++    cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, size, size);
++    cairo_t *cr = cairo_create(surface);
++    RsvgRectangle viewport = { 0, 0, size, size };
++    BOOL ok = rsvg_handle_render_document(handle, cr, &viewport, NULL) && cairo_status(cr) == CAIRO_STATUS_SUCCESS;
++    cairo_destroy(cr);
++    g_object_unref(handle);
++
++    char *part = g_strdup_printf("%s.XXXXXX", [out fileSystemRepresentation]);
++    int fd = ok ? mkstemp(part) : -1;
++    if (fd >= 0) {
++        close(fd);
++        ok = cairo_surface_write_to_png(surface, part) == CAIRO_STATUS_SUCCESS && rename(part, [out fileSystemRepresentation]) == 0;
++        if (!ok)
++            unlink(part);
+     }
++    cairo_surface_destroy(surface);
++    g_free(part);
++    if (fd < 0 || !ok)
++        return nil;
+     return out;
+ }
+ 

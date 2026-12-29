@@ -1,0 +1,884 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Argonix <argonix@localhost>
+Date: Tue, 29 Dec 2026 14:54:35 -0600
+Subject: [PATCH 10/11] A card that shows what another one draws fetches the
+ frames by itself
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/ThirdParty/neuswc/libswc/compositor.c |  23 ++
+ src/ThirdParty/neuswc/libswc/drm.c        |  38 ++
+ src/ThirdParty/neuswc/libswc/drm.h        |   9 +
+ src/ThirdParty/neuwld/drm.h               |   4 +
+ src/ThirdParty/neuwld/dumb.c              |  13 +
+ src/ThirdParty/neuwld/gl.c                | 446 ++++++++++++++++++++--
+ src/ThirdParty/neuwld/wld.h               |   8 +
+ 7 files changed, 518 insertions(+), 23 deletions(-)
+
+diff --git a/src/ThirdParty/neuswc/libswc/compositor.c b/src/ThirdParty/neuswc/libswc/compositor.c
+index 99ee8ee1..891561e5 100644
+--- a/src/ThirdParty/neuswc/libswc/compositor.c
++++ b/src/ThirdParty/neuswc/libswc/compositor.c
+@@ -164,6 +164,10 @@ struct target {
+ 	struct wld_surface *retired;
+ 	// the frame on its way to the display was made while the session was locked
+ 	bool locked;
++	// surface's display is on a card that fetches its frames, and what changed in surface that it was not sent yet
++	bool fetched;
++	struct screen *screen;
++	pixman_region32_t unsent;
+ 
+ 	struct wl_listener screen_destroy_listener;
+ };
+@@ -229,6 +233,7 @@ handle_screen_destroy(struct wl_listener *listener, void *data)
+ 	if (target->zoom_surface)
+ 		wld_destroy_surface(target->zoom_surface);
+ 	pixman_region32_fini(&target->zoom_damage);
++	pixman_region32_fini(&target->unsent);
+ 	if (target->retired)
+ 		wld_destroy_surface(target->retired);
+ 	wld_destroy_surface(target->surface);
+@@ -274,6 +279,14 @@ handle_screen_frame(struct view_handler *handler, uint32_t time)
+ 		target->retired = NULL;
+ 	}
+ 
++#ifdef ENABLE_DRM
++	// the card has stopped fetching its frames: what it shows may be old, and the CPU brings the next ones
++	if (target->fetched && !target->renew && !drm_still_fetches(target->screen->card)) {
++		target->renew = true;
++		compositor_damage_all();
++	}
++#endif
++
+ 	// not wanted any more and nothing on screen comes from it any more
+ 	if (target->zoom_surface && !target->finished && target->current_surface != target->zoom_surface) {
+ 		wld_destroy_surface(target->zoom_surface);
+@@ -325,6 +338,9 @@ composite_surface(struct target *target, struct screen *screen)
+ {
+ 	uint32_t width, height;
+ 
++#ifdef ENABLE_DRM
++	target->fetched = drm_choose_way(screen->card);
++#endif
+ 	target->density = wld_set_density(swc.backend->renderer, screen->scale) ? screen->scale : 1;
+ 	wld_set_density(swc.backend->renderer, 1);
+ 	screen_pixels(screen, &width, &height);
+@@ -342,8 +358,10 @@ target_new(struct screen *screen)
+ 		goto error0;
+ 	}
+ 
++	target->screen = screen;
+ 	target->zoom = 1;
+ 	pixman_region32_init(&target->zoom_damage);
++	pixman_region32_init(&target->unsent);
+ 	if (!(target->surface = composite_surface(target, screen))) {
+ 		goto error1;
+ 	}
+@@ -2811,6 +2829,7 @@ update_screen(struct screen *screen)
+ 	pixman_region32_intersect_rect(&changed, &changed, 0, 0, width, height);
+ 	if (target->finished || needs_finish(target, screen))
+ 		pixman_region32_union(&target->zoom_damage, &target->zoom_damage, &changed);
++	pixman_region32_union(&target->unsent, &target->unsent, &changed);
+ 	total_damage = wld_surface_damage(target->surface, &changed);
+ 
+ 	/* Don't repaint the screen if it is waiting for a page flip. */
+@@ -2835,8 +2854,12 @@ update_screen(struct screen *screen)
+ 	bool fenced = (screen->card->cursor_with_frames || screen->card != swc.drm->main) &&
+ 	              wld_gl_set_fenced(swc.backend->renderer, true);
+ #endif
++	if (target->fetched)
++		wld_gl_set_changed(swc.backend->renderer, target->surface, &target->unsent);
+ 	renderer_repaint(target, &damage, &base_damage, &compositor.views,
+ 	                 screen);
++	wld_gl_set_changed(swc.backend->renderer, NULL, NULL);
++	pixman_region32_clear(&target->unsent);
+ 	if (trace)
+ 		fprintf(stderr, "ARGON-GL repainted\n");
+ 	pixman_region32_fini(&damage);
+diff --git a/src/ThirdParty/neuswc/libswc/drm.c b/src/ThirdParty/neuswc/libswc/drm.c
+index 24c36b27..de7cbda8 100644
+--- a/src/ThirdParty/neuswc/libswc/drm.c
++++ b/src/ThirdParty/neuswc/libswc/drm.c
+@@ -371,6 +371,39 @@ moves_cursor_slowly(int fd)
+ 	return slow;
+ }
+ 
++bool
++drm_choose_way(struct drm_card *card)
++{
++	bool fetches = false;
++
++	if (card == swc.drm->main)
++		return false;
++	if (card->fetches >= 0 && wld_gl_fetches(swc.backend->renderer, card->render_node) &&
++	    wld_drm_set_scanout(card->context, WLD_DRM_SCANOUT_FETCHED)) {
++		struct wld_buffer *probe = card->fetches ? NULL : wld_create_buffer(card->context, 256, 64, WLD_FORMAT_XRGB8888, WLD_DRM_FLAG_SCANOUT);
++
++		if (!card->fetches) {
++			union wld_object by;
++
++			// a driver without such buffers gives a plain one
++			card->fetches = probe && wld_export(probe, WLD_DRM_OBJECT_FETCHED_BY, &by) && drm_get_framebuffer(card, probe) != 0 ? 1 : -1;
++			MESSAGE("INFO", "%s %s\n", card->path, card->fetches > 0 ? "fetches its frames by itself" : "has no buffers to fetch frames into, the CPU brings them");
++		}
++		if (probe)
++			wld_buffer_unreference(probe);
++		fetches = card->fetches > 0;
++	}
++	if (!fetches)
++		wld_drm_set_scanout(card->context, WLD_DRM_SCANOUT_FOREIGN);
++	return fetches;
++}
++
++bool
++drm_still_fetches(struct drm_card *card)
++{
++	return card->fetches > 0 && wld_gl_fetches(swc.backend->renderer, card->render_node);
++}
++
+ static void
+ close_card(struct drm_card *card)
+ {
+@@ -385,6 +418,9 @@ close_card(struct drm_card *card)
+ 	// the device itself is let go when the last buffer is
+ 	if (card->context)
+ 		wld_destroy_context(card->context);
++	if (card->render_node)
++		wld_gl_stop_fetching(card->render_node);
++	free(card->render_node);
+ 	launch_close_device(card->fd);
+ 	wl_list_remove(&card->link);
+ 	free(card);
+@@ -430,6 +466,8 @@ open_card(const char *path)
+ 			close(card->buffers_fd);
+ 		goto error;
+ 	}
++	if (!main)
++		card->render_node = drmGetRenderDeviceNameFromFd(card->fd);
+ 	if (!main && !wld_drm_set_scanout(card->context, WLD_DRM_SCANOUT_FOREIGN)) {
+ 		ERROR("%s cannot show what another card draws\n", path);
+ 		goto error;
+diff --git a/src/ThirdParty/neuswc/libswc/drm.h b/src/ThirdParty/neuswc/libswc/drm.h
+index 991a9883..00becfc2 100644
+--- a/src/ThirdParty/neuswc/libswc/drm.h
++++ b/src/ThirdParty/neuswc/libswc/drm.h
+@@ -25,6 +25,10 @@ struct drm_card {
+ 	// the cursor goes to the display together with the frames, see primary_plane.c
+ 	bool cursor_with_frames;
+ 	struct wld_context *context;
++	// of a card that is not the main one: its render node, NULL when it has none, and whether the display took a buffer it
++	// fetches its frames into, 0 not tried yet, 1 yes, -1 no
++	char *render_node;
++	int fetches;
+ 	struct wl_event_source *source;
+ 	// cursor planes no screen uses
+ 	struct wl_list free_planes;
+@@ -54,6 +58,11 @@ bool
+ drm_create_screens(struct wl_list *screens);
+ uint32_t
+ drm_get_framebuffer(struct drm_card *card, struct wld_buffer *buffer);
++// chooses how the frames another GPU draws get to this card's next buffers. True when the card fetches them by itself
++bool
++drm_choose_way(struct drm_card *card);
++bool
++drm_still_fetches(struct drm_card *card);
+ 
+ struct screen;
+ struct output;
+diff --git a/src/ThirdParty/neuwld/drm.h b/src/ThirdParty/neuwld/drm.h
+index d115a3a2..877186c8 100644
+--- a/src/ThirdParty/neuwld/drm.h
++++ b/src/ThirdParty/neuwld/drm.h
+@@ -36,6 +36,8 @@ enum wld_drm_object_type {
+ 	WLD_DRM_OBJECT_MODIFIER,
+ 	// ptr to the memory the display reads, of a mapped buffer for WLD_DRM_SCANOUT_FOREIGN and no other. NULL while it is not mapped
+ 	WLD_DRM_OBJECT_MEMORY,
++	// ptr to the render node of the card that fetches the frames, of a buffer for WLD_DRM_SCANOUT_FETCHED and no other
++	WLD_DRM_OBJECT_FETCHED_BY,
+ };
+ 
+ enum wld_drm_flags {
+@@ -60,6 +62,8 @@ enum wld_drm_scanout {
+ 	WLD_DRM_SCANOUT_GPU,
+ 	// of another card than the one that draws, which often cannot reach it: the CPU brings the frames over
+ 	WLD_DRM_SCANOUT_FOREIGN,
++	// of such a card too, which fetches the frames by itself. Ask wld_gl_fetches first
++	WLD_DRM_SCANOUT_FETCHED,
+ };
+ 
+ // for the buffers made from now on. False when the context cannot, nothing changed then
+diff --git a/src/ThirdParty/neuwld/dumb.c b/src/ThirdParty/neuwld/dumb.c
+index 4a14a88f..d58c73da 100644
+--- a/src/ThirdParty/neuwld/dumb.c
++++ b/src/ThirdParty/neuwld/dumb.c
+@@ -44,6 +44,7 @@ struct dumb_context {
+ 	struct wld_context base;
+ 	int fd;
+ 	enum wld_drm_scanout scanout;
++	char *render_node;
+ 	// itself and its buffers: the device stays open until the last of them is gone
+ 	unsigned references;
+ #ifdef WITH_GBM
+@@ -61,6 +62,7 @@ struct dumb_buffer {
+ #ifdef WITH_GBM
+ 	struct gbm_bo *bo;
+ 	uint64_t modifier;
++	bool fetched;
+ #endif
+ };
+ 
+@@ -92,6 +94,7 @@ driver_create_context(int drm_fd)
+ 	context->fd = drm_fd;
+ 	context->scanout = WLD_DRM_SCANOUT_CPU;
+ 	context->references = 1;
++	context->render_node = NULL;
+ #ifdef WITH_GBM
+ 	context->gbm = NULL;
+ #endif
+@@ -128,6 +131,11 @@ static bool export(struct wld_exporter *exporter, struct wld_buffer *base,
+ 			return false;
+ 		object->ptr = &buffer->modifier;
+ 		return true;
++	case WLD_DRM_OBJECT_FETCHED_BY:
++		if (!buffer->bo || !buffer->fetched)
++			return false;
++		object->ptr = buffer->context->render_node;
++		return true;
+ #endif
+ 	case WLD_DRM_OBJECT_MEMORY:
+ 		if (buffer->context->scanout != WLD_DRM_SCANOUT_FOREIGN || !buffer->shadowed)
+@@ -177,6 +185,9 @@ wld_drm_set_scanout(struct wld_context *base, enum wld_drm_scanout kind)
+ #ifdef WITH_GBM
+ 		if (!context->gbm && !(context->gbm = gbm_create_device(context->fd)))
+ 			return false;
++		if (kind == WLD_DRM_SCANOUT_FETCHED && !context->render_node &&
++		    !(context->render_node = drmGetRenderDeviceNameFromFd(context->fd)))
++			return false;
+ #else
+ 		return false;
+ #endif
+@@ -209,6 +220,7 @@ create_gbm(struct dumb_context *context, uint32_t width, uint32_t height, uint32
+ 	}
+ 	dumb_buffer(&buffer->base)->bo = bo;
+ 	dumb_buffer(&buffer->base)->modifier = gbm_bo_get_modifier(bo);
++	dumb_buffer(&buffer->base)->fetched = context->scanout == WLD_DRM_SCANOUT_FETCHED;
+ 	return buffer;
+ }
+ #endif
+@@ -285,6 +297,7 @@ release_context(struct dumb_context *context)
+ 		gbm_device_destroy(context->gbm);
+ #endif
+ 	close(context->fd);
++	free(context->render_node);
+ 	free(context);
+ }
+ 
+diff --git a/src/ThirdParty/neuwld/gl.c b/src/ThirdParty/neuwld/gl.c
+index 7aede919..1681c9ab 100644
+--- a/src/ThirdParty/neuwld/gl.c
++++ b/src/ThirdParty/neuwld/gl.c
+@@ -234,6 +234,8 @@ struct gl_target {
+ 	GLuint pack;
+ 	const uint8_t *packed;
+ 	bool pack_refused;
++	// or how the other card fetches them by itself
++	struct gl_arrival *arrival;
+ };
+ 
+ struct gl_copy;
+@@ -323,7 +325,7 @@ struct gl_renderer {
+ 		int count;
+ 		uint32_t width, height;
+ 	} scanout[WLD_GL_MAX_OUTPUTS];
+-	bool failed;
++	bool failed, software;
+ 	unsigned presents, fail_after;
+ 	// a robust context reports a GPU reset instead of Mesa aborting the compositor, reset_after simulates one
+ 	GLenum (*reset_status)(void);
+@@ -336,6 +338,9 @@ struct gl_renderer {
+ 	bool fenced;
+ 	// frames for another card that wait for the fence of this one
+ 	struct gl_copy *copies;
++	// what the next flush brings that the picture of this owner does not have yet, see wld_gl_set_changed
++	const void *changed_owner;
++	const pixman_region32_t *changed;
+ 	// the device the display was opened on, for the log
+ 	char device[96];
+ };
+@@ -1362,12 +1367,16 @@ static void drop_target_scanout(struct gl_renderer *r, struct gl_target *t)
+ 
+ // a buffer of DRM's is what a display shows: its memory becomes a framebuffer flush can copy into. True for any other buffer
+ // llvmpipe takes imports, and then crashes on memory it may only read
+-static bool is_software(void)
++static bool is_software_name(const char *name)
+ {
+-	const char *name=(const char *)glGetString(GL_RENDERER);
+ 	return name && (strstr(name,"llvmpipe") || strstr(name,"softpipe"));
+ }
+ 
++static bool is_software(void)
++{
++	return is_software_name((const char *)glGetString(GL_RENDERER));
++}
++
+ static bool attach_target_scanout(struct gl_renderer *r, struct gl_target *t)
+ {
+ #ifdef __linux__
+@@ -1424,8 +1433,11 @@ static bool attach_target_scanout(struct gl_renderer *r, struct gl_target *t)
+ // Frames for a display on another card. The GPU puts what changed into a pack buffer, and a thread of its own takes it from
+ // there to the card once the GPU's fence is reached: a slow slot takes most of a refresh for a whole frame, which input must
+ // not wait for. Only the thread's loop runs outside of the compositor's thread
++enum gl_job { GL_JOB_COPY, GL_JOB_FETCH, GL_JOB_FORGET_ARRIVAL, GL_JOB_FORGET_PICTURE, GL_JOB_CLOSE };
++
+ struct gl_copy {
+ 	struct gl_copy *next;
++	enum gl_job job;
+ 	struct gl_renderer *renderer;
+ 	struct wld_buffer *buffer;
+ 	const uint8_t *from;
+@@ -1434,8 +1446,14 @@ struct gl_copy {
+ 	// a sync file to wait for, and an eventfd to tell with, or -1
+ 	int fence, told;
+ 	bool done;
++	// for GL_JOB_FETCH: all of the buffer that is behind, which follows the boxes that are brought over
++	struct gl_courier *courier;
++	struct gl_arrival *arrival;
++	struct gl_picture *picture;
++	size_t size;
++	int shown;
+ 	int count;
+-	struct { int x, y, w, h; size_t at; } boxes[];
++	struct gl_box { int x, y, w, h; size_t at; } boxes[];
+ };
+ 
+ static struct {
+@@ -1446,20 +1464,226 @@ static struct {
+ 	bool running;
+ } copier={ .lock=PTHREAD_MUTEX_INITIALIZER, .more=PTHREAD_COND_INITIALIZER, .less=PTHREAD_COND_INITIALIZER };
+ 
+-static void run_copy(struct gl_copy *c)
++// A card that shows what another one draws fetches the frames by itself. The CPU only moves what changed from the memory of the
++// one driver to that of the other, which is several times faster than writing it through a slow slot. The card keeps the whole
++// picture, so each change comes over once and not once for every buffer of the display. The context belongs to the copying
++// thread. What the compositor's thread keeps of it is marked
++struct gl_courier {
++	struct gl_courier *next;
++	char node[64];
++	// the compositor's: open, and refused for good
++	bool open, refused;
++	// the thread's word that it does not work
++	int failed;
++	// a new one for each context, objects of an old one are gone with it
++	unsigned generation;
++	EGLDisplay display;
++	EGLContext context;
++	EGLSurface surface;
++	bool native_fence;
++	GLenum (*reset_status)(void);
++	struct gl_picture {
++		struct gl_picture *next;
++		// the compositor's
++		const void *owner;
++		uint32_t width, height;
++		uint64_t used;
++		bool filled;
++		// the thread's
++		GLuint texture, fbo, buffer;
++		uint8_t *memory;
++	} *pictures;
++};
++
++// a buffer of the display, on the card it hangs on
++struct gl_arrival {
++	struct gl_courier *courier;
++	unsigned generation;
++	int fd;
++	uint32_t width, height, pitch;
++	uint64_t modifier;
++	EGLImageKHR image;
++	GLuint rb, fbo;
++};
++
++#define MOST_PICTURES 8
++static struct gl_courier *couriers;
++
++static void wait_fence(int fence)
++{
++	struct pollfd reached={ .fd=fence, .events=POLLIN };
++
++	while(poll(&reached,1,1000)<0 && errno==EINTR);
++	close(fence);
++}
++
++static bool courier_current(struct gl_courier *k)
++{
++	return k->context!=EGL_NO_CONTEXT && eglMakeCurrent(k->display,k->surface,k->surface,k->context);
++}
++
++static bool open_arrival(struct gl_courier *k, struct gl_arrival *a)
++{
++	PFNEGLCREATEIMAGEKHRPROC create_image=(PFNEGLCREATEIMAGEKHRPROC)eglGetProcAddress("eglCreateImageKHR");
++	PFNGLEGLIMAGETARGETRENDERBUFFERSTORAGEOESPROC target_storage=
++		(PFNGLEGLIMAGETARGETRENDERBUFFERSTORAGEOESPROC)eglGetProcAddress("glEGLImageTargetRenderbufferStorageOES");
++	EGLint attr[]={ EGL_WIDTH,(EGLint)a->width, EGL_HEIGHT,(EGLint)a->height,
++		EGL_LINUX_DRM_FOURCC_EXT,0x34325258, // XR24
++		EGL_DMA_BUF_PLANE0_FD_EXT,a->fd, EGL_DMA_BUF_PLANE0_OFFSET_EXT,0,
++		EGL_DMA_BUF_PLANE0_PITCH_EXT,(EGLint)a->pitch,
++		EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT,(EGLint)(a->modifier&0xffffffffu),
++		EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT,(EGLint)(a->modifier>>32), EGL_NONE };
++
++	if(a->fbo && a->generation==k->generation) return true;
++	if(!create_image || !target_storage || a->fd<0) return false;
++	if(a->modifier==0x00ffffffffffffffull) attr[12]=EGL_NONE;
++	a->image=create_image(k->display,EGL_NO_CONTEXT,EGL_LINUX_DMA_BUF_EXT,NULL,attr);
++	if(a->image==EGL_NO_IMAGE_KHR) return false;
++	a->generation=k->generation;
++	glGenRenderbuffers(1,&a->rb);
++	glBindRenderbuffer(GL_RENDERBUFFER,a->rb);
++	target_storage(GL_RENDERBUFFER,a->image);
++	glGenFramebuffers(1,&a->fbo);
++	glBindFramebuffer(GL_FRAMEBUFFER,a->fbo);
++	glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_RENDERBUFFER,a->rb);
++	return glCheckFramebufferStatus(GL_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE;
++}
++
++static void drop_arrival(struct gl_courier *k, struct gl_arrival *a)
+ {
+-	if(c->fence>=0) {
+-		struct pollfd reached={ .fd=c->fence, .events=POLLIN };
++	PFNEGLDESTROYIMAGEKHRPROC destroy_image=(PFNEGLDESTROYIMAGEKHRPROC)eglGetProcAddress("eglDestroyImageKHR");
+ 
+-		while(poll(&reached,1,1000)<0 && errno==EINTR);
+-		close(c->fence);
++	if(a->image!=EGL_NO_IMAGE_KHR && a->generation==k->generation && courier_current(k)) {
++		if(a->fbo) glDeleteFramebuffers(1,&a->fbo);
++		if(a->rb) glDeleteRenderbuffers(1,&a->rb);
++		if(destroy_image) destroy_image(k->display,a->image);
++	}
++	if(a->fd>=0) close(a->fd);
++	free(a);
++}
++
++static bool open_picture(struct gl_picture *p)
++{
++	PFNGLBUFFERSTORAGEPROC storage=(PFNGLBUFFERSTORAGEPROC)eglGetProcAddress("glBufferStorage");
++	const GLsizeiptr size=(GLsizeiptr)p->width*p->height*4;
++	const GLbitfield how=GL_MAP_WRITE_BIT|GL_MAP_PERSISTENT_BIT|GL_MAP_COHERENT_BIT;
++
++	if(p->memory) return true;
++	if(!storage) return false;
++	glGenTextures(1,&p->texture);
++	glBindTexture(GL_TEXTURE_2D,p->texture);
++	glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
++	glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
++	glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,(GLsizei)p->width,(GLsizei)p->height,0,GL_BGRA,GL_UNSIGNED_BYTE,NULL);
++	glGenFramebuffers(1,&p->fbo);
++	glBindFramebuffer(GL_FRAMEBUFFER,p->fbo);
++	glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,p->texture,0);
++	if(glCheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE) return false;
++	glGenBuffers(1,&p->buffer);
++	glBindBuffer(GL_PIXEL_UNPACK_BUFFER,p->buffer);
++	storage(GL_PIXEL_UNPACK_BUFFER,size,NULL,how|GL_CLIENT_STORAGE_BIT);
++	if(glGetError()==GL_NO_ERROR) p->memory=glMapBufferRange(GL_PIXEL_UNPACK_BUFFER,0,size,how);
++	glBindBuffer(GL_PIXEL_UNPACK_BUFFER,0);
++	return p->memory!=NULL;
++}
++
++static void drop_picture(struct gl_courier *k, struct gl_picture *p)
++{
++	if(p->texture && courier_current(k)) {
++		if(p->buffer) glDeleteBuffers(1,&p->buffer);
++		if(p->fbo) glDeleteFramebuffers(1,&p->fbo);
++		glDeleteTextures(1,&p->texture);
++	}
++	free(p);
++}
++
++// returns when the frame is in the display's buffer
++static bool fetch(struct gl_copy *c)
++{
++	static PFNEGLCREATESYNCKHRPROC create;
++	static PFNEGLDESTROYSYNCKHRPROC destroy_sync;
++	static PFNEGLDUPNATIVEFENCEFDANDROIDPROC dup_fence;
++	struct gl_courier *k=c->courier;
++	struct gl_picture *p=c->picture;
++	const int h=(int)p->height;
++	int fence=-1;
++
++	// ARGON_GFX_FETCH_FAIL_AFTER=N: the card refuses after N frames, to test the way back to the CPU
++	static unsigned frames, fail_after=UINT32_MAX;
++	if(fail_after==UINT32_MAX) fail_after=getenv("ARGON_GFX_FETCH_FAIL_AFTER")?(unsigned)atoi(getenv("ARGON_GFX_FETCH_FAIL_AFTER")):0;
++	if(fail_after && ++frames>fail_after) return false;
++	if(!courier_current(k) || !open_arrival(k,c->arrival) || !open_picture(p)) return false;
++	memcpy(p->memory,c->from,c->size);
++	// both sides keep GL's rows, bottom up, and only the display's buffer runs top down
++	glBindBuffer(GL_PIXEL_UNPACK_BUFFER,p->buffer);
++	glBindTexture(GL_TEXTURE_2D,p->texture);
++	for(int i=0;i<c->count;i++) {
++		const struct gl_box *b=&c->boxes[i];
++		glTexSubImage2D(GL_TEXTURE_2D,0,b->x,h-b->y-b->h,b->w,b->h,GL_BGRA,GL_UNSIGNED_BYTE,(const void *)b->at);
++	}
++	glBindBuffer(GL_PIXEL_UNPACK_BUFFER,0);
++	glBindFramebuffer(GL_READ_FRAMEBUFFER,p->fbo);
++	glBindFramebuffer(GL_DRAW_FRAMEBUFFER,c->arrival->fbo);
++	for(int i=c->count;i<c->count+c->shown;i++) {
++		const struct gl_box *b=&c->boxes[i];
++		glBlitFramebuffer(b->x,h-b->y-b->h,b->x+b->w,h-b->y, b->x,b->y+b->h,b->x+b->w,b->y, GL_COLOR_BUFFER_BIT,GL_NEAREST);
++	}
++	if(!create) {
++		create=(PFNEGLCREATESYNCKHRPROC)eglGetProcAddress("eglCreateSyncKHR");
++		destroy_sync=(PFNEGLDESTROYSYNCKHRPROC)eglGetProcAddress("eglDestroySyncKHR");
++		dup_fence=(PFNEGLDUPNATIVEFENCEFDANDROIDPROC)eglGetProcAddress("eglDupNativeFenceFDANDROID");
++	}
++	// a thread that sleeps until then, glFinish can spin
++	if(k->native_fence && create && destroy_sync && dup_fence) {
++		EGLSyncKHR sync=create(k->display,EGL_SYNC_NATIVE_FENCE_ANDROID,NULL);
++		if(sync!=EGL_NO_SYNC_KHR) {
++			glFlush();
++			fence=dup_fence(k->display,sync);
++			destroy_sync(k->display,sync);
++		}
++	}
++	if(fence>=0) wait_fence(fence);
++	else glFinish();
++	GLenum err=glGetError(), status=k->reset_status?k->reset_status():GL_NO_ERROR;
++	if(err!=GL_NO_ERROR || status!=GL_NO_ERROR) {
++		fprintf(stderr,"neuwld: %s fetches no frame, gl 0x%x reset 0x%x\n",k->node,err,status);
++		return false;
++	}
++	return true;
++}
++
++static void close_courier(struct gl_courier *k)
++{
++	if(k->display==EGL_NO_DISPLAY) return;
++	if(courier_current(k)) eglMakeCurrent(k->display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);
++	if(k->context!=EGL_NO_CONTEXT) eglDestroyContext(k->display,k->context);
++	if(k->surface!=EGL_NO_SURFACE) eglDestroySurface(k->display,k->surface);
++	eglTerminate(k->display);
++	k->display=EGL_NO_DISPLAY; k->context=EGL_NO_CONTEXT; k->surface=EGL_NO_SURFACE;
++}
++
++static void run_copy(struct gl_copy *c)
++{
++	if(c->fence>=0) wait_fence(c->fence);
++	switch(c->job) {
++	case GL_JOB_COPY:
++		// GL's rows run bottom up
++		for(int i=0;i<c->count;i++)
++			for(int y=0;y<c->boxes[i].h;y++)
++				memcpy(c->to+(size_t)(c->boxes[i].y+y)*c->pitch+(size_t)c->boxes[i].x*4,
++				       c->from+c->boxes[i].at+(size_t)(c->boxes[i].h-1-y)*(size_t)c->boxes[i].w*4,(size_t)c->boxes[i].w*4);
++		__sync_synchronize();
++		break;
++	case GL_JOB_FETCH:
++		if(!__atomic_load_n(&c->courier->failed,__ATOMIC_ACQUIRE) && !fetch(c)) {
++			fprintf(stderr,"neuwld: %s does not fetch its frames, the CPU brings them\n",c->courier->node);
++			__atomic_store_n(&c->courier->failed,1,__ATOMIC_RELEASE);
++		}
++		break;
++	case GL_JOB_FORGET_ARRIVAL: drop_arrival(c->courier,c->arrival); break;
++	case GL_JOB_FORGET_PICTURE: drop_picture(c->courier,c->picture); break;
++	case GL_JOB_CLOSE: close_courier(c->courier); break;
+ 	}
+-	// GL's rows run bottom up
+-	for(int i=0;i<c->count;i++)
+-		for(int y=0;y<c->boxes[i].h;y++)
+-			memcpy(c->to+(size_t)(c->boxes[i].y+y)*c->pitch+(size_t)c->boxes[i].x*4,
+-			       c->from+c->boxes[i].at+(size_t)(c->boxes[i].h-1-y)*(size_t)c->boxes[i].w*4,(size_t)c->boxes[i].w*4);
+-	__sync_synchronize();
+ 	if(c->told>=0) {
+ 		if(eventfd_write(c->told,1)!=0) fprintf(stderr,"neuwld: a copied frame is not told of: %s\n",strerror(errno));
+ 		close(c->told);
+@@ -1469,6 +1693,7 @@ static void run_copy(struct gl_copy *c)
+ static void *copy_frames(void *data)
+ {
+ 	(void)data;
++	eglBindAPI(EGL_OPENGL_API);
+ 	pthread_mutex_lock(&copier.lock);
+ 	for(;;) {
+ 		struct gl_copy *c=copier.first;
+@@ -1529,12 +1754,148 @@ static void drop_done_copies(void)
+ 	pthread_mutex_unlock(&copier.lock);
+ 	while(done) {
+ 		struct gl_copy *next=done->next;
+-		wld_buffer_unreference(done->buffer);
++		if(done->buffer) wld_buffer_unreference(done->buffer);
+ 		free(done);
+ 		done=next;
+ 	}
+ }
+ 
++static void send_job(enum gl_job job, struct gl_courier *k, struct gl_arrival *a, struct gl_picture *p)
++{
++	struct gl_copy *c=calloc(1,sizeof(*c));
++
++	if(!c) return;
++	c->job=job; c->courier=k; c->arrival=a; c->picture=p;
++	c->fence=c->told=-1;
++	start_copy(c);
++}
++
++static void destroy(struct wld_renderer *base);
++
++static struct gl_courier *courier_for(const char *node)
++{
++	struct gl_courier *k=couriers;
++
++	while(k && strcmp(k->node,node)) k=k->next;
++	return k;
++}
++
++EXPORT bool wld_gl_fetches(struct wld_renderer *base, const char *node)
++{
++	// the second GPU of a virtual machine has only llvmpipe
++	const bool test=getenv("ARGON_GPU_TEST")!=NULL;
++	struct gl_courier *k;
++	struct gl_renderer *r;
++
++	if(!wld_is_gl(base) || !node || !*node || getenv("ARGON_GFX_NO_FETCH")) return false;
++	r=gl_renderer(base);
++	// the card that draws has these buffers itself, and without fences nothing waits for the thread
++	if(r->failed || !r->native_fence || !strcmp(r->device,node) || (r->software && !test)) return false;
++	if(!(k=courier_for(node))) {
++		if(!(k=calloc(1,sizeof(*k)))) return false;
++		snprintf(k->node,sizeof(k->node),"%s",node);
++		k->next=couriers; couriers=k;
++	}
++	if(__atomic_load_n(&k->failed,__ATOMIC_ACQUIRE)) k->refused=true;
++	if(k->open || k->refused) return !k->refused;
++	// an earlier close may still be on its way
++	pthread_mutex_lock(&copier.lock);
++	for(struct gl_copy *c=copier.first;c;c=c->next)
++		while(c->courier==k && !c->done) pthread_cond_wait(&copier.less,&copier.lock);
++	pthread_mutex_unlock(&copier.lock);
++
++	// what the shaders of the renderer in use are written in stays
++	const bool was_140=glsl_140, was_120=glsl_120;
++	struct gl_renderer *made=(struct gl_renderer *)wld_gl_create_renderer_on(node);
++	glsl_140=was_140; glsl_120=was_120;
++	k->refused=true;
++	if(!made) return false;
++	if(made->native_fence && (!made->software || test)) {
++		// its context and nothing else is wanted
++		k->display=made->display; k->context=made->context; k->surface=made->surface;
++		k->native_fence=made->native_fence; k->reset_status=made->reset_status;
++		k->generation++;
++		k->open=true; k->refused=false;
++		fprintf(stderr,"neuwld: %s fetches its frames by itself\n",node);
++		free(made);
++	} else destroy(&made->base);
++	return k->open;
++}
++
++EXPORT void wld_gl_stop_fetching(const char *node)
++{
++	struct gl_courier *k=courier_for(node);
++
++	if(!k) return;
++	k->refused=false;
++	if(!k->open) return;
++	k->open=false;
++	while(k->pictures) {
++		struct gl_picture *p=k->pictures;
++		k->pictures=p->next;
++		send_job(GL_JOB_FORGET_PICTURE,k,NULL,p);
++	}
++	send_job(GL_JOB_CLOSE,k,NULL,NULL);
++	// a new try begins afresh
++	pthread_mutex_lock(&copier.lock);
++	for(struct gl_copy *c=copier.first;c;c=c->next)
++		while(c->courier==k && !c->done) pthread_cond_wait(&copier.less,&copier.lock);
++	pthread_mutex_unlock(&copier.lock);
++	__atomic_store_n(&k->failed,0,__ATOMIC_RELEASE);
++}
++
++EXPORT void wld_gl_set_changed(struct wld_renderer *base, const void *owner, const pixman_region32_t *changed)
++{
++	if(!wld_is_gl(base)) return;
++	gl_renderer(base)->changed_owner=owner;
++	gl_renderer(base)->changed=changed;
++}
++
++// what the card has of this owner's picture. A new one is not filled
++static struct gl_picture *picture_for(struct gl_courier *k, const void *owner, uint32_t width, uint32_t height)
++{
++	static uint64_t serial;
++	struct gl_picture **at, **oldest=NULL, *p;
++	int count=0;
++
++	for(at=&k->pictures;(p=*at);at=&p->next) {
++		if(p->owner==owner) break;
++		if(!oldest || p->used<(*oldest)->used) oldest=at;
++		count++;
++	}
++	if(p && (p->width!=width || p->height!=height)) oldest=at;
++	else if(p) { p->used=++serial; return p; }
++	if(p || count>=MOST_PICTURES) {
++		p=*oldest;
++		*oldest=p->next;
++		send_job(GL_JOB_FORGET_PICTURE,k,NULL,p);
++	}
++	if(!(p=calloc(1,sizeof(*p)))) return NULL;
++	p->owner=owner; p->width=width; p->height=height; p->used=++serial;
++	p->next=k->pictures; k->pictures=p;
++	return p;
++}
++
++static void forget_pictures(void)
++{
++	for(struct gl_courier *k=couriers;k;k=k->next)
++		for(struct gl_picture *p=k->pictures;p;p=p->next) p->filled=false;
++}
++
++static struct gl_arrival *new_arrival(struct wld_buffer *buffer, const char *node)
++{
++	struct gl_courier *k=courier_for(node);
++	union wld_object layout, object;
++	struct gl_arrival *a;
++
++	if(!k || !k->open || !(a=calloc(1,sizeof(*a)))) return NULL;
++	a->courier=k;
++	a->width=buffer->width; a->height=buffer->height; a->pitch=buffer->pitch;
++	a->fd=wld_export(buffer,WLD_DRM_OBJECT_PRIME_FD,&object)?object.i:-1;
++	if(wld_export(buffer,WLD_DRM_OBJECT_MODIFIER,&layout)) a->modifier=*(uint64_t *)layout.ptr;
++	return a;
++}
++
+ static bool pack_target(struct gl_renderer *r, struct gl_target *t)
+ {
+ 	static PFNGLBUFFERSTORAGEPROC storage;
+@@ -1560,13 +1921,22 @@ static bool pack_target(struct gl_renderer *r, struct gl_target *t)
+ // has the GPU put the damaged parts where the thread takes them from. wld_gl_fence sends that off
+ static bool read_back_later(struct gl_renderer *r, struct gl_target *t)
+ {
+-	int w=(int)t->buffer->width, h=(int)t->buffer->height, count=0;
+-	pixman_box32_t *b=pixman_region32_rectangles(&t->buffer->damage,&count);
++	int w=(int)t->buffer->width, h=(int)t->buffer->height, count=0, total=0;
++	const void *owner=r->changed ? r->changed_owner : t->buffer;
++	const pixman_region32_t *region=r->changed && t->arrival ? r->changed : &t->buffer->damage;
++	pixman_box32_t whole={ 0,0,w,h }, *b=pixman_region32_rectangles((pixman_region32_t *)region,&count);
++	pixman_box32_t *all=pixman_region32_rectangles(&t->buffer->damage,&total);
++	struct gl_picture *picture=NULL;
+ 	struct gl_copy *c;
+ 	size_t at=0;
+ 
+-	if(!r->fenced || !t->memory || !pack_target(r,t)) return false;
+-	if(!(c=calloc(1,sizeof(*c)+(size_t)count*sizeof(c->boxes[0])))) return false;
++	r->changed=NULL; r->changed_owner=NULL;
++	if(!r->fenced || (!t->memory && !t->arrival) || !pack_target(r,t)) return false;
++	if(t->arrival) {
++		if(!t->arrival->courier->open || !(picture=picture_for(t->arrival->courier,owner,t->buffer->width,t->buffer->height))) return false;
++		if(!picture->filled) { b=&whole; count=1; }
++	}
++	if(!(c=calloc(1,sizeof(*c)+(size_t)(count+total)*sizeof(c->boxes[0])))) return false;
+ 	finish_copies(r,t->buffer);
+ 	glBindFramebuffer(GL_READ_FRAMEBUFFER,t->fbo);
+ 	glBindBuffer(GL_PIXEL_PACK_BUFFER,t->pack);
+@@ -1575,12 +1945,21 @@ static bool read_back_later(struct gl_renderer *r, struct gl_target *t)
+ 		int x2=b[i].x2>w?w:b[i].x2, y2=b[i].y2>h?h:b[i].y2;
+ 		if(x2<=x1 || y2<=y1) continue;
+ 		glReadPixels(x1,h-y2,x2-x1,y2-y1,GL_BGRA,GL_UNSIGNED_BYTE,(void *)at);
+-		c->boxes[c->count].x=x1; c->boxes[c->count].y=y1;
+-		c->boxes[c->count].w=x2-x1; c->boxes[c->count].h=y2-y1;
+-		c->boxes[c->count++].at=at;
++		c->boxes[c->count++]=(struct gl_box){ x1,y1,x2-x1,y2-y1,at };
+ 		at+=(size_t)(x2-x1)*(size_t)(y2-y1)*4;
+ 	}
+ 	glBindBuffer(GL_PIXEL_PACK_BUFFER,0);
++	if(picture) {
++		for(int i=0;i<total;i++) {
++			int x1=all[i].x1<0?0:all[i].x1, y1=all[i].y1<0?0:all[i].y1;
++			int x2=all[i].x2>w?w:all[i].x2, y2=all[i].y2>h?h:all[i].y2;
++			if(x2>x1 && y2>y1) c->boxes[c->count+c->shown++]=(struct gl_box){ x1,y1,x2-x1,y2-y1,0 };
++		}
++		c->job=GL_JOB_FETCH;
++		c->courier=t->arrival->courier; c->arrival=t->arrival; c->picture=picture;
++		picture->filled=true;
++	}
++	c->size=at;
+ 	c->renderer=r;
+ 	c->buffer=t->buffer;
+ 	wld_buffer_reference(c->buffer);
+@@ -1617,6 +1996,7 @@ static int send_copies(struct gl_renderer *r, int fence)
+ 
+ static void drop_waiting_copies(struct gl_renderer *r)
+ {
++	if(r->copies) forget_pictures();
+ 	while(r->copies) {
+ 		struct gl_copy *c=r->copies;
+ 		r->copies=c->next;
+@@ -1631,6 +2011,10 @@ static void free_target(struct gl_renderer *r, struct gl_target *t)
+ 	if (r->target==t) r->target=NULL;
+ 	if(t->pack) glDeleteBuffers(1,&t->pack);
+ 	t->pack=0; t->packed=NULL; t->memory=NULL; t->pack_refused=false;
++#ifdef __linux__
++	if(t->arrival) send_job(GL_JOB_FORGET_ARRIVAL,t->arrival->courier,t->arrival,NULL);
++#endif
++	t->arrival=NULL;
+ 	drop_target_scanout(r,t);
+ 	glDeleteFramebuffers(1,&t->fbo); glDeleteTextures(1,&t->texture);
+ 	if(t->mapped) wld_unmap(t->buffer);
+@@ -1683,6 +2067,10 @@ static bool set_target(struct wld_renderer *base, struct buffer *buffer)
+ 		// a GPU the display does not hang on often cannot draw there: its frames are read back and copied
+ #ifdef __linux__
+ 		union wld_object memory;
++		if(wld_export(t->buffer,WLD_DRM_OBJECT_FETCHED_BY,&memory)) {
++			t->read_back=true;
++			t->arrival=new_arrival(t->buffer,memory.ptr);
++		} else
+ 		if(wld_export(t->buffer,WLD_DRM_OBJECT_MEMORY,&memory)) {
+ 			t->read_back=true;
+ 			t->mapped=wld_map(t->buffer);
+@@ -2137,6 +2525,14 @@ static void flush(struct wld_renderer *base)
+ 			base->target=NULL;
+ 			return;
+ 		}
++#endif
++#ifdef __linux__
++		// nothing else reaches such a buffer: the display keeps its picture until the compositor has made plain ones
++		if(t->arrival) {
++			__atomic_store_n(&t->arrival->courier->failed,1,__ATOMIC_RELEASE);
++			base->target=NULL;
++			return;
++		}
+ #endif
+ 		read_back(r,t);
+ 		check_drawing(r);
+@@ -2247,6 +2643,9 @@ static void destroy(struct wld_renderer *base)
+ 		for(unsigned i=0;i<ARRAY_LENGTH(r->targets);i++) {
+ 			struct gl_target *t=&r->targets[i];
+ 			if(!t->buffer) continue;
++#ifdef __linux__
++			if(t->arrival) send_job(GL_JOB_FORGET_ARRIVAL,t->arrival->courier,t->arrival,NULL);
++#endif
+ 			drop_target_scanout(r,t);
+ 			if(t->pack) glDeleteBuffers(1,&t->pack);
+ 			glDeleteFramebuffers(1,&t->fbo); glDeleteTextures(1,&t->texture);
+@@ -2322,6 +2721,7 @@ EXPORT struct wld_renderer *wld_gl_create_renderer_on(const char *gpu)
+ 	if(!r->reset_status) r->reset_status=(GLenum (*)(void))eglGetProcAddress("glGetGraphicsResetStatusARB");
+ 	if(!r->reset_status) r->reset_status=(GLenum (*)(void))eglGetProcAddress("glGetGraphicsResetStatusKHR");
+ 	// Mesa's drivers put a fence on every shared buffer they draw to and the kernel's flip waits for it, NVIDIA's do not
++	r->software=is_software();
+ 	const char *vendor=(const char *)glGetString(GL_VENDOR);
+ 	r->implicit_sync=vendor && !strstr(vendor,"NVIDIA");
+ 	const char *egl_extensions=p_eglQueryString ? p_eglQueryString(r->display,EGL_EXTENSIONS) : NULL;
+diff --git a/src/ThirdParty/neuwld/wld.h b/src/ThirdParty/neuwld/wld.h
+index bfcf8046..7fb8b0ba 100644
+--- a/src/ThirdParty/neuwld/wld.h
++++ b/src/ThirdParty/neuwld/wld.h
+@@ -426,6 +426,14 @@ int wld_gl_fence(struct wld_renderer *renderer);
+ // with true wld_flush no longer waits for the GPU where the display does not either, the caller takes a wld_gl_fence and
+ // shows the buffer when that is reached. False when flush waits as ever or need not, there is no fence to take then
+ bool wld_gl_set_fenced(struct wld_renderer *renderer, bool fenced);
++// true when the card with this render node can fetch the frames another one draws for its displays, which costs far less than
++// the CPU bringing them. Opens the card's GPU at the first call. False from then on once that has failed
++bool wld_gl_fetches(struct wld_renderer *renderer, const char *node);
++// lets go of the card's GPU, when no display of it is left
++void wld_gl_stop_fetching(const char *node);
++// what changed in the owner's picture since the last frame of it, for the next wld_flush, which has to come before the region
++// goes. The buffer's own damage is all that this buffer missed, and the card has most of that already
++void wld_gl_set_changed(struct wld_renderer *renderer, const void *owner, const pixman_region32_t *changed);
+ // returns when nothing drawn so far reads the program's buffer any more, for one that is given back without a fence
+ void wld_gl_finish_reading(struct wld_renderer *renderer, struct wld_buffer *buffer);
+ // What owner, such as a window, shows is in this buffer now, and only changed differs from what it showed before: the rest is

@@ -4,7 +4,7 @@
 set -euo pipefail
 top=$(cd "$(dirname "$0")/.." && pwd); cache=$top/build/pkgcache; deps=$top/build/deps
 mkdir -p "$cache" "$deps"
-pkgs=(extra/rust clang cmake ninja meson patchelf ccache libdispatch robin-map wayland-protocols seatd libvterm
+pkgs=(extra/rust librsvg clang cmake ninja meson patchelf ccache libdispatch robin-map wayland-protocols seatd libvterm
       wlr-randr grim wtype wl-clipboard swayidle foot weston sway adobe-source-code-pro-fonts
       qemu-system-x86 qemu-hw-display-virtio-gpu qemu-hw-display-virtio-gpu-pci qemu-hw-display-virtio-gpu-gl
       qemu-hw-display-virtio-gpu-pci-gl qemu-ui-opengl qemu-ui-egl-headless virtiofsd python-numpy python-pillow greetd archiso arch-install-scripts erofs-utils squashfs-tools dosfstools git-lfs

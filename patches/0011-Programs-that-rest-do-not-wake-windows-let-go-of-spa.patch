@@ -1,0 +1,344 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Argonix <argonix@localhost>
+Date: Tue, 29 Dec 2026 14:54:35 -0600
+Subject: [PATCH 11/11] Programs that rest do not wake, windows let go of spare
+ pictures, and librsvg loads for a new icon only
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ linux/desktop-apps/ArgonDesktopApps.m     | 50 +++++++++++++++----
+ linux/monitor/MonitorView.h               |  2 +-
+ linux/monitor/MonitorView.m               | 11 ++++-
+ src/Frameworks/AppKit/NSApplication.m     | 12 ++++-
+ src/Frameworks/WindowServer/rpc_wayland.c | 58 ++++++++++++++++++++++-
+ src/Userspace/Argon/MenuBar/main.m        | 25 +++++++---
+ 6 files changed, 135 insertions(+), 23 deletions(-)
+
+diff --git a/linux/desktop-apps/ArgonDesktopApps.m b/linux/desktop-apps/ArgonDesktopApps.m
+index 85040ba3..8f9d71ac 100644
+--- a/linux/desktop-apps/ArgonDesktopApps.m
++++ b/linux/desktop-apps/ArgonDesktopApps.m
+@@ -4,6 +4,7 @@
+ // Follows the Desktop Entry and Icon Theme specifications as far as an application list needs them.
+ #import "ArgonDesktopApps.h"
+ #include "argon_gpu.h"
++#include <dlfcn.h>
+ #include <librsvg/rsvg.h>
+ #include <errno.h>
+ #include <fcntl.h>
+@@ -248,6 +249,33 @@ NSDictionary *ArgonReadDesktopFile(NSString *file)
+     return app;
+ }
+ 
++// librsvg brings Pango, Cairo and GLib along. Only a new icon needs it, what was drawn once is in the cache, so it is not linked
++// but loaded then
++#define SVG_FUNCS(X) X(rsvg_handle_new_from_file) X(rsvg_handle_render_document) X(g_object_unref) X(cairo_image_surface_create) \
++    X(cairo_create) X(cairo_status) X(cairo_destroy) X(cairo_surface_write_to_png) X(cairo_surface_destroy)
++#define X(name) static __typeof__(&name) p_##name;
++SVG_FUNCS(X)
++#undef X
++
++static BOOL loadSVG(void)
++{
++    static dispatch_once_t once;
++    static BOOL loaded;
++
++    dispatch_once(&once, ^{
++        // finds what the library itself hangs on too
++        void *lib = dlopen("librsvg-2.so.2", RTLD_NOW | RTLD_LOCAL);
++
++        loaded = lib != NULL;
++#define X(name) if (loaded && (p_##name = (__typeof__(p_##name))dlsym(lib, #name)) == NULL) loaded = NO;
++        SVG_FUNCS(X)
++#undef X
++        if (!loaded)
++            NSLog(@"icons: no librsvg: %s", dlerror() ?: "too old");
++    });
++    return loaded;
++}
++
+ static NSString *render(NSString *svg, NSString *name, int size)
+ {
+     NSString *cache = [variable("XDG_CACHE_HOME", [NSHomeDirectory() stringByAppendingPathComponent:@".cache"]) stringByAppendingPathComponent:@"argon/icons"];
+@@ -260,26 +288,28 @@ static NSString *render(NSString *svg, NSString *name, int size)
+     [fm createDirectoryAtPath:cache withIntermediateDirectories:YES attributes:nil error:NULL];
+ 
+     // The Dock ignores SIGCHLD, so a converter subprocess cannot report its exit status.
+-    RsvgHandle *handle = rsvg_handle_new_from_file([svg fileSystemRepresentation], NULL);
++    if (!loadSVG())
++        return nil;
++    RsvgHandle *handle = p_rsvg_handle_new_from_file([svg fileSystemRepresentation], NULL);
+     if (handle == NULL)
+         return nil;
+-    cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, size, size);
+-    cairo_t *cr = cairo_create(surface);
++    cairo_surface_t *surface = p_cairo_image_surface_create(CAIRO_FORMAT_ARGB32, size, size);
++    cairo_t *cr = p_cairo_create(surface);
+     RsvgRectangle viewport = { 0, 0, size, size };
+-    BOOL ok = rsvg_handle_render_document(handle, cr, &viewport, NULL) && cairo_status(cr) == CAIRO_STATUS_SUCCESS;
+-    cairo_destroy(cr);
+-    g_object_unref(handle);
++    BOOL ok = p_rsvg_handle_render_document(handle, cr, &viewport, NULL) && p_cairo_status(cr) == CAIRO_STATUS_SUCCESS;
++    p_cairo_destroy(cr);
++    p_g_object_unref(handle);
+ 
+-    char *part = g_strdup_printf("%s.XXXXXX", [out fileSystemRepresentation]);
++    char *part = strdup([[out stringByAppendingString:@".XXXXXX"] fileSystemRepresentation]);
+     int fd = ok ? mkstemp(part) : -1;
+     if (fd >= 0) {
+         close(fd);
+-        ok = cairo_surface_write_to_png(surface, part) == CAIRO_STATUS_SUCCESS && rename(part, [out fileSystemRepresentation]) == 0;
++        ok = p_cairo_surface_write_to_png(surface, part) == CAIRO_STATUS_SUCCESS && rename(part, [out fileSystemRepresentation]) == 0;
+         if (!ok)
+             unlink(part);
+     }
+-    cairo_surface_destroy(surface);
+-    g_free(part);
++    p_cairo_surface_destroy(surface);
++    free(part);
+     if (fd < 0 || !ok)
+         return nil;
+     return out;
+diff --git a/linux/monitor/MonitorView.h b/linux/monitor/MonitorView.h
+index 9115ec14..956a7476 100644
+--- a/linux/monitor/MonitorView.h
++++ b/linux/monitor/MonitorView.h
+@@ -29,7 +29,7 @@
+     // the graphs of the page and where they are
+     NSMutableArray *_graphs;
+     NSRect _moving;
+-    BOOL _slides;
++    BOOL _slides, _jumps;
+ }
+ - (void)showPage:(int)page;
+ - (void)showNamed:(NSString *)name;
+diff --git a/linux/monitor/MonitorView.m b/linux/monitor/MonitorView.m
+index e4b5d536..ac2fbcdc 100644
+--- a/linux/monitor/MonitorView.m
++++ b/linux/monitor/MonitorView.m
+@@ -584,7 +584,14 @@ static void push(float *past, float v)
+     [_programs autorelease];
+     _programs = [collect(shot, _page == PROGRAMS && _everyone) retain];
+     _came = [NSDate timeIntervalSinceReferenceDate];
+-    if (_page < PROGRAMS && !still() && _move == nil) {
++    // beside other work a reading may jump, sliding is most of what the window costs
++    BOOL slide = _page < PROGRAMS && !still() && [[self window] isKeyWindow];
++    if (!slide && _move != nil) {
++        [_move invalidate];
++        _move = nil;
++    }
++    _jumps = !slide;
++    if (slide && _move == nil) {
+         _move = [NSTimer timerWithTimeInterval:1 / 24. target:self selector:@selector(step:) userInfo:nil repeats:YES];
+         [[NSRunLoop currentRunLoop] addTimer:_move forMode:NSRunLoopCommonModes];
+     }
+@@ -627,7 +634,7 @@ static void push(float *past, float v)
+ 
+ - (double)shift
+ {
+-    return still() ? 0 : 1 - eased(([NSDate timeIntervalSinceReferenceDate] - _came) / SETTLE);
++    return still() || _jumps ? 0 : 1 - eased(([NSDate timeIntervalSinceReferenceDate] - _came) / SETTLE);
+ }
+ 
+ - (void)askUnits
+diff --git a/src/Frameworks/AppKit/NSApplication.m b/src/Frameworks/AppKit/NSApplication.m
+index 243e4573..dc37b9aa 100644
+--- a/src/Frameworks/AppKit/NSApplication.m
++++ b/src/Frameworks/AppKit/NSApplication.m
+@@ -1215,7 +1215,7 @@ static NSWindow *serverFocusWindow;
+ {
+     if (pdIsMenuAgent() || [window isKindOfClass:[NSPanel class]] || [window windowNumber] == 0)
+         return;
+-    if (pdMenuServerProxy == nil)
++    if (pdMenuServerProxy == nil || pdMenuLastPublished == nil || [_windows count] != pdMenuLastWindowCount)
+         pdMenuNeedsPublish = YES;
+     // kept until the bar has it, a launch that missed the bar once left the previous app's menus up
+     pdMenuPendingActivation = (uint32_t)[window windowNumber];
+@@ -1271,9 +1271,14 @@ static NSWindow *serverFocusWindow;
+ 
+ - (void)_publishMainMenu
+ {
+-    if (pdIsMenuAgent())
++    // one without a menu has nothing to send, now or later. Asking again woke each of them twice a second
++    if (pdIsMenuAgent()) {
++        pdMenuNeedsPublish = NO;
+         return;
++    }
+     if (_mainMenu == nil) {
++        // setting one asks again
++        pdMenuNeedsPublish = NO;
+         if (!pdMenuLoggedWaitingForMenu) {
+             NSLog(@"NSApplication: waiting for a main menu to publish");
+             pdMenuLoggedWaitingForMenu = YES;
+@@ -1359,6 +1364,9 @@ static NSWindow *serverFocusWindow;
+         pdMenuLastWindowCount = [_windows count];
+         pdMenuNeedsPublish = NO;
+         [self _pdSendPendingActivation];
++    } else if (pdMenuServerProxy != nil && pdMenuPendingActivation == 0) {
++        // no window the menus could belong to. A new one asks again, and so does one that takes focus
++        pdMenuNeedsPublish = NO;
+     }
+ }
+ 
+diff --git a/src/Frameworks/WindowServer/rpc_wayland.c b/src/Frameworks/WindowServer/rpc_wayland.c
+index 2b885ff4..22d1d53a 100644
+--- a/src/Frameworks/WindowServer/rpc_wayland.c
++++ b/src/Frameworks/WindowServer/rpc_wayland.c
+@@ -118,6 +118,9 @@ struct wsWindow {
+     int shmFd;
+     struct wsFrame frames[WS_FRAMES];
+     struct wsFrame *front;
++    // when it last got a picture, in ms, and whether it has frames to spare since
++    int64_t shownAt;
++    int spare;
+     // the app drew a newer picture than the one last put on the surface: it was hidden, not configured
+     // yet or every frame was busy. Changed under pixelsLock, like everything that attaches a buffer
+     int drawnUnshown;
+@@ -2157,6 +2160,8 @@ static int windowPresentDamage(struct wsWindow *window, int dx, int dy, int dw,
+     }
+ 
+     window->front = frame;
++    window->shownAt = (int64_t)start.tv_sec * 1000 + start.tv_nsec / 1000000;
++    window->spare = 1;
+     window->drawnUnshown = 0;
+     window->dmaActive = 0;
+     frame->scale = window->scale;
+@@ -3275,6 +3280,52 @@ static const struct wl_seat_listener seatListener = {
+     .name = seatName,
+ };
+ 
++// A window that is not drawn any more needs no frames to draw the next picture into: one is kept for a minute, so that the next
++// change is as fast as ever, the others go after a few seconds. Returns the ms until there is something to do again, or -1
++#define FRAMES_REST_MS 5000
++#define FRAMES_GONE_MS 60000
++static int framesTrim(void) {
++    struct timespec t;
++    int64_t now, next = INT64_MAX;
++
++    clock_gettime(CLOCK_MONOTONIC, &t);
++    now = (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
++    // whoever draws holds it for as long as a copy takes, input must not wait for that
++    if (pthread_mutex_trylock(&ws.pixelsLock) != 0)
++        return 100;
++    pthread_mutex_lock(&ws.queueLock);
++    for (struct wsWindow *w = ws.windows; w != NULL; w = w->next) {
++        int64_t quiet = now - w->shownAt;
++        int kept = 0, left = 0;
++
++        if (!w->spare)
++            continue;
++        if (quiet >= FRAMES_REST_MS)
++            for (int i = 0; i < WS_FRAMES; i++) {
++                struct wsFrame *frame = &w->frames[i];
++
++                if (frame->buffer == NULL || frame == w->front)
++                    continue;
++                if (!frame->busy && (kept || quiet >= FRAMES_GONE_MS)) {
++                    frameDestroy(frame);
++                    continue;
++                }
++                kept = 1;
++                left++;
++            }
++        if (quiet >= FRAMES_GONE_MS && left == 0) {
++            w->spare = 0;
++            continue;
++        }
++        // one the compositor still holds is looked at again later
++        int64_t wait = quiet < FRAMES_REST_MS ? FRAMES_REST_MS - quiet : quiet < FRAMES_GONE_MS ? FRAMES_GONE_MS - quiet : FRAMES_GONE_MS;
++        next = wait < next ? wait : next;
++    }
++    pthread_mutex_unlock(&ws.queueLock);
++    pthread_mutex_unlock(&ws.pixelsLock);
++    return next == INT64_MAX ? -1 : (int)next + 1;
++}
++
+ /* Owns the Wayland connection's read side so input arrives without the app
+  * having to poll. */
+ static void *dispatchThreadMain(void *unused) {
+@@ -3288,9 +3339,12 @@ static void *dispatchThreadMain(void *unused) {
+         while (wl_display_prepare_read(ws.display) != 0)
+             if (wl_display_dispatch_pending(ws.display) < 0)
+                 break;
+-        wl_display_flush(ws.display);
++        int trim = framesTrim(), wait = keyRepeatTimeout();
+ 
+-        int ready = poll(&pfd, 1, keyRepeatTimeout());
++        wl_display_flush(ws.display);
++        if (trim >= 0 && (wait < 0 || trim < wait))
++            wait = trim;
++        int ready = poll(&pfd, 1, wait);
+         // a process that was stopped finds its wait over, the release of the key may be there to read
+         if (ready == 0)
+             ready = poll(&pfd, 1, 0);
+diff --git a/src/Userspace/Argon/MenuBar/main.m b/src/Userspace/Argon/MenuBar/main.m
+index 44db5da2..38cc9999 100644
+--- a/src/Userspace/Argon/MenuBar/main.m
++++ b/src/Userspace/Argon/MenuBar/main.m
+@@ -76,6 +76,9 @@ uint32_t notify_register_dispatch(const char *name, int *out_token, dispatch_que
+     pid_t _launchpad;
+ #endif
+     int _lookoutToken;
++#ifdef __linux__
++    void (^_zoneCheck)(void);
++#endif
+ }
+ @end
+ 
+@@ -237,7 +240,7 @@ static void pushAccessibility(void)
+                                                                        object:nil userInfo:nil deliverImmediately:YES];
+     }
+ 
+-    _clock = [[NSTimer scheduledTimerWithTimeInterval:10 target:_view selector:@selector(tick:)
++    _clock = [[NSTimer scheduledTimerWithTimeInterval:10 target:self selector:@selector(clockTick:)
+                                              userInfo:nil repeats:YES] retain];
+     [NSTimer scheduledTimerWithTimeInterval:1 target:self selector:@selector(dropExitedClients:) userInfo:nil repeats:YES];
+ 
+@@ -247,9 +250,7 @@ static void pushAccessibility(void)
+     // the time zone may change by itself, when the computer has travelled
+     static char zone[256];
+     readlink("/etc/localtime", zone, sizeof(zone) - 1);
+-    dispatch_source_t zoneTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+-    dispatch_source_set_timer(zoneTimer, DISPATCH_TIME_NOW, NSEC_PER_SEC, NSEC_PER_SEC / 2);
+-    dispatch_source_set_event_handler(zoneTimer, ^{
++    _zoneCheck = [^{
+         char now[256] = "";
+         if (readlink("/etc/localtime", now, sizeof(now) - 1) <= 0 || strcmp(now, zone) == 0)
+             return;
+@@ -257,8 +258,7 @@ static void pushAccessibility(void)
+         tzset();
+         [NSTimeZone resetSystemTimeZone];
+         [_view setNeedsDisplay:YES];
+-    });
+-    dispatch_resume(zoneTimer);
++    } copy];
+     int prefs;
+     // Settings posts it after a change of the clock or the time zone
+     notify_register_dispatch("org.puredarwin.MenuBar.prefs", &prefs, dispatch_get_main_queue(), ^(int t) {
+@@ -304,6 +304,9 @@ static void pushAccessibility(void)
+     // the compositor posts it for Control-F2 once keyboard navigation is on
+     notify_register_dispatch("org.puredarwin.MenuBar.keyboard", &token, dispatch_get_main_queue(), ^(int t) { [_view toggleKeys]; });
+ 
++#ifdef __linux__
++    notify_register_dispatch("org.puredarwin.lookout.toggle", &_lookoutToken, dispatch_get_main_queue(), ^(int t) { [_view toggleLookout]; });
++#else
+     // the compositor posts this for Command-Space. notify_check reads shared memory, so a tenth of a
+     // second costs next to nothing
+     // the first notify_check after registering always reports a post, so it is read once here, or Lookout
+@@ -315,6 +318,16 @@ static void pushAccessibility(void)
+         [NSTimer scheduledTimerWithTimeInterval:0.1 target:self selector:@selector(checkLookoutShortcut:)
+                                        userInfo:nil repeats:YES];
+     }
++#endif
++}
++
++- (void)clockTick:(NSTimer *)timer
++{
++#ifdef __linux__
++    if (_zoneCheck != nil)
++        _zoneCheck();
++#endif
++    [_view tick:timer];
+ }
+ 
+ - (void)checkLookoutShortcut:(NSTimer *)timer

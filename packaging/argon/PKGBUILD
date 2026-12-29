@@ -10,7 +10,7 @@ options=(!debug strip)
 
 package_argonix() {
     pkgdesc='The Argonix desktop: Argon of PureDarwin, on Linux'
-    depends=(glibc libstdc++ libgcc bash coreutils dbus fontconfig freetype2 harfbuzz fribidi icu libjpeg-turbo libpng libtiff libxml2
+    depends=(glibc libstdc++ libgcc bash coreutils dbus fontconfig freetype2 harfbuzz fribidi icu libjpeg-turbo librsvg cairo libpng libtiff libxml2
              libffi libglvnd mesa libdrm libinput libxkbcommon libpulse pam pixman polkit systemd-libs systemd wayland
              libdispatch seatd libvterm glib2 libxcb xcb-util-wm accountsservice hicolor-icon-theme xdg-utils xdg-desktop-portal desktop-file-utils libxcrypt grim python libarchive curl pipewire-audio wpewebkit nftables udisks2 avahi smbclient cifs-utils acl espeak-ng openssh)
     optdepends=('argonix-login: the login screen and startup picture'

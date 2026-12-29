@@ -209,6 +209,8 @@ apps = []
 SOURCE = 'https://github.com/argonixdesktop/argonix'
 wifi = S/'src/Userspace/CLI/Network/wifiutil'
 def app(name, where, extra=(), libs='', cflags='', sources=None, plist=None):
+    if da in (sources or extra):
+        cflags += ' ' + pc('--cflags', 'librsvg-2.0')
     # sources: when several programs share a directory
     plist = plist or U/name/'Info.plist'
     exe = re.search(r'<key>CFBundleExecutable</key>\s*<string>(.*?)</string>', plist.read_text()).group(1)
