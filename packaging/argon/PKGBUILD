@@ -25,6 +25,8 @@ package_argonix() {
     local s=$ARGON_TOP/build/stage r=$pkgdir/usr/lib/argonix f
     install -d "$r/bin" "$r/lib" "$pkgdir/usr/bin"
     cp -dR --preserve=mode,timestamps "$s"/{Applications,System,Library,etc} "$r/"
+    # which one it is, as the updater names it: 26.5 r116
+    sed -i "/ProductUserVisibleVersion/s|<string>[^<]*|<string>$(sed 's/\.\(r[0-9]*\)\.g.*/ \1/' <<< "$pkgver")|" "$r/System/Library/CoreServices/SystemVersion.plist"
     # the login screen goes with the other package
     rm -rf "$r/System/Library/CoreServices/loginwindow.app" "$r/Applications/Install Argonix.app"
     for f in argonix-addon argonix-archive argonix-assistant argonix-bridge argonix-browser argonix-disk argonix-firewall argonix-graphics argonix-maild argonix-mic argonix-mail-notify argonix-mailview argonix-remote-login argonix-share argonix-timezone argonix-update argonix-update-check argonix-update-notify argonix-voice argonix-volumes argon-fans argon-displays argon-gpu argon-polkit-agent argon-session neuswc; do install -m755 "$s/bin/$f" "$r/bin/"; done

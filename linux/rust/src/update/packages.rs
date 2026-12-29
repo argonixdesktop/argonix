@@ -14,6 +14,22 @@ const HOSTS: &str = "/etc/argonix/update-hosts";
 /// Where the packages of Argonix are when nobody says otherwise: a branch of its repository, see scripts/publish.sh.
 const PUBLIC: &str = "https://raw.githubusercontent.com/argonixdesktop/argonix/updates";
 
+/// Who names the commit that branch is at. PUBLIC itself is kept by GitHub for five minutes, each file for itself: right after
+/// something was published the list of packages came with the signature of the one before.
+const NEWEST: &str = "https://github.com/argonixdesktop/argonix/info/refs?service=git-upload-pack";
+const COMMITS: &str = "https://raw.githubusercontent.com/argonixdesktop/argonix/";
+
+/// The commit of the branch updates in what git's own way of asking gives back.
+fn newest(refs: &str) -> Option<&str> {
+    refs.lines().filter_map(|l| l.trim_end().strip_suffix(" refs/heads/updates")).filter_map(|l| l.get(l.len().checked_sub(40)?..))
+        .find(|c| c.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+/// The public place at its newest commit, where nothing changes any more. Without an answer the branch.
+fn public() -> String {
+    let s = tool("curl").seconds(20).args(["-fsSL", "--proto", "=https", "--tlsv1.2", "--connect-timeout", "10", "-m", "15", NEWEST]).done();
+    match s { Ok(s) if s.ok() => newest(&s.text()).map(|c| format!("{COMMITS}{c}")), _ => None }.unwrap_or_else(|| PUBLIC.into())
+}
+
 /// Where the packages of Argonix come from: the address, and the branch for git.
 fn settings(text: &str) -> (String, String) {
     let (mut source, mut branch) = (String::new(), "updates".to_string());
@@ -31,6 +47,7 @@ fn good_branch(b: &str) -> bool { !b.is_empty() && !b.starts_with('-') && b.char
 pub fn ours() -> Res<Option<String>> {
     let (at, branch) = settings(&read(CONF).unwrap_or_default());
     if at == "none" { return Ok(None); }
+    if at.trim_end_matches('/') == PUBLIC { return Ok(Some(public())); }
     if address(&at, &["https://", "http://"]) { return Ok(Some(at.trim_end_matches('/').into())); }
     if !address(&at, &["ssh://", "file://"]) || !good_branch(&branch) { return Err(Trouble::new("source", format!("not an address: {at}"))); }
     let d = format!("{HERE}/argonix");
@@ -102,10 +119,10 @@ fn listed(c: &str, db: &[&str]) -> Res<Vec<Package>> {
     listing(&s.text(), &run("pacman", &["-Q"])?.text()).ok_or_else(|| Trouble::new("failed", "pacman's list is not understood"))
 }
 
-/// Looks what there is, and gives back pacman's settings for it too.
-pub fn check() -> Res<(Vec<Package>, String)> {
+/// Looks what there is, and gives back pacman's settings for it too, and whether Argonix's own packages had to be left out.
+pub fn check() -> Res<(Vec<Package>, String, bool)> {
     step("check", None, Value::Null)?;
-    let at = ours()?; let mut c = config(at.as_deref())?; let d = format!("{HERE}/db"); std::fs::create_dir_all(format!("{d}/sync"))?;
+    let at = ours()?; let mut without = false; let mut c = config(at.as_deref())?; let d = format!("{HERE}/db"); std::fs::create_dir_all(format!("{d}/sync"))?;
     // lists of its own: with new ones in pacman's place the next program somebody installs would not fit the rest
     let local = format!("{d}/local");
     if !Path::new(&local).is_symlink() { std::os::unix::fs::symlink("/var/lib/pacman/local", &local)?; }
@@ -115,13 +132,13 @@ pub fn check() -> Res<(Vec<Package>, String)> {
     let s = sync(&c)?;
     if !s.ok() {
         // the public place is out of reach, or being filled right now: that keeps nobody from the updates of the system
-        if at.as_deref() != Some(PUBLIC) { return Err(why(&s.error())); }
+        if !at.as_deref().is_some_and(|a| a.starts_with(COMMITS)) { return Err(why(&s.error())); }
         eprintln!("Argonix's own packages are left out this time: {}", tail(&s.error(), 400));
-        c = config(None)?; let s = sync(&c)?;
+        without = true; c = config(None)?; let s = sync(&c)?;
         if !s.ok() { return Err(why(&s.error())); }
     }
     let mut all = listed(&c, &["--dbpath", &d])?; all.extend(browsers::newer());
-    Ok((all, c))
+    Ok((all, c, without))
 }
 
 /// How many bytes can still be written at a place.
@@ -135,7 +152,7 @@ fn room(at: &str) -> io::Result<u64> {
 /// Loads all of it, looks whether the desktop still runs with it, then puts it on. Gives back the names of what is new.
 pub fn install() -> Res<Vec<String>> {
     if read("/proc/cmdline").unwrap_or_default().contains("argonix_snapshot=") { return Err(Trouble::new("snapshot", "")); }
-    let (mut what, c) = check()?;
+    let (mut what, c, _) = check()?;
     if what.is_empty() { return Ok(vec![]); }
     let total = what.iter().map(|p| p.size).sum::<u64>().max(1);
     std::fs::create_dir_all(CACHE)?;
@@ -214,6 +231,10 @@ mod tests {
     fn where_from() {
         assert_eq!(settings("# source=no\nsource = ssh://git@host/a=b \nx\nbranch=main\n"), ("ssh://git@host/a=b".into(), "main".into()));
         assert_eq!(settings(""), (PUBLIC.into(), "updates".into())); assert_eq!(settings("source=none").0, "none"); assert!(address(PUBLIC, &["https://"]));
+        let (a, b) = ("0123456789abcdef0123456789abcdef01234567", "fedcba9876543210fedcba9876543210fedcba98");
+        assert!(PUBLIC.starts_with(COMMITS));
+        assert_eq!(newest(&format!("001e# service=git-upload-pack\n00000159{a} HEAD\0multi_ack\n003d{a} refs/heads/main\n0040{b} refs/heads/updates\n0000")), Some(b));
+        assert_eq!(newest(&format!("003d{a} refs/heads/main\n0000")), None); assert_eq!(newest("short refs/heads/updates"), None); assert_eq!(newest(""), None);
         assert!(address("https://a.b/c", &["https://"]) && !address("https://", &["https://"]) && !address("https://a b", &["https://"]) && !address("ext::sh -c x", &["ssh://", "file://"]));
         assert!(good_branch("a/b-c.1") && !good_branch("--upload-pack=x") && !good_branch("a b") && !good_branch(""));
     }

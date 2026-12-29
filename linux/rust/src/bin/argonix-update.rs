@@ -33,8 +33,8 @@ fn after(had: &Value, boot: &str, new: bool, need: Option<&str>, sessions: impl 
 }
 fn work(verb: &str, had: &Value) -> Res<Value> {
     if verb == "check" {
-        let found: Vec<Value> = packages::check()?.0.iter().map(|p| p.json()).collect();
-        return Ok(json!({ "checked": time(), "packages": found, "installed": had["installed"], "after": had["after"] }));
+        let (found, _, without) = packages::check()?; let found: Vec<Value> = found.iter().map(|p| p.json()).collect();
+        return Ok(json!({ "checked": time(), "packages": found, "without": u8::from(without), "installed": had["installed"], "after": had["after"] }));
     }
     let new = packages::install()?; let boot = read("/proc/sys/kernel/random/boot_id")?;
     Ok(after(had, boot.trim(), !new.is_empty(), if new.is_empty() { None } else { look::afterwards(&new) }, look::sessions))

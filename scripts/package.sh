@@ -5,6 +5,8 @@ export ARGON_TOP=$(cd "$(dirname "$0")/.." && pwd); src=$ARGON_TOP/build/src; ou
 version=$(sed -n 's/^ *version = "\(.*\)";/\1/p' "$src/nix/version.nix" | head -1)
 # this history started over after r87, and pacman only takes a higher number for a newer one
 export ARGON_VERSION=$version.r$((100 + $(git -C "$ARGON_TOP" rev-list --count HEAD))).g$(git -C "$ARGON_TOP" rev-parse --short HEAD)
+# what is not compiled into its place is copied there: programs in Rust, scripts, pictures. Without it a package had an old updater
+"$ARGON_TOP/scripts/stage.sh"
 "$ARGON_TOP/scripts/old-processors.sh"
 rm -rf "$out" "$ARGON_TOP/build/makepkg"; mkdir -p "$out" "$ARGON_TOP/build/makepkg"
 cp "$ARGON_TOP"/packaging/argon/{PKGBUILD,argonix-keyring.install} "$ARGON_TOP/build/makepkg/"

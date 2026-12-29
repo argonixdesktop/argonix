@@ -1,0 +1,60 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Argonix <argonix@localhost>
+Date: Tue, 29 Dec 2026 15:58:42 -0600
+Subject: [PATCH 14/14] Software Update names the revision, and says when it
+ could not look for a newer Argonix
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ linux/settings/UpdatePane.m | 24 ++++++++++++++++++++++--
+ 1 file changed, 22 insertions(+), 2 deletions(-)
+
+diff --git a/linux/settings/UpdatePane.m b/linux/settings/UpdatePane.m
+index b45cd871..8a24a33d 100644
+--- a/linux/settings/UpdatePane.m
++++ b/linux/settings/UpdatePane.m
+@@ -116,6 +116,16 @@ static NSString *updateTrouble(NSString *kind)
+     return y + 40;
+ }
+ 
++// 26.5 r116 for 26.5.r116.gc1af7ab-1
++static NSString *updateRevision(NSString *version)
++{
++    NSRange r = [version rangeOfString:@".r"], g = [version rangeOfString:@".g"];
++
++    if (r.location == NSNotFound || g.location == NSNotFound || g.location < r.location)
++        return version;
++    return [NSString stringWithFormat:@"%@ %@", [version substringToIndex:r.location], [version substringWithRange:NSMakeRange(r.location + 1, g.location - r.location - 1)]];
++}
++
+ - (CGFloat)drawUpdateStateAt:(CGFloat)y
+ {
+     NSDictionary *state = UpdateFile(UPDATE_STATE), *now = UpdateFile(@"/run/argonix-update");
+@@ -169,6 +179,12 @@ static NSString *updateTrouble(NSString *kind)
+             y = [self updateButton:NSLocalizedString(@"Try Again", @"") at:y action:^{ [self updateRun:@"argonix-update-check" arguments:@[]]; }];
+         return y;
+     }
++    // the rest was looked at, but whether there is a newer Argonix nobody knows
++    if (updateNumber(state, @"without") > 0 && [packages count] == 0) {
++        y = [self updateHead:[NSString stringWithFormat:NSLocalizedString(@"Could not look for a newer %@", @""), PDProductName()]
++                         sub:[NSString stringWithFormat:NSLocalizedString(@"%@  ·  Try again in a few minutes.", @""), version] sign:@"warn" color:orange at:y];
++        return [self updateButton:NSLocalizedString(@"Try Again", @"") at:y action:^{ [self updateRun:@"argonix-update-check" arguments:@[]]; }];
++    }
+     if ([packages count] == 0) {
+         y = [self updateHead:checked > 0 ? [NSString stringWithFormat:NSLocalizedString(@"%@ is up to date", @""), PDProductName()] : NSLocalizedString(@"Not checked yet", @"")
+                          sub:when ? [NSString stringWithFormat:@"%@  ·  %@", version, when] : version sign:checked > 0 ? @"check" : @"down" color:checked > 0 ? green : accent() at:y];
+@@ -176,8 +192,12 @@ static NSString *updateTrouble(NSString *kind)
+     }
+ 
+     NSString *much = size >= 1e9 ? [NSString stringWithFormat:@"%.1f GB", size / 1e9] : [NSString stringWithFormat:@"%.0f MB", MAX(1, size / 1e6)];
+-    y = [self updateHead:NSLocalizedString(@"An update is available", @"")
+-                     sub:[NSString stringWithFormat:NSLocalizedString(@"%@ to download. Your files and settings stay as they are.", @""), much] sign:@"down" color:accent() at:y];
++    NSString *newer = nil;
++    for (NSDictionary *p in packages)
++        if ([updateText(p, @"name") isEqualToString:@"argonix"])
++            newer = updateRevision(updateText(p, @"version"));
++    y = [self updateHead:newer ? [NSString stringWithFormat:NSLocalizedString(@"%@ %@ is available", @""), PDProductName(), newer] : NSLocalizedString(@"An update is available", @"")
++                     sub:[NSString stringWithFormat:NSLocalizedString(@"You have %@. %@ to download. Your files and settings stay as they are.", @""), PDSystemVersion(), much] sign:@"down" color:accent() at:y];
+     y = [self updateButton:NSLocalizedString(@"Update Now", @"") at:y action:^{ [self updateRun:@"argonix-update" arguments:@[ @"start" ]]; }];
+ 
+     NSMutableArray *rows = [NSMutableArray array];
