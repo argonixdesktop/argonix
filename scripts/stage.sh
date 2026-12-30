@@ -148,7 +148,7 @@ sed "s|@argonRoot@|\$(cd \"\$(dirname \"\$(readlink -f \"\$0\")\")/..\" \&\& pwd
 sed "s|@argonRoot@|\"\$(cd \"\$(dirname \"\$(readlink -f \"\$0\")\")/..\" \&\& pwd)\"|" "$src/linux/login/argon-login" > "$out/bin/argon-login"; chmod 755 "$out/bin/argon-login"
 install -m755 "$src/linux/login/argon-display-wait" "$out/bin/"
 rm -f "$out"/bin/argonix-*.py   # some of an earlier build are Rust programs now
-install -m755 "$top"/build/rust/release/argonix-{archive,assistant,bridge,disk,maild,share,update} "$out/bin/"
+install -m755 "$top"/build/rust/release/argonix-{archive,assistant,bridge,disk,mail-notify,maild,mailview,share,update} "$out/bin/"
 # libargonobjc replaces functions of the libraries after it
 [[ "$(readelf -d "$top/build/rust/release/Mail" | grep -m1 NEEDED)" = *libargonobjc.so* ]] || { echo "Mail: libargonobjc.so has to be loaded first"; exit 1; }
 install -Dm755 "$top/build/rust/release/Mail" "$out/Applications/Mail.app/Contents/MacOS/Mail"

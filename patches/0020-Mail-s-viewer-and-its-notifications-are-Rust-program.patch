@@ -1,0 +1,526 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Argonix <argonix@localhost>
+Date: Tue, 29 Dec 2026 22:14:36 -0600
+Subject: [PATCH 20/20] Mail's viewer and its notifications are Rust programs
+ now
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ linux/mail/argonix-mail-notify.c | 169 ----------------
+ linux/mail/argonix-mailview.c    | 331 -------------------------------
+ 2 files changed, 500 deletions(-)
+ delete mode 100644 linux/mail/argonix-mail-notify.c
+ delete mode 100644 linux/mail/argonix-mailview.c
+
+diff --git a/linux/mail/argonix-mail-notify.c b/linux/mail/argonix-mail-notify.c
+deleted file mode 100644
+index b95d6b9b..00000000
+--- a/linux/mail/argonix-mail-notify.c
++++ /dev/null
+@@ -1,169 +0,0 @@
+-// argonix-mail-notify - shows the notifications of argonix-maild and tells it what the person did with them
+-// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+-//
+-// usage: argonix-mail-notify MAIL.app CALENDAR.app
+-// reads lines   KEY <tab> mail|open|event|invite <tab> TITLE <tab> BODY
+-// writes lines  KEY <tab> default|read|trash|snooze|accept|decline|inline-reply [<tab> TEXT, line ends as \n]
+-#include <errno.h>
+-#include <poll.h>
+-#include <stdio.h>
+-#include <stdlib.h>
+-#include <string.h>
+-#include <sys/prctl.h>
+-#include <signal.h>
+-#include <stdbool.h>
+-#include <systemd/sd-bus.h>
+-#include <unistd.h>
+-
+-#define NAME "org.freedesktop.Notifications"
+-#define PATH "/org/freedesktop/Notifications"
+-#define KEPT 256
+-
+-static struct { uint32_t id; char key[32]; } shown[KEPT];
+-static int next;
+-static char icon[4096], calendar[4096];
+-
+-static const char *key_of(uint32_t id)
+-{
+-	for (int i = 0; i < KEPT; i++)
+-		if (shown[i].id == id && id)
+-			return shown[i].key;
+-	return NULL;
+-}
+-
+-static int acted(sd_bus_message *m, void *data, sd_bus_error *error)
+-{
+-	uint32_t id;
+-	const char *action, *key;
+-
+-	(void)data; (void)error;
+-	if (sd_bus_message_read(m, "us", &id, &action) >= 0 && (key = key_of(id)) && strcmp(action, "inline-reply") != 0) {
+-		printf("%s\t%s\n", key, action);
+-		fflush(stdout);
+-	}
+-	return 0;
+-}
+-
+-static int replied(sd_bus_message *m, void *data, sd_bus_error *error)
+-{
+-	uint32_t id;
+-	const char *text, *key;
+-
+-	(void)data; (void)error;
+-	if (sd_bus_message_read(m, "us", &id, &text) >= 0 && (key = key_of(id))) {
+-		printf("%s\tinline-reply\t", key);
+-		for (; *text; text++)
+-			if (*text == '\n')
+-				fputs("\\n", stdout);
+-			else if (*text != '\r')
+-				putchar(*text);
+-		putchar('\n');
+-		fflush(stdout);
+-	}
+-	return 0;
+-}
+-
+-// the body may carry marks, what a stranger wrote must not
+-static void escape(const char *in, char *out, size_t size)
+-{
+-	size_t n = 0;
+-
+-	for (; *in && n + 7 < size; in++) {
+-		const char *as = *in == '<' ? "&lt;" : *in == '>' ? "&gt;" : *in == '&' ? "&amp;" : NULL;
+-
+-		if (as) {
+-			strcpy(out + n, as);
+-			n += strlen(as);
+-		} else
+-			out[n++] = *in;
+-	}
+-	out[n] = 0;
+-}
+-
+-static void show(sd_bus *bus, char *line)
+-{
+-	char *key = strsep(&line, "\t"), *kind = strsep(&line, "\t"), *title = strsep(&line, "\t"), body[2048];
+-	sd_bus_message *m = NULL, *answer = NULL;
+-	sd_bus_error error = SD_BUS_ERROR_NULL;
+-	uint32_t id;
+-	int r;
+-
+-	if (!line)
+-		return;
+-	// a key with a c is about the calendar. What is due stays until somebody has seen it
+-	bool dates = key[0] == 'c', due = strcmp(kind, "event") == 0;
+-	escape(line, body, sizeof(body));
+-	sd_bus_message_new_method_call(bus, &m, NAME, PATH, NAME, "Notify");
+-	sd_bus_message_append(m, "susss", dates ? "Calendar" : "Mail", 0, dates ? calendar : icon, title, body);
+-	if (strcmp(kind, "mail") == 0)
+-		sd_bus_message_append(m, "as", 8, "default", "Open", "inline-reply", "Reply", "read", "Mark as Read", "trash", "Move to Trash");
+-	else if (due)
+-		sd_bus_message_append(m, "as", 4, "default", "Open", "snooze", "Snooze");
+-	else if (strcmp(kind, "invite") == 0)
+-		sd_bus_message_append(m, "as", 6, "default", "Open", "accept", "Accept", "decline", "Decline");
+-	else
+-		sd_bus_message_append(m, "as", 2, "default", "Open");
+-	sd_bus_message_append(m, "a{sv}", 2, "category", "s", dates ? "x-argonix.calendar" : "email.arrived",
+-		"sound-name", "s", due ? "appointment-soon" : dates ? "message-new-instant" : "message-new-email");
+-	sd_bus_message_append(m, "i", due ? 0 : -1);
+-	r = sd_bus_call(bus, m, 10 * 1000000ull, &error, &answer);
+-	if (r >= 0 && sd_bus_message_read(answer, "u", &id) >= 0) {
+-		shown[next].id = id;
+-		snprintf(shown[next].key, sizeof(shown[next].key), "%s", key);
+-		next = (next + 1) % KEPT;
+-	} else
+-		fprintf(stderr, "argonix-mail-notify: %s\n", error.message ? error.message : strerror(-r));
+-	sd_bus_error_free(&error);
+-	sd_bus_message_unref(m);
+-	sd_bus_message_unref(answer);
+-}
+-
+-int main(int argc, char **argv)
+-{
+-	static char buffer[65536];
+-	size_t have = 0;
+-	sd_bus *bus;
+-	int r;
+-
+-	if (argc != 3) {
+-		fprintf(stderr, "usage: argonix-mail-notify MAIL.app CALENDAR.app\n");
+-		return 1;
+-	}
+-	prctl(PR_SET_PDEATHSIG, SIGTERM);
+-	snprintf(icon, sizeof(icon), "%s/Contents/Resources/AppIcon.png", argv[1]);
+-	snprintf(calendar, sizeof(calendar), "%s/Contents/Resources/AppIcon.png", argv[2]);
+-	if ((r = sd_bus_open_user(&bus)) < 0) {
+-		fprintf(stderr, "argonix-mail-notify: no session bus: %s\n", strerror(-r));
+-		return 1;
+-	}
+-	sd_bus_match_signal(bus, NULL, NAME, PATH, NAME, "ActionInvoked", acted, NULL);
+-	sd_bus_match_signal(bus, NULL, NAME, PATH, NAME, "NotificationReplied", replied, NULL);
+-	for (;;) {
+-		struct pollfd p[2] = { { 0, POLLIN, 0 }, { sd_bus_get_fd(bus), sd_bus_get_events(bus), 0 } };
+-
+-		while ((r = sd_bus_process(bus, NULL)) > 0)
+-			;
+-		if (r < 0)
+-			return 1;
+-		p[1].events = sd_bus_get_events(bus);
+-		if (poll(p, 2, -1) < 0 && errno != EINTR)
+-			return 1;
+-		if (p[0].revents) {
+-			ssize_t n = read(0, buffer + have, sizeof(buffer) - 1 - have);
+-			char *end;
+-
+-			if (n <= 0)
+-				return 0;
+-			have += n;
+-			buffer[have] = 0;
+-			while ((end = memchr(buffer, '\n', have))) {
+-				*end = 0;
+-				show(bus, buffer);
+-				have -= end + 1 - buffer;
+-				memmove(buffer, end + 1, have + 1);
+-			}
+-			if (have == sizeof(buffer) - 1)
+-				have = 0;
+-		}
+-	}
+-}
+diff --git a/linux/mail/argonix-mailview.c b/linux/mail/argonix-mailview.c
+deleted file mode 100644
+index 2d82f317..00000000
+--- a/linux/mail/argonix-mailview.c
++++ /dev/null
+@@ -1,331 +0,0 @@
+-// argonix-mailview - draws one HTML message for Mail, in a process of its own
+-// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+-//
+-// A message is written by a stranger. It is shown without scripts, forms, frames or plug-ins, and until the person
+-// asks for its pictures nothing in it reaches the network: the policy forbids it, and the session has a proxy
+-// that does not exist.
+-//
+-// usage: argonix-mailview FD     FD is a memory file for the pictures, shared with Mail
+-// Mail writes lines:   size W H SCALE | load BYTES IMAGES DARK, then the HTML | move X Y | leave
+-//                      down X Y COUNT | up X Y | scroll X Y DX DY | copy | all | zoom FACTOR
+-// and reads lines:     frame OFFSET W H STRIDE | link URI | hover URI | cursor NAME | text BYTES, then the text
+-//                      loaded | gone
+-#define _GNU_SOURCE
+-#include <gio/gio.h>
+-#include <gio/gunixinputstream.h>
+-#include <stdio.h>
+-#include <stdlib.h>
+-#include <string.h>
+-#include <sys/mman.h>
+-#include <sys/prctl.h>
+-#include <signal.h>
+-#include <unistd.h>
+-#include <wpe/webkit.h>
+-#include <wpe/headless/wpe-headless.h>
+-
+-// what a message may be made of. The second is for one whose pictures were asked for
+-#define POLICY(images) "default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data:" images "; form-action 'none'; frame-src 'none'; base-uri 'none'"
+-#define LARGEST (64 << 20)
+-
+-static WPEDisplay *display;
+-static WebKitWebView *view;
+-static GDataInputStream *input;
+-static GMainLoop *loop;
+-static int memory, width = 600, height = 400, images = -1, slot;
+-static double scale = 1, zoom = 1, last_x, last_y;
+-static size_t slot_size;
+-static uint8_t *shared;
+-static gboolean first_load, button_down;
+-
+-static void say(const char *format, ...) G_GNUC_PRINTF(1, 2);
+-static void say(const char *format, ...)
+-{
+-	va_list list;
+-
+-	va_start(list, format);
+-	vprintf(format, list);
+-	va_end(list);
+-	fflush(stdout);
+-}
+-
+-// a line of its own, whatever the page put into it
+-static void say_uri(const char *what, const char *uri)
+-{
+-	char *clean = g_strdup(uri ? uri : "");
+-
+-	for (char *c = clean; *c; c++)
+-		if ((unsigned char)*c < 0x20 || *c == 0x7f)
+-			*c = ' ';
+-	if (strlen(clean) > 8000)
+-		clean[0] = 0;
+-	say("%s %s\n", what, clean);
+-	g_free(clean);
+-}
+-
+-// a finished picture goes into the half of the memory Mail is not reading
+-static void rendered(WPEView *v, WPEBuffer *buffer, gpointer data)
+-{
+-	int w = wpe_buffer_get_width(buffer), h = wpe_buffer_get_height(buffer);
+-	GBytes *pixels = wpe_buffer_import_to_pixels(buffer, NULL);
+-	size_t size, need = (size_t)w * h * 4, stride = (size_t)w * 4, from;
+-	const uint8_t *bytes;
+-
+-	(void)v; (void)data;
+-	if (!pixels || w < 1 || h < 1)
+-		return;
+-	bytes = g_bytes_get_data(pixels, &size);
+-	from = WPE_IS_BUFFER_SHM(buffer) ? wpe_buffer_shm_get_stride(WPE_BUFFER_SHM(buffer)) : size / h;
+-	if (from < stride || size < from * (h - 1) + stride)
+-		return;
+-	if (need > slot_size) {
+-		if (shared)
+-			munmap(shared, slot_size * 2);
+-		shared = NULL;
+-		slot_size = (need + 0xfffff) & ~(size_t)0xfffff;
+-		if (ftruncate(memory, slot_size * 2) != 0 ||
+-		    (shared = mmap(NULL, slot_size * 2, PROT_READ | PROT_WRITE, MAP_SHARED, memory, 0)) == MAP_FAILED)
+-			exit(1);
+-	}
+-	slot = !slot;
+-	for (int y = 0; y < h; y++)
+-		memcpy(shared + slot * slot_size + y * stride, bytes + y * from, stride);
+-	say("frame %zu %d %d %zu\n", slot * slot_size, w, h, stride);
+-}
+-
+-static gboolean decide(WebKitWebView *v, WebKitPolicyDecision *decision, WebKitPolicyDecisionType type, gpointer data)
+-{
+-	(void)v; (void)data;
+-	if (type == WEBKIT_POLICY_DECISION_TYPE_RESPONSE)
+-		return FALSE;
+-	WebKitNavigationAction *action = webkit_navigation_policy_decision_get_navigation_action(WEBKIT_NAVIGATION_POLICY_DECISION(decision));
+-
+-	if (type == WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION && first_load) {
+-		first_load = FALSE;
+-		webkit_policy_decision_use(decision);
+-		return TRUE;
+-	}
+-	// the message itself never goes anywhere, a link that was clicked is Mail's to open
+-	if (webkit_navigation_action_get_navigation_type(action) == WEBKIT_NAVIGATION_TYPE_LINK_CLICKED)
+-		say_uri("link", webkit_uri_request_get_uri(webkit_navigation_action_get_request(action)));
+-	webkit_policy_decision_ignore(decision);
+-	return TRUE;
+-}
+-
+-static void hovered(WebKitWebView *v, WebKitHitTestResult *hit, guint modifiers, gpointer data)
+-{
+-	(void)v; (void)modifiers; (void)data;
+-	say_uri("hover", webkit_hit_test_result_context_is_link(hit) ? webkit_hit_test_result_get_link_uri(hit) : NULL);
+-}
+-
+-static void loaded(WebKitWebView *v, WebKitLoadEvent event, gpointer data)
+-{
+-	(void)v; (void)data;
+-	if (event == WEBKIT_LOAD_FINISHED)
+-		say("loaded\n");
+-}
+-
+-static gboolean refuse(WebKitWebView *v, gpointer what, gpointer data)
+-{
+-	(void)v; (void)what; (void)data;
+-	return TRUE;
+-}
+-
+-static void ended(WebKitWebView *v, WebKitWebProcessTerminationReason reason, gpointer data)
+-{
+-	(void)v; (void)reason; (void)data;
+-	say("gone\n");
+-	exit(2);
+-}
+-
+-static void resize(void)
+-{
+-	WPEView *v = webkit_web_view_get_wpe_view(view);
+-	WPEToplevel *top = wpe_view_get_toplevel(v);
+-
+-	if (top) {
+-		wpe_toplevel_scale_changed(top, scale);
+-		if (!wpe_toplevel_resize(top, width, height))
+-			wpe_view_resized(v, width, height);
+-	} else
+-		wpe_view_resized(v, width, height);
+-}
+-
+-static void make_view(int with_images, int dark)
+-{
+-	WebKitNetworkSession *session = webkit_network_session_new_ephemeral();
+-	WebKitSettings *settings = webkit_settings_new_with_settings("enable-javascript", FALSE, "enable-javascript-markup", FALSE,
+-		"enable-media", FALSE, "enable-webgl", FALSE, "enable-html5-local-storage", FALSE, "enable-page-cache", FALSE,
+-		"default-font-family", "Inter", "sans-serif-font-family", "Inter", "default-font-size", 14, NULL);
+-	WebKitColor paper = { 1, 1, 1, 1 };
+-	WPEView *v;
+-
+-	(void)dark;
+-	if (!with_images) {
+-		// a port nothing listens on: even what the policy might miss gets no further than this computer
+-		WebKitNetworkProxySettings *nowhere = webkit_network_proxy_settings_new("http://127.0.0.1:9", NULL);
+-
+-		webkit_network_session_set_proxy_settings(session, WEBKIT_NETWORK_PROXY_MODE_CUSTOM, nowhere);
+-		webkit_network_proxy_settings_free(nowhere);
+-	}
+-	if (view) {
+-		g_signal_handlers_disconnect_by_data(view, loop);
+-		g_signal_handlers_disconnect_by_data(webkit_web_view_get_wpe_view(view), loop);
+-		g_object_unref(view);
+-	}
+-	view = g_object_new(WEBKIT_TYPE_WEB_VIEW, "display", display, "network-session", session, "settings", settings,
+-		"default-content-security-policy", with_images ? POLICY(" https: http:") : POLICY(""), NULL);
+-	g_object_ref_sink(view);
+-	g_object_unref(session);
+-	g_object_unref(settings);
+-	images = with_images;
+-	webkit_web_view_set_background_color(view, &paper);
+-	webkit_web_view_set_zoom_level(view, zoom);
+-	g_signal_connect(view, "decide-policy", G_CALLBACK(decide), loop);
+-	g_signal_connect(view, "mouse-target-changed", G_CALLBACK(hovered), loop);
+-	g_signal_connect(view, "load-changed", G_CALLBACK(loaded), loop);
+-	g_signal_connect(view, "web-process-terminated", G_CALLBACK(ended), loop);
+-	g_signal_connect(view, "permission-request", G_CALLBACK(refuse), loop);
+-	g_signal_connect(view, "script-dialog", G_CALLBACK(refuse), loop);
+-	v = webkit_web_view_get_wpe_view(view);
+-	g_signal_connect(v, "buffer-rendered", G_CALLBACK(rendered), loop);
+-	resize();
+-	wpe_view_set_visible(v, TRUE);
+-	wpe_view_map(v);
+-	wpe_view_focus_in(v);
+-}
+-
+-static void pointer(WPEEventType type, double x, double y, guint count)
+-{
+-	WPEView *v;
+-	WPEEvent *event;
+-	guint32 now = (guint32)(g_get_monotonic_time() / 1000);
+-	WPEModifiers held = button_down ? WPE_MODIFIER_POINTER_BUTTON1 : 0;
+-
+-	if (!view)
+-		return;
+-	v = webkit_web_view_get_wpe_view(view);
+-	if (type == WPE_EVENT_POINTER_DOWN || type == WPE_EVENT_POINTER_UP)
+-		event = wpe_event_pointer_button_new(type, v, WPE_INPUT_SOURCE_MOUSE, now, held, 1, x, y, count);
+-	else
+-		event = wpe_event_pointer_move_new(type, v, WPE_INPUT_SOURCE_MOUSE, now, held, x, y, x - last_x, y - last_y);
+-	last_x = x;
+-	last_y = y;
+-	wpe_view_event(v, event);
+-	wpe_event_unref(event);
+-}
+-
+-static gboolean send_copied(gpointer data)
+-{
+-	WPEClipboardContent *content = wpe_clipboard_get_content(wpe_display_get_clipboard(display));
+-	const char *text = content ? wpe_clipboard_content_get_text(content) : NULL;
+-
+-	(void)data;
+-	if (text && *text) {
+-		say("text %zu\n", strlen(text));
+-		fwrite(text, 1, strlen(text), stdout);
+-		fflush(stdout);
+-	}
+-	return G_SOURCE_REMOVE;
+-}
+-
+-static void next_line(void);
+-
+-static void command(char *line)
+-{
+-	double x = 0, y = 0, dx = 0, dy = 0;
+-	int w, h, with_images, dark;
+-	guint count = 1;
+-	gsize bytes;
+-
+-	if (sscanf(line, "size %d %d %lf", &w, &h, &x) == 3) {
+-		width = CLAMP(w, 1, 8000);
+-		height = CLAMP(h, 1, 8000);
+-		scale = CLAMP(x, 1, 4);
+-		if (view)
+-			resize();
+-	} else if (sscanf(line, "load %zu %d %d", &bytes, &with_images, &dark) == 3 && bytes <= LARGEST) {
+-		char *html = g_malloc(bytes + 1);
+-		gsize got = 0;
+-
+-		if (!g_input_stream_read_all(G_INPUT_STREAM(input), html, bytes, &got, NULL, NULL) || got != bytes)
+-			exit(0);
+-		html[bytes] = 0;
+-		if (!view || images != !!with_images)
+-			make_view(!!with_images, dark);
+-		first_load = TRUE;
+-		webkit_web_view_load_html(view, html, NULL);
+-		g_free(html);
+-	} else if (sscanf(line, "move %lf %lf", &x, &y) == 2)
+-		pointer(WPE_EVENT_POINTER_MOVE, x, y, 0);
+-	else if (strcmp(line, "leave") == 0)
+-		pointer(WPE_EVENT_POINTER_LEAVE, last_x, last_y, 0);
+-	else if (sscanf(line, "down %lf %lf %u", &x, &y, &count) == 3) {
+-		pointer(WPE_EVENT_POINTER_MOVE, x, y, 0);
+-		button_down = TRUE;
+-		pointer(WPE_EVENT_POINTER_DOWN, x, y, count);
+-	} else if (sscanf(line, "up %lf %lf", &x, &y) == 2) {
+-		button_down = FALSE;
+-		pointer(WPE_EVENT_POINTER_UP, x, y, 0);
+-	} else if (sscanf(line, "scroll %lf %lf %lf %lf", &x, &y, &dx, &dy) == 4 && view) {
+-		WPEView *v = webkit_web_view_get_wpe_view(view);
+-		WPEEvent *event = wpe_event_scroll_new(v, WPE_INPUT_SOURCE_TOUCHPAD, (guint32)(g_get_monotonic_time() / 1000), 0, dx, dy, TRUE, FALSE, x, y);
+-
+-		wpe_view_event(v, event);
+-		wpe_event_unref(event);
+-	} else if (sscanf(line, "zoom %lf", &x) == 1) {
+-		zoom = CLAMP(x, .5, 3);
+-		if (view)
+-			webkit_web_view_set_zoom_level(view, zoom);
+-	} else if (strcmp(line, "all") == 0 && view)
+-		webkit_web_view_execute_editing_command(view, WEBKIT_EDITING_COMMAND_SELECT_ALL);
+-	else if (strcmp(line, "copy") == 0 && view) {
+-		webkit_web_view_execute_editing_command(view, WEBKIT_EDITING_COMMAND_COPY);
+-		// the web process hands the text over in its own time
+-		g_timeout_add(120, send_copied, NULL);
+-	}
+-}
+-
+-static void got_line(GObject *source, GAsyncResult *result, gpointer data)
+-{
+-	char *line = g_data_input_stream_read_line_finish(input, result, NULL, NULL);
+-
+-	(void)source; (void)data;
+-	if (!line) {
+-		// Mail is gone
+-		g_main_loop_quit(loop);
+-		return;
+-	}
+-	command(line);
+-	g_free(line);
+-	next_line();
+-}
+-
+-static void next_line(void)
+-{
+-	g_data_input_stream_read_line_async(input, G_PRIORITY_DEFAULT, NULL, got_line, NULL);
+-}
+-
+-int main(int argc, char **argv)
+-{
+-	GError *error = NULL;
+-
+-	if (argc != 2 || (memory = atoi(argv[1])) < 3) {
+-		fprintf(stderr, "usage: argonix-mailview FD\n");
+-		return 1;
+-	}
+-	prctl(PR_SET_PDEATHSIG, SIGTERM);
+-	// drawn by the processor: the pictures have to come to Mail anyway, and a stranger's message stays away from the
+-	// graphics driver
+-	setenv("LIBGL_ALWAYS_SOFTWARE", "1", 1);
+-	signal(SIGPIPE, SIG_DFL);
+-	loop = g_main_loop_new(NULL, FALSE);
+-	display = wpe_display_headless_new();
+-	if (!wpe_display_connect(display, &error)) {
+-		fprintf(stderr, "argonix-mailview: %s\n", error ? error->message : "no display");
+-		return 1;
+-	}
+-	input = g_data_input_stream_new(g_unix_input_stream_new(0, FALSE));
+-	next_line();
+-	g_main_loop_run(loop);
+-	return 0;
+-}
