@@ -9,11 +9,13 @@ use std::fs;
 const USAGE: &str = "argonix-printers - the printers of this computer and those nearby
 usage: argonix-printers list                 those that were added, as JSON
        argonix-printers ready                what can be printed on right now: those, and nearby ones that need no adding
+       argonix-printers jobs                 what waits to be printed and what prints now, as JSON
+       argonix-printers hold|release|cancel JOB   one of them, by its number
        argonix-printers nearby               those on the network and on USB that were not added, as JSON. Takes 3 seconds
    as root:
        argonix-printers add ADDRESS NAME     one that prints without a driver, as nearly all do since 2013: ipp://...
        argonix-printers older NAME           an older one on USB. Fetches the drivers first when they are not there
-       argonix-printers remove|default|resume|clear QUEUE   clear takes back everything that waits";
+       argonix-printers remove|default|pause|resume|clear QUEUE   clear takes back everything that waits";
 /// Drivers for what is older than printing without one
 const DRIVERS: [&str; 5] = ["gutenprint", "foomatic-db-engine", "foomatic-db", "foomatic-db-ppds", "hplip"];
 
@@ -118,6 +120,77 @@ fn ready() -> Vec<Value> {
     all
 }
 
+// --- jobs, asked of CUPS itself: lpstat does not know what they are called
+
+const SOCKET: &str = "/run/cups/cups.sock";
+const GET_JOBS: u16 = 0x0a; const CANCEL: u16 = 0x08; const HOLD: u16 = 0x0c; const RELEASE: u16 = 0x0d;
+
+fn request(what: u16, user: &str, job: Option<i32>) -> Vec<u8> {
+    fn put(m: &mut Vec<u8>, tag: u8, name: &str, value: &[u8]) { m.push(tag); m.extend((name.len() as u16).to_be_bytes()); m.extend(name.as_bytes()); m.extend((value.len() as u16).to_be_bytes()); m.extend(value); }
+    let mut m = vec![2, 0]; m.extend(what.to_be_bytes()); m.extend([0, 0, 0, 1, 1]);
+    put(&mut m, 0x47, "attributes-charset", b"utf-8"); put(&mut m, 0x48, "attributes-natural-language", b"en"); put(&mut m, 0x45, "printer-uri", b"ipp://localhost/");
+    if let Some(n) = job { put(&mut m, 0x21, "job-id", &n.to_be_bytes()); }
+    put(&mut m, 0x42, "requesting-user-name", user.as_bytes());
+    if job.is_none() {
+        for (i, a) in ["job-id", "job-name", "job-state", "job-state-reasons", "job-printer-uri", "job-originating-user-name", "job-k-octets", "job-impressions-completed", "time-at-creation"].iter().enumerate() {
+            put(&mut m, 0x44, if i == 0 { "requested-attributes" } else { "" }, a.as_bytes());
+        }
+    }
+    m.push(3); m
+}
+/// The body of an answer, whether it comes whole or in pieces
+fn body(said: &[u8]) -> Answer<Vec<u8>> {
+    let bad = || "The print service gave no answer that is understood.".to_string();
+    let at = said.windows(4).position(|w| w == b"\r\n\r\n").ok_or_else(bad)?; let head = String::from_utf8_lossy(&said[..at]).to_lowercase(); let mut rest = &said[at + 4..];
+    match head.split(' ').nth(1) { Some("200") => {} Some("401" | "403") => return Err(NOT_YOURS.into()), _ => return Err(bad()) }
+    if !head.contains("transfer-encoding: chunked") { return Ok(rest.to_vec()); }
+    let mut all = vec![];
+    loop {
+        let end = rest.windows(2).position(|w| w == b"\r\n").ok_or_else(bad)?;
+        let n = usize::from_str_radix(std::str::from_utf8(&rest[..end]).unwrap_or("").split(';').next().unwrap_or("").trim(), 16).map_err(|_| bad())?;
+        if n == 0 { return Ok(all); }
+        all.extend(rest.get(end + 2..).and_then(|r| r.get(..n)).ok_or_else(bad)?); rest = rest.get(end + 2 + n + 2..).ok_or_else(bad)?;
+    }
+}
+const NOT_YOURS: &str = "This document belongs to somebody else.";
+fn cups(what: u16, job: Option<i32>) -> Answer<Vec<u8>> {
+    use std::io::{Read, Write};
+    let user = hear("id", &["-un"], 5).trim().to_string(); let m = request(what, &user, job); let no = |e: std::io::Error| format!("The print service does not answer: {e}");
+    let mut s = std::os::unix::net::UnixStream::connect(SOCKET).map_err(no)?; let wait = Some(std::time::Duration::from_secs(10)); s.set_read_timeout(wait).map_err(no)?; s.set_write_timeout(wait).map_err(no)?;
+    s.write_all(format!("POST / HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/ipp\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", m.len()).as_bytes()).map_err(no)?; s.write_all(&m).map_err(no)?;
+    let mut said = vec![]; s.take(16 << 20).read_to_end(&mut said).map_err(no)?; let b = body(&said)?;
+    match b.get(2..4) {
+        Some([0, _]) => Ok(b), Some([4, 1..=3]) => Err(NOT_YOURS.into()), Some([4, 6]) => Err("This document is not waiting any more.".into()),
+        Some([4, 4]) => Err("It cannot be changed any more.".into()), Some([a, c]) => Err(format!("The print service refused, {a:02x}{c:02x}.")), _ => Err("The print service gave no answer that is understood.".into()),
+    }
+}
+#[derive(Default)]
+struct Job { id: i32, name: String, state: i32, why: Vec<String>, queue: String, user: String, size: i32, pages: i32, at: i32 }
+/// Each group of attributes with the tag 2 is a job
+fn read_jobs(b: &[u8]) -> Vec<Job> {
+    fn piece<'a>(b: &'a [u8], i: &mut usize) -> Option<&'a [u8]> { let n = usize::from(u16::from_be_bytes(b.get(*i..*i + 2)?.try_into().ok()?)); let v = b.get(*i + 2..*i + 2 + n)?; *i += 2 + n; Some(v) }
+    let mut all: Vec<Job> = vec![]; let mut i = 8; let mut name = String::new(); let mut inside = false;
+    while let Some(&tag) = b.get(i) {
+        i += 1;
+        if tag < 0x10 { if tag == 3 { break; } inside = tag == 2; if inside { all.push(Job::default()); } continue; }
+        let (Some(n), Some(v)) = (piece(b, &mut i), piece(b, &mut i)) else { break };
+        if !n.is_empty() { name = String::from_utf8_lossy(n).into_owned(); }
+        if !inside { continue; }
+        let Some(j) = all.last_mut() else { continue }; let text = || String::from_utf8_lossy(v).chars().filter(|c| !c.is_control()).take(300).collect::<String>(); let number = || v.try_into().map_or(0, i32::from_be_bytes);
+        // 0x10 to 0x1f say that there is no value: a name that is kept from others
+        if tag < 0x20 { continue; }
+        match name.as_str() {
+            "job-id" => j.id = number(), "job-name" => j.name = text(), "job-state" => j.state = number(), "job-state-reasons" => j.why.push(text()), "job-printer-uri" => j.queue = text().rsplit('/').next().unwrap_or("").into(),
+            "job-originating-user-name" => j.user = text(), "job-k-octets" => j.size = number(), "job-impressions-completed" => j.pages = number(), "time-at-creation" => j.at = number(), _ => {}
+        }
+    }
+    all.retain(|j| j.id > 0); all.sort_by_key(|j| j.id); all
+}
+fn jobs() -> Answer<Value> {
+    Ok(Value::Array(read_jobs(&cups(GET_JOBS, None)?).iter().map(|j| json!({ "job": j.id, "name": j.name, "queue": j.queue, "user": j.user, "size": i64::from(j.size) * 1024, "pages": j.pages, "at": j.at,
+        "state": match j.state { 4 => "held", 5 => "printing", 6 => "stopped", _ => "waiting" }, "why": j.why.join(" ") })).collect()))
+}
+
 // --- as root
 
 fn good_uri(u: &str) -> Answer<&str> {
@@ -180,11 +253,14 @@ fn main() {
         ["list"] => { say(&Value::Array(added().iter().map(as_json).collect()).to_string()); Ok(()) }
         ["ready"] => { say(&Value::Array(ready()).to_string()); Ok(()) }
         ["nearby"] => { say(&Value::Array(nearby()).to_string()); Ok(()) }
-        ["add", ..] | ["older", ..] | ["remove" | "default" | "resume" | "clear", _] if !is_root() => Err("That needs an administrator.".into()),
+        ["jobs"] => jobs().map(|j| say(&j.to_string())),
+        [what @ ("hold" | "release" | "cancel"), job] => match job.parse() { Ok(n) if n > 0 => cups(match what { "hold" => HOLD, "release" => RELEASE, _ => CANCEL }, Some(n)).map(drop), _ => fail(USAGE, 2) },
+        ["add", ..] | ["older", ..] | ["remove" | "default" | "pause" | "resume" | "clear", _] if !is_root() => Err("That needs an administrator.".into()),
         ["add", uri, name] => add(uri, name),
         ["older", name] => add_older(name),
         ["remove", q] => known(q).and_then(|()| run("lpadmin", &["-x", q], 20).map(drop)),
         ["default", q] => known(q).and_then(|()| run("lpadmin", &["-d", q], 20).map(drop)),
+        ["pause", q] => known(q).and_then(|()| run("cupsdisable", &[q], 20).map(drop)),
         ["resume", q] => known(q).and_then(|()| run("cupsenable", &[q], 20)).and_then(|_| run("cupsaccept", &[q], 20).map(drop)),
         ["clear", q] => known(q).and_then(|()| run("cancel", &["-a", q], 20).map(drop)),
         _ => fail(USAGE, 2),
@@ -203,6 +279,21 @@ mod tests {
             [("Brother", "Example DCP", "ready", 0, false), ("HP_2", "Office", "stopped", 2, true), ("HP", "HP", "printing", 1, false)]);
         assert_eq!((q[0].uri.as_str(), q[1].why.as_str()), ("ipp://a.local/ipp/print", "media-empty-error"));
         assert!(queues("", "", "no system default destination\n", "").is_empty());
+    }
+    #[test]
+    fn reads_jobs() {
+        let mut m = vec![2, 0, 0, 0, 0, 0, 0, 1]; let put = |m: &mut Vec<u8>, tag: u8, n: &str, v: &[u8]| { m.push(tag); m.extend((n.len() as u16).to_be_bytes()); m.extend(n.as_bytes()); m.extend((v.len() as u16).to_be_bytes()); m.extend(v); };
+        m.push(1); put(&mut m, 0x47, "attributes-charset", b"utf-8");
+        for (id, name, state) in [(9, "Letter ä", 4), (7, "", 5)] {
+            m.push(2); put(&mut m, 0x21, "job-id", &i32::to_be_bytes(id)); if name.is_empty() { put(&mut m, 0x12, "job-name", b""); } else { put(&mut m, 0x42, "job-name", name.as_bytes()); }
+            put(&mut m, 0x23, "job-state", &i32::to_be_bytes(state)); put(&mut m, 0x44, "job-state-reasons", b"a"); put(&mut m, 0x44, "", b"b"); put(&mut m, 0x45, "job-printer-uri", b"ipp://localhost/printers/HP");
+        }
+        m.push(3); let j = read_jobs(&m);
+        assert_eq!(j.iter().map(|j| (j.id, j.name.as_str(), j.state, j.why.join(" "), j.queue.as_str())).collect::<Vec<_>>(), [(7, "", 5, "a b".to_string(), "HP"), (9, "Letter ä", 4, "a b".into(), "HP")]);
+        // cut short anywhere it does not fall over
+        for n in 0..m.len() { read_jobs(&m[..n]); }
+        assert_eq!(body(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n").unwrap(), b"abcde"); assert_eq!(body(b"HTTP/1.1 200 OK\r\n\r\nabc").unwrap(), b"abc");
+        assert_eq!(body(b"HTTP/1.1 401 No\r\n\r\n").unwrap_err(), NOT_YOURS); assert!(body(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nff\r\nabc").is_err());
     }
     #[test]
     fn finds_each_once() {

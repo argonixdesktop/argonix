@@ -25,6 +25,19 @@ touch /out/added; echo hello > /tmp/h.txt; chmod 644 /tmp/h.txt
 want "a person prints" "su tester -c 'lp /tmp/h.txt'"; for i in $(seq 60); do [ -s /tmp/spool/printed ] && break; sleep .3; done
 want "it came out" "[ -s /tmp/spool/printed ]"
 [ -s /tmp/spool/printed ] || { lpstat -t; tail -5 /tmp/ipp.log; }
+# what waits: a printer that is stopped keeps three documents, each is held, let go and taken away by the person it belongs to
+q() { su tester -c "$b/argonix-printers $*"; }; field() { q jobs | python3 -I -c "import json, sys; print(*[j['$1'] for j in json.load(sys.stdin)])"; }
+for i in $(seq 40); do [ -z "$(field job)" ] && break; sleep .3; done
+want "the printer is stopped" "$b/argonix-printers pause Example_Laser && $b/argonix-printers list | grep -q '\"state\":\"stopped\"\|\"state\":\"paused\"'"; "$b/argonix-printers" list; echo
+want "only by an administrator" "! q resume Example_Laser"
+rm -f /tmp/spool/printed; for n in Letter Report Tickets; do su tester -c "lp -t $n /tmp/h.txt" > /dev/null; done; q jobs; echo
+want "three documents wait" "[ \$(field job | wc -w) = 3 ]"; set -- $(field job)
+want "one is held" "q hold $1 && field state | grep -q held"; want "and let go" "q release $1 && ! field state | grep -q held"
+want "one is taken away" "q cancel $2 && [ \"\$(field job)\" = '$1 $3' ]"; q hold $3
+touch /out/queued; while [ ! -e /out/queue.png ]; do sleep .3; done
+want "the printer goes on" "$b/argonix-printers resume Example_Laser"; for i in $(seq 40); do [ -s /tmp/spool/printed ] && break; sleep .3; done
+want "with the one that was not held" "[ -s /tmp/spool/printed ] && sleep 2 && [ \"\$(field job)\" = '$3' ]"
+want "the rest is cleared" "$b/argonix-printers clear Example_Laser && [ -z \"\$(field job)\" ]"
 want "only an administrator removes" "! su tester -c '$b/argonix-printers remove Example_Laser'"
 while [ ! -e /out/shown.png ]; do sleep .3; done
 want "it is removed" "$b/argonix-printers remove Example_Laser && [ \"\$($b/argonix-printers list)\" = '[]' ]"

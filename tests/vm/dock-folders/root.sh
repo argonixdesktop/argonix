@@ -1,6 +1,6 @@
 # Guest-only sample folders. Files opens the home directory.
 while ! pgrep -x Terminal >/dev/null; do sleep .2; done
-[ "$(hostname)" = argon-vm ] || exit 1
+[ "$(uname -n)" = argon-vm ] || exit 1
 setpriv --reuid=1000 --regid=1000 --clear-groups bash -c '
 cd /home/tester || exit
 mkdir -p Downloads/{Archive,Photos} Projects/Argon "Reading List"

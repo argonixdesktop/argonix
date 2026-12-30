@@ -7,14 +7,19 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSPopUpButtonCell.h>
+#import <AppKit/NSApplication.h>
+#import <AppKit/NSControl.h>
 #import <AppKit/NSMenu.h>
 #import <AppKit/NSEvent.h>
 #import <AppKit/NSGraphics.h>
 #import <AppKit/NSGraphicsStyle.h>
 #import <AppKit/NSImage.h>
-#import <AppKit/NSPopUpWindow.h>
 #import <Foundation/NSKeyedArchiver.h>
 #import <AppKit/NSRaise.h>
+
+@interface NSMenu (PDPick)
+-(NSMenuItem *)_pdPickPositioningItem:(NSMenuItem *)item atLocation:(NSPoint)location inView:(NSView *)view leastWidth:(CGFloat)leastWidth;
+@end
 
 @implementation NSPopUpButtonCell
 
@@ -463,33 +468,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(BOOL)trackMouse:(NSEvent *)event inRect:(NSRect)cellFrame ofView:(NSView *)controlView untilMouseUp:(BOOL)flag {
-   NSRect bounds = [controlView bounds];
-   NSPoint        origin=bounds.origin;
-   
-#if 0
-   // Note: the min options don't mean much unless we don't have room for the menu, so either way we just pop
-   // up over the button itself. However, maxX and maxY *do* have special meanings
-   switch( _preferredEdge )
-   {
-      case NSMinXEdge:
-      case NSMinYEdge:
-	     break;
-	  case NSMaxXEdge:
-		 origin.x += [controlView bounds].size.width;
-	     break;
-	  case NSMaxYEdge: 
-         // Remember, our Y axis is flipped in Cocoa. Also, not sure why we need the -4 offset here, 
-		 // can't figure out where the offset comes from, but it works			
-		 origin.y -= [controlView bounds].size.height - 4;
-	     break;
-   }
-#endif
-    origin=[controlView convertPoint:origin toView:nil];
-    origin=[[controlView window] convertBaseToScreen:origin];
+    NSRect bounds=[controlView bounds];
+    NSMenu *menu=_menu;
+    NSMenuItem *current=nil, *chosen;
+    NSPoint at;
 
-    [[_menu delegate] menuNeedsUpdate: _menu];
-//	[[_menu delegate] menuWillOpen: _menu];
-    NSMenu *menu = _menu;
     if (_pullsDown && [_menu numberOfItems]) {
         // Don't display the first item for pullDowns controls
         menu = [[_menu copy] autorelease];
@@ -497,36 +480,52 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     }
     [menu update];
 
-    NSPopUpWindow *window=[[NSPopUpWindow alloc] initWithFrame:NSMakeRect(origin.x,origin.y,
-        cellFrame.size.width,cellFrame.size.height)];
-    [window setPullsDown:_pullsDown];
-    [window setMenu:menu];
-   if([self font]!=nil)
-    [window setFont:[self font]];
+    // an item without an action of its own is there to be chosen, the button sends its action then.
+    // The menu alone would take it for one that does nothing
+    BOOL automatic=[menu autoenablesItems];
 
-   if(_pullsDown)
-    [window selectItemAtIndex:-1]; // No initial selection for pullsDown
-   else
-    [window selectItemAtIndex:_selectedIndex];
+    if (automatic)
+        for (NSMenuItem *item in [menu itemArray])
+            if ([item action]==NULL && ![item hasSubmenu])
+                [item setEnabled:YES];
 
-    [window orderFront:nil];
-    NSInteger itemIndex=[window runTrackingWithEvent:event];
-    if(itemIndex!=NSNotFound) {
-        if (_pullsDown) {
-            // remember that thing we did with the first menu item?
-            itemIndex++;
-        }
-        // We can be embedded in controls other than a PopUpButton - so don't
-        // assume selectItemAtIndex: is available
-        if ([controlView respondsToSelector: @selector(selectItemAtIndex:)]) {
-            [(id)controlView selectItemAtIndex:itemIndex];
-        }
+    if (!_pullsDown && _selectedIndex>=0 && _selectedIndex<[menu numberOfItems])
+        current=[[[menu itemAtIndex:_selectedIndex] retain] autorelease];
+
+    // a pop-up opens with its value over the button, the words at the same place. A pull-down opens under it
+    if (_pullsDown)
+        at=NSMakePoint(NSMinX(bounds),[controlView isFlipped]?NSMaxY(bounds):NSMinY(bounds));
+    else
+        at=NSMakePoint(NSMinX(bounds)-4,NSMidY(bounds));
+
+    NSInteger state=[current state];
+
+    [current setState:NSOnState];
+    [menu setAutoenablesItems:NO];
+    chosen=[menu _pdPickPositioningItem:current atLocation:at inView:controlView leastWidth:NSWidth(bounds)+(_pullsDown?0:4)];
+    [menu setAutoenablesItems:automatic];
+    [current setState:state];
+    // closed without a choice, the value stays what it was
+    if (chosen==nil)
+        return NO;
+
+    NSInteger index=[[menu itemArray] indexOfObjectIdenticalTo:chosen];
+
+    if (index==NSNotFound) {
+        // from a submenu, it is no value of the button
+        if ([chosen action]!=NULL)
+            [NSApp sendAction:[chosen action] to:[chosen target] from:chosen];
+        return NO;
     }
-    _selectedIndex = (itemIndex == NSNotFound) ? -1 : itemIndex;
-    [window close]; // release when closed=YES
-//	[[_menu delegate] menuDidClose: _menu];
-
-   return itemIndex!=NSNotFound;
+    // remember that thing we did with the first menu item?
+    if (_pullsDown)
+        index++;
+    // We can be embedded in controls other than a PopUpButton - so don't
+    // assume selectItemAtIndex: is available
+    if ([controlView respondsToSelector: @selector(selectItemAtIndex:)])
+        [(id)controlView selectItemAtIndex:index];
+    _selectedIndex=index;
+    return YES;
 }
 
 -(void)moveUp:sender {

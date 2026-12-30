@@ -12,8 +12,8 @@ package_argonix() {
     pkgdesc='The Argonix desktop: Argon of PureDarwin, on Linux'
     depends=(glibc libstdc++ libgcc bash coreutils dbus fontconfig freetype2 harfbuzz fribidi icu libjpeg-turbo librsvg cairo libpng libtiff libxml2
              libffi libglvnd mesa libdrm libinput libxkbcommon libpulse pam pixman polkit systemd-libs systemd wayland
-             libdispatch seatd libvterm glib2 libxcb xcb-util-wm accountsservice hicolor-icon-theme xdg-utils xdg-desktop-portal desktop-file-utils libxcrypt grim libarchive curl openssl sqlite pipewire-audio wpewebkit nftables udisks2 btrfs-progs dosfstools e2fsprogs exfatprogs ntfsprogs avahi smbclient samba cifs-utils acl espeak-ng openssh
-             cups cups-filters ghostscript ipp-usb nss-mdns sane sane-airscan)
+             libdispatch seatd libvterm glib2 libxcb xcb-util-wm accountsservice hicolor-icon-theme xdg-utils xdg-desktop-portal desktop-file-utils libxcrypt grim wf-recorder libarchive curl openssl sqlite pipewire-audio wpewebkit nftables udisks2 btrfs-progs dosfstools e2fsprogs exfatprogs ntfsprogs avahi smbclient samba cifs-utils acl espeak-ng openssh
+             cups cups-filters ghostscript ipp-usb nss-mdns sane sane-airscan tesseract tesseract-data-eng libisoburn)
     optdepends=('argonix-login: the login screen and startup picture'
                 'xorg-xwayland: X11 programs'
                 'git: updates of Argonix from a git server'
@@ -31,7 +31,7 @@ package_argonix() {
     sed -i "/ProductUserVisibleVersion/s|<string>[^<]*|<string>$(sed 's/\.\(r[0-9]*\)\.g.*/ \1/' <<< "$pkgver")|" "$r/System/Library/CoreServices/SystemVersion.plist"
     # the login screen goes with the other package
     rm -rf "$r/System/Library/CoreServices/loginwindow.app" "$r/Applications/Install Argonix.app"
-    for f in argonix-addon argonix-archive argonix-assistant argonix-bridge argonix-browser argonix-disk argonix-disks argonix-firewall argonix-graphics argonix-history argonix-maild argonix-mic argonix-mail-notify argonix-mailview argonix-printers argonix-remote-login argonix-scan argonix-share argonix-sharing argonix-timezone argonix-update argonix-update-check argonix-update-notify argonix-voice argonix-volumes argon-fans argon-displays argon-gpu argon-polkit-agent argon-session neuswc; do install -m755 "$s/bin/$f" "$r/bin/"; done
+    for f in argonix-addon argonix-archive argonix-assistant argonix-bridge argonix-browser argonix-disk argonix-disks argonix-firewall argonix-graphics argonix-history argonix-image argonix-maild argonix-mic argonix-mail-notify argonix-mailview argonix-printers argonix-remote-login argonix-scan argonix-share argonix-sharing argonix-timezone argonix-update argonix-update-check argonix-update-notify argonix-voice argonix-volumes argon-fans argon-displays argon-gpu argon-polkit-agent argon-session neuswc; do install -m755 "$s/bin/$f" "$r/bin/"; done
     install -m644 "$s"/bin/argonix-name{.bin,s.txt} "$r/bin/"
     # AppKit looks for its key bindings and pictures in the framework beside its library
     cp -dR --preserve=mode,timestamps "$s"/lib/*.so* "$s"/lib/*.framework "$s"/lib/glibc-hwcaps "$s/lib/argonix-mic.conf" "$r/lib/"

@@ -37,7 +37,7 @@ static NSArray *searchLines(void)
             @[ @"appearance", NSLocalizedString(@"Dark", @"") ], @[ @"appearance", NSLocalizedString(@"Accent", @"") ],
             @[ @"appearance", NSLocalizedString(@"Rounded window corners", @"") ], @[ @"appearance", NSLocalizedString(@"Window shadows", @"") ],
             @[ @"appearance", NSLocalizedString(@"Snap windows to screen edges", @"") ],
-            @[ @"dock", NSLocalizedString(@"Magnify on hover", @"") ], @[ @"dock", NSLocalizedString(@"Size", @"") ],
+            @[ @"dock", NSLocalizedString(@"Magnify on hover", @"") ], @[ @"dock", NSLocalizedString(@"Position on the main display", @"") ], @[ @"dock", NSLocalizedString(@"Size", @"") ],
             @[ @"accessibility", NSLocalizedString(@"Increase contrast", @"") ], @[ @"accessibility", NSLocalizedString(@"Reduce transparency", @"") ],
             @[ @"accessibility", NSLocalizedString(@"Reduce motion", @"") ], @[ @"accessibility", NSLocalizedString(@"Zoom with the keyboard", @"") ],
             @[ @"accessibility", NSLocalizedString(@"Pointer size", @"") ], @[ @"accessibility", NSLocalizedString(@"Sticky keys", @"") ],
@@ -45,7 +45,7 @@ static NSArray *searchLines(void)
             @[ @"displays", NSLocalizedString(@"Resolution", @"") ], @[ @"displays", NSLocalizedString(@"Rotation", @"") ],
             @[ @"displays", NSLocalizedString(@"Refresh rate", @"") ], @[ @"displays", NSLocalizedString(@"Font smoothing", @"") ],
 #ifdef __linux__
-            @[ @"printers", NSLocalizedString(@"Add a printer", @"") ], @[ @"printers", NSLocalizedString(@"Scan a document", @"") ], @[ @"network", NSLocalizedString(@"Shared Folders", @"") ], @[ @"displays", NSLocalizedString(@"Line up displays", @"") ],
+            @[ @"printers", NSLocalizedString(@"Add a printer", @"") ], @[ @"printers", NSLocalizedString(@"Scan a document", @"") ], @[ @"printers", NSLocalizedString(@"Print Queue", @"") ], @[ @"network", NSLocalizedString(@"Shared Folders", @"") ], @[ @"displays", NSLocalizedString(@"Line up displays", @"") ],
             @[ @"games", NSLocalizedString(@"Fastest response", @"") ], @[ @"games", @"Steam" ],
 #endif
             @[ @"notifications", NSLocalizedString(@"Do Not Disturb", @"") ],

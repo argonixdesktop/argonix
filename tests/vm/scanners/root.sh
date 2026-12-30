@@ -10,6 +10,14 @@ w,h=850,1100; o=open('/tmp/page.ppm','wb'); o.write(b'P6 %d %d 255\n'%(w,h))
 for y in range(h): o.write((bytes((40,90,200)) if 60<y<200 else bytes((250,250,245)))*w)"; cjpeg -outfile /tmp/page.jpg /tmp/page.ppm
 echo 0 > /tmp/feeder; python3 -I /out/scanner.py > /tmp/scanner.log 2>&1 &
 avahi-publish -s "Example Scanner" _uscan._tcp 8099 txtvers=1 rs=eSCL "ty=Example Scanner" pdl=image/jpeg cs=color,grayscale is=platen,adf > /dev/null 2>&1 & sleep 2
+if [ -e /out/choices ]; then
+    # every choice in the window is another one than it starts with, and the page has words
+    cp /out/page.jpg /tmp/page.jpg; echo 1 > /tmp/feeder; mkdir -p /home/tester/Desktop; chown tester: /home/tester/Desktop; touch /out/near
+    f=/home/tester/Desktop; for i in $(seq 250); do ls $f/*.pdf > /dev/null 2>&1 && break; sleep .3; done; sleep 1; f=$(ls $f/*.pdf | head -1)
+    want "it is saved in the folder that was chosen" "[ -s '$f' ]"; grep -o '<[a-z]*:\(InputSource\|ColorMode\|XResolution\|Height\)>[^<]*' /tmp/asked
+    want "from the feeder" "grep -q 'InputSource>Feeder' /tmp/asked"; want "black and white" "grep -q 'ColorMode>Grayscale8' /tmp/asked"; want "in the best quality" "grep -q 'XResolution>\(300\|600\)' /tmp/asked"
+    want "on A4" "grep -q 'Height>350[0-9]' /tmp/asked"; want "and its words can be searched" "pdftotext '$f' - | grep -q 'thank you for your order'"; echo done; exit
+fi
 "$b/argonix-scan" list; echo
 want "it is found" "$b/argonix-scan list | grep -q 'Example Scanner'"
 a=http://127.0.0.1:8099/eSCL/; d=/tmp/job; mkdir -p $d; "$b/argonix-scan" about $a; echo

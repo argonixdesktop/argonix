@@ -194,7 +194,18 @@ static void PDWriteAll(int fd,NSData *data) {
 @end
 
 // another client pastes: the request waits for the main thread's run loop, in any of the usual modes
+@interface NSPasteboard (PDLost)
+-(void)_pdLostSelection;
+@end
+
 static void PDSendSelection(const char *mimeType,int fd) {
+   // another client has the clipboard now
+   if(mimeType==NULL){
+    NSAutoreleasePool *pool=[[NSAutoreleasePool alloc] init];
+    [[NSPasteboard generalPasteboard] performSelectorOnMainThread:@selector(_pdLostSelection) withObject:nil waitUntilDone:NO];
+    [pool release];
+    return;
+   }
    if(getenv("PD_WS_TRACE")!=NULL)
     fprintf(stderr,"pasteboard: request for %s, main thread %d\n",mimeType,(int)pthread_main_np());
    NSAutoreleasePool *pool=[[NSAutoreleasePool alloc] init];
@@ -245,6 +256,17 @@ static void PDSendSelection(const char *mimeType,int fd) {
 
 -(BOOL)_isGeneral {
    return [_name isEqualToString:NSGeneralPboard];
+}
+
+// an owner that keeps its program alive for the clipboard hears it at once, not when it looks the next time
+-(void)_pdLostSelection {
+   id owner=_owner;
+
+   if(_windowServerSelectionIsOurs() || owner==nil)
+    return;
+   _owner=nil;
+   if([owner respondsToSelector:@selector(pasteboardChangedOwner:)])
+    [owner pasteboardChangedOwner:self];
 }
 
 // takes another client's newer selection as this board's contents

@@ -329,7 +329,7 @@
 "Mount it first to make it smaller." = "Aktiviere es zuerst, um es zu verkleinern.";
 
 /* No comment provided by engineer. */
-"From %@ to %@ GB. Its files stay, but keep a copy of what you cannot lose." = "Von %@ bis %@ GB. Die Dateien bleiben, aber behalte eine Kopie von allem Unersetzlichen.";
+"From %@ to %@ GB. Its files stay, but have a copy of them." = "Von %@ bis %@ GB. Die Dateien bleiben, aber hab eine Kopie davon.";
 
 /* No comment provided by engineer. */
 "Delete “%@”?" = "„%@“ löschen?";
@@ -368,3 +368,79 @@
 "Close" = "Schließen";
 "The drives could not be read" = "Die Laufwerke konnten nicht gelesen werden";
 "argonix-disks gave no answer." = "argonix-disks hat nicht geantwortet.";
+
+"Image" = "Abbild";
+
+"Restore" = "Wiederherstellen";
+
+"Restore from Image…" = "Aus Abbild wiederherstellen …";
+
+"The disc that is on it (.iso)" = "Die Disc, die darauf ist (.iso)";
+
+"An exact copy of the disc. A drive it is restored to starts a computer if this one does." = "Eine genaue Kopie der Disc. Ein Laufwerk damit startet einen Computer, wenn dieses es tut.";
+
+"Its files as a disc (.iso)" = "Die Dateien als Disc (.iso)";
+
+"Every computer can open it, and it takes only the room its files need." = "Jeder Computer kann sie öffnen, und sie braucht nur so viel Platz wie die Dateien.";
+
+"Exact copy (.img)" = "Genaue Kopie (.img)";
+
+"All of it, to restore later to a drive that is at least as large." = "Alles, um es später auf ein mindestens so großes Laufwerk zurückzuspielen.";
+
+"less than a minute left" = "noch weniger als eine Minute";
+
+"about a minute left" = "noch etwa eine Minute";
+
+"about %d minutes left" = "noch etwa %d Minuten";
+
+"about %d hours left" = "noch etwa %d Stunden";
+
+"Getting ready…" = "Wird vorbereitet …";
+
+"Writing" = "Schreibt";
+
+"Reading" = "Liest";
+
+"Comparing it with the image" = "Vergleicht mit dem Abbild";
+
+"Stopped" = "Gestoppt";
+
+"It ended without saying why." = "Es endete ohne Angabe von Gründen.";
+
+"Image:" = "Abbild:";
+
+"Make an image of “%@”" = "Abbild von „%@“ machen";
+
+"Continue…" = "Weiter …";
+
+"Making an image of “%@”…" = "Abbild von „%@“ wird gemacht …";
+
+"There is no image of “%@”." = "Es gibt kein Abbild von „%@“.";
+
+"The image is ready." = "Das Abbild ist fertig.";
+
+"“%@” is in “%@”." = "„%@“ ist in „%@“.";
+
+"Onto:" = "Auf:";
+
+"The whole drive, %@" = "Das ganze Laufwerk, %@";
+
+"Only “%@”, %@" = "Nur „%@“, %@";
+
+"Restore “%@” to “%@”?" = "„%@“ auf „%@“ wiederherstellen?";
+
+"Everything on the place you choose here is deleted and replaced by the image. This cannot be undone. The drive is %@ (%@)." = "Alles an der Stelle, die du hier wählst, wird gelöscht und durch das Abbild ersetzt. Das lässt sich nicht rückgängig machen. Das Laufwerk ist %@ (%@).";
+
+"Restoring “%@”…" = "„%@“ wird wiederhergestellt …";
+
+"The image couldn’t be restored." = "Das Abbild konnte nicht wiederhergestellt werden.";
+
+"Only a part of the image is on the drive. Restore it again, or erase the drive to use it for something else." = "Nur ein Teil des Abbilds ist auf dem Laufwerk. Stell es noch einmal wieder her, oder lösch das Laufwerk, um es anders zu benutzen.";
+
+"The image is on the drive." = "Das Abbild ist auf dem Laufwerk.";
+
+"All of it was compared and is right." = "Alles wurde verglichen und stimmt.";
+
+"Opening “%@”…" = "„%@“ wird geöffnet …";
+
+"“%@” couldn’t be opened." = "„%@“ konnte nicht geöffnet werden.";

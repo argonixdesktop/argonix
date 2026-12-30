@@ -62,10 +62,19 @@ static NSMutableArray *__NSMenuPopUpWindows = nil;
 -(BOOL)popUpMenuPositioningItem:(NSMenuItem *)item
                      atLocation:(NSPoint)location
                          inView:(NSView *)view {
-   [self update];
+   NSMenuItem *chosen;
 
+   [self update];
+   chosen=[self _pdPickPositioningItem:item atLocation:location inView:view leastWidth:0];
+   if(chosen!=nil && [chosen action]!=NULL)
+    [NSApp sendAction:[chosen action] to:[chosen target] from:chosen];
+   return chosen!=nil;
+}
+
+// shows the menu until it closes and returns the pick, whose action is not sent. The items are up to date already
+-(NSMenuItem *)_pdPickPositioningItem:(NSMenuItem *)item atLocation:(NSPoint)location inView:(NSView *)view leastWidth:(CGFloat)leastWidth {
    if([[self itemArray] count]==0)
-    return NO;
+    return nil;
 
    if(__NSMenuPopUpWindows==nil)
     __NSMenuPopUpWindows=[[NSMutableArray alloc] init];
@@ -78,12 +87,8 @@ static NSMutableArray *__NSMenuPopUpWindows = nil;
    NSMenuView *menuView=[[[NSMenuView alloc] initWithFrame:NSMakeRect(0,0,10,10)] autorelease];
 
    [menuView setMenu:self];
+   [menuView _pdSetLeastWidth:leastWidth];
    [menuView sizeToFit];
-
-   NSRect visible=[[NSScreen mainScreen] visibleFrame];
-
-   // the shadow margin may hang over the edges
-   [menuView _pdLimitHeight:NSHeight(visible)+32];
 
    NSPoint screenPoint=location;
 
@@ -91,6 +96,20 @@ static NSMutableArray *__NSMenuPopUpWindows = nil;
     screenPoint=[view convertPoint:location toView:nil];
     screenPoint=[[view window] convertBaseToScreen:screenPoint];
    }
+
+   // the display it opens on, which is not always the one with the keyboard
+   NSScreen *screen=[NSScreen mainScreen];
+
+   for(NSScreen *check in [NSScreen screens])
+    if(NSPointInRect(screenPoint,[check frame])){
+     screen=check;
+     break;
+    }
+
+   NSRect visible=[screen visibleFrame];
+
+   // the shadow margin may hang over the edges
+   [menuView _pdLimitHeight:NSHeight(visible)+32];
 
    NSRect frame=[menuView frame];
 
@@ -153,9 +172,7 @@ static NSMutableArray *__NSMenuPopUpWindows = nil;
    [window orderOut:nil];
    [__NSMenuPopUpWindows removeObject:window];
    [menuView release];
-   if(chosen!=nil && [chosen action]!=NULL)
-    [NSApp sendAction:[chosen action] to:[chosen target] from:chosen];
-   return chosen!=nil;
+   return chosen;
 }
 
 // the menu bar belongs to the MenuBar process, so an app hiding it for full screen only changes what it reads back

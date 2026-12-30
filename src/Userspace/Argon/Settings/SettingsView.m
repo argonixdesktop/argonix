@@ -1012,6 +1012,13 @@ static void drawCapsule(NSRect b, BOOL primary)
             PDSetPref(PDDockDomain, @"TileSize", @(round(32 + v * 40)));
             [self setNeedsDisplay:YES];
         }],
+#ifdef __linux__
+        [self popupRow:NSLocalizedString(@"Position on the main display", @"") items:@[ NSLocalizedString(@"Left", @""), NSLocalizedString(@"Bottom", @""), NSLocalizedString(@"Right", @"") ]
+              selected:[PDPref(PDDockDomain, @"Position") isEqual:@"left"] ? 0 : [PDPref(PDDockDomain, @"Position") isEqual:@"right"] ? 2 : 1 pick:^(NSUInteger i) {
+            PDSetPref(PDDockDomain, @"Position", @[ @"left", @"bottom", @"right" ][i]);
+            [self setNeedsDisplay:YES];
+        }],
+#endif
         [self switchRow:NSLocalizedString(@"Magnify on hover", @"") sub:nil code:NO dot:nil on:magnify enabled:YES toggle:^(BOOL on) {
             PDSetPref(PDDockDomain, @"Magnify", @(on));
             [self setNeedsDisplay:YES];
@@ -1025,7 +1032,7 @@ static void drawCapsule(NSRect b, BOOL primary)
             PDSetPref(PDDockDomain, @"MagnifyReach", @(round((1 + v * 4) * 2) / 2));
             [self setNeedsDisplay:YES];
         }],
-        [self switchRow:NSLocalizedString(@"Automatically hide and show the Dock", @"") sub:NSLocalizedString(@"It comes back when the pointer is at the bottom edge. ⌥⌘D turns this on and off.", @"")
+        [self switchRow:NSLocalizedString(@"Automatically hide and show the Dock", @"") sub:NSLocalizedString(@"It comes back when the pointer is at its edge of the screen. ⌥⌘D turns this on and off.", @"")
                    code:NO dot:nil on:[PDPref(PDDockDomain, @"AutoHide") boolValue] enabled:YES toggle:^(BOOL on) {
             PDSetPref(PDDockDomain, @"AutoHide", @(on));
             [self setNeedsDisplay:YES];

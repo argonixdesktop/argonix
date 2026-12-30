@@ -1,8 +1,8 @@
 // DockHiding.inc - the Dock that goes away while it is not used. Part of DockController, main.m includes it there
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 //
-// The whole window slides, with the glass under it, and is ordered out once it is below the screen. What then notices the
-// pointer or a dragged file is a strip of one point along the edge, which is always there while the Dock may hide.
+// The whole window slides, with the glass under it, and is ordered out once it is off the screen. What then notices the
+// pointer or a dragged file is a thin strip along the edge, which is always there while the Dock may hide.
 
 #define SLIDE .22       // seconds from out to away
 #define LINGER .45      // and away from the Dock that long
@@ -12,7 +12,28 @@
     CGFloat x = 1 - _out;
 
     // slow at both ends
-    return round(x * x * (3 - 2 * x) * (NSMaxY([_bar restRect]) + SCREEN_GAP));
+    return round(x * x * (3 - 2 * x) * ([_bar depth] + SCREEN_GAP));
+}
+
+- (NSRect)edgeStrip:(CGFloat)wide
+{
+    NSRect s = [[NSScreen mainScreen] frame];
+
+    if (edge == EdgeBottom)
+        return NSMakeRect(NSMinX(s), NSMinY(s), NSWidth(s), wide);
+    return NSMakeRect(edge == EdgeLeft ? NSMinX(s) : NSMaxX(s) - wide, NSMinY(s), wide, NSHeight(s));
+}
+
+// another display begins behind it
+- (BOOL)edgeShared
+{
+    NSRect s = [[NSScreen mainScreen] frame];
+    NSRect behind = NSOffsetRect(NSInsetRect(s, 1, 1), edge == EdgeLeft ? -NSWidth(s) : edge == EdgeRight ? NSWidth(s) : 0, edge == EdgeBottom ? -NSHeight(s) : 0);
+
+    for (NSScreen *other in [NSScreen screens])
+        if (!NSEqualRects([other frame], s) && NSIntersectsRect([other frame], behind))
+            return YES;
+    return NO;
 }
 
 - (BOOL)dockInUse
@@ -125,7 +146,8 @@
 
 - (void)placeEdge
 {
-    NSRect screen = [[NSScreen mainScreen] frame], strip = NSMakeRect(NSMinX(screen), NSMinY(screen), NSWidth(screen), 1);
+    // the pointer does not stop at an edge that leads to another display, there it needs something to aim for
+    NSRect strip = [self edgeStrip:[self edgeShared] ? 6 : 1];
 
     if (!hiding) {
         [_edgeView untouch];
@@ -139,7 +161,7 @@
         [_edge setHasShadow:NO];
         [_edge setBackgroundColor:[NSColor clearColor]];
         [_edge setAcceptsMouseMovedEvents:YES];
-        _edgeView = [[DockEdgeView alloc] initWithFrame:NSMakeRect(0, 0, NSWidth(strip), 1)];
+        _edgeView = [[DockEdgeView alloc] initWithFrame:NSMakeRect(0, 0, NSWidth(strip), NSHeight(strip))];
         _edgeView->dock = self;
         [_edge setContentView:_edgeView];
     } else if ([_edge isVisible] && NSEqualRects([_edge frame], strip))

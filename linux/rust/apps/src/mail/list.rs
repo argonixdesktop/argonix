@@ -7,7 +7,9 @@ use std::cell::Cell;
 
 const ROW: f64 = 80.;
 /// left of this is the circle that adds a message to the selection
-const CIRCLE: f64 = 30.;
+const CIRCLE: f64 = 40.;
+/// where the words begin, clear of the circle
+const WORDS: f64 = 40.;
 #[derive(Default)] pub struct List { pub shown: Shown, pub scroll: Cell<f64>, grabbed: Cell<bool>, sweeping: Cell<bool>, pointed: Cell<Option<usize>> }
 impl List {
     fn height(&self) -> f64 { mail().rows().len() as f64 * ROW }
@@ -28,14 +30,14 @@ impl List {
     fn point(&self, i: Option<usize>) { let was = self.pointed.replace(i); if was != i { for k in [was, i].into_iter().flatten() { self.shown.get().redraw_in(rect(0., k as f64 * ROW - self.scroll.get(), CIRCLE, ROW)); } } }
     fn draw_row(&self, v: &PaneView, i: usize, m: &Value, r: Rect, active: bool) {
         let all = mail(); let place = all.place(); let on = all.is_chosen(id(m)); let active = on && active; let local = all.local(); let none = Value::Null; let draft = if local { &m["draft"] } else { &none }; let (main, less) = if active { (WHITE, WHITE.alpha(0.82)) } else { (ink(), soft()) };
-        let (x, right, y) = (r.x + 26., r.right() - 16., r.y + 10.); let error = text(m, "error"); let unread = !local && num(m, "seen") == 0;
+        let (x, right, y) = (r.x + WORDS, r.right() - 16., r.y + 10.); let error = text(m, "error"); let unread = !local && num(m, "seen") == 0;
         let (who, subject, preview, when) = if local { (if text(draft, "to").is_empty() { l("No recipient").into() } else { text(draft, "to").to_string() }, text(draft, "subject"), if error.is_empty() { text(draft, "text") } else { error }, num(m, if place.what == What::Drafts { "changed" } else { "due" })) }
             else { (if text(m, "role") == "sent" || place.role == "sent" { lf("To: %@", &[&text(m, "recipients")]) } else { person(m).into() }, text(m, "subject"), text(m, "preview"), num(m, "date")) };
-        if on { fill_rounded(r.inset(8., 2.), 9., if active { ACCENT } else { shade(0.09) }); } else { fill(rect(x, r.bottom() - 1., r.w - 26., 1.), line()); }
+        if on { fill_rounded(r.inset(8., 2.), 9., if active { ACCENT } else { shade(0.09) }); } else { fill(rect(x, r.bottom() - 1., r.w - WORDS, 1.), line()); }
         if self.pointed.get() == Some(i) || all.chosen.borrow().len() > 1 {
-            let c = rect(r.x + 11., r.mid_y() - 7., 14., 14.); fill_rounded(c, 7., if active { WHITE } else if on { ACCENT } else { shade(0.3) }); if on { glyph("check", c.inset(3., 3.), if active { ACCENT } else { WHITE }, 1.8); } else { fill_rounded(c.inset(1.3, 1.3), 5.7, paper()); }
+            let c = rect(r.x + 16., r.mid_y() - 7., 14., 14.); fill_rounded(c, 7., if active { WHITE } else if on { ACCENT } else { shade(0.3) }); if on { glyph("check", c.inset(3., 3.), if active { ACCENT } else { WHITE }, 1.8); } else { fill_rounded(c.inset(1.3, 1.3), 5.7, paper()); }
         }
-        if unread { fill_rounded(rect(r.x + 13., y + 5., 8., 8.), 4., if active { WHITE } else { ACCENT }); }
+        if unread { fill_rounded(rect(r.x + 19., y + 5., 8., 8.), 4., if active { WHITE } else { ACCENT }); }
         let mut edge = put_right(&short_date(when), right, y + 2., plain(11.5, less)); if num(m, "files") > 0 || !list(draft, "files").is_empty() { edge -= 19.; glyph("clip", rect(edge, y + 2., 13., 13.), less, 1.4); } if num(m, "answered") != 0 { edge -= 19.; glyph("reply", rect(edge, y + 2., 13., 13.), less, 1.4); }
         put(&who, x, y, edge - x - 8., if unread || local { bold(13., main) } else { medium(13., main) }); let mut end = right; if num(m, "flagged") != 0 { end -= 14.; glyph("flag", rect(end, y + 21., 13., 13.), if active { WHITE } else { fixed(0xf08a24) }, 1.7); }
         put(if subject.is_empty() { l("No Subject") } else { subject }, x, y + 20., end - x - 6., plain(12.5, main)); put(preview, x, y + 39., right - x, plain(12., if !error.is_empty() && !active { RED } else { less })); let _ = v;

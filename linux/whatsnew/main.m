@@ -57,6 +57,10 @@ static NSString *words(NSDictionary *page, NSString *key)
         [[NSWorkspace sharedWorkspace] openFile:NSHomeDirectory()];
     else if ([what isEqualToString:@"logs"])
         [[NSWorkspace sharedWorkspace] launchApplication:@"/Applications/Utilities/Logs.app"];
+    else if ([what isEqualToString:@"disks"])
+        [[NSWorkspace sharedWorkspace] launchApplication:@"/Applications/Utilities/Disks.app"];
+    else if ([what isEqualToString:@"screenshot"])
+        [[NSWorkspace sharedWorkspace] launchApplication:@"/Applications/Utilities/Screenshot.app"];
     else {
         CFPreferencesSetAppValue(CFSTR("OpenPane"), (CFStringRef)what, CFSTR("org.puredarwin.Settings"));
         CFPreferencesAppSynchronize(CFSTR("org.puredarwin.Settings"));

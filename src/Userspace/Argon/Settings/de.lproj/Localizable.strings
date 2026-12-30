@@ -1120,7 +1120,7 @@
 "That is neither the disk's password nor its recovery key." = "Das ist weder das Festplattenpasswort noch der Wiederherstellungsschlüssel.";
 "That is not the disk's password." = "Das ist nicht das Festplattenpasswort.";
 "Automatically hide and show the Dock" = "Dock automatisch ein- und ausblenden";
-"It comes back when the pointer is at the bottom edge. ⌥⌘D turns this on and off." = "Es erscheint wieder, wenn der Zeiger am unteren Rand ist. ⌥⌘D schaltet es auch um.";
+"It comes back when the pointer is at its edge of the screen. ⌥⌘D turns this on and off." = "Es kommt zurück, wenn der Zeiger an seinem Bildschirmrand ist. ⌥⌘D schaltet das ein und aus.";
 "Automatic graphics switching" = "Automatischer Wechsel der Grafikkarten";
 "The faster graphics wake up for games and rest otherwise" = "Die schnellere Grafik wacht für Spiele auf und ruht sonst";
 "The faster graphics draw everything, which uses more battery" = "Die schnellere Grafik zeichnet alles, das braucht mehr Akku";
@@ -1565,3 +1565,29 @@
 "Keep" = "Behalten";
 
 "Throw Away" = "Wegwerfen";
+
+"Black & White" = "Schwarzweiß";
+
+"PDF, text can be searched" = "PDF, Text durchsuchbar";
+
+"Reading the text on the pages…" = "Der Text auf den Seiten wird gelesen …";
+
+"Print Queue" = "Warteschlange";
+
+"Nothing is waiting to be printed" = "Nichts wartet auf den Druck";
+
+"Pause" = "Anhalten";
+
+"Document" = "Dokument";
+
+"Printing, page %d" = "Druckt, Seite %d";
+
+"Stopped" = "Gestoppt";
+
+"Waiting" = "Wartet";
+
+"Waiting, the printer is paused" = "Wartet, der Drucker ist angehalten";
+
+"This document could not be changed. It may be done already, or belong to somebody else." = "Dieses Dokument konnte nicht geändert werden. Vielleicht ist es schon fertig oder gehört jemand anderem.";
+
+"Position on the main display" = "Position auf dem Hauptbildschirm";

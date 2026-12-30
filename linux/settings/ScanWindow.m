@@ -131,6 +131,15 @@ static void offer(NSPopUpButton *p, NSString *title, id what)
         [p selectItemAtIndex:0];
 }
 
+static void again(NSPopUpButton *p, NSString *key)
+{
+    NSString *was = [[NSUserDefaults standardUserDefaults] stringForKey:key];
+
+    for (NSInteger i = 0; i < [p numberOfItems]; i++)
+        if ([[[p itemAtIndex:i] representedObject] isEqual:was])
+            [p selectItemAtIndex:i];
+}
+
 - (instancetype)initWithName:(NSString *)name addresses:(NSArray *)addresses
 {
     if ((self = [super init]) == nil)
@@ -169,6 +178,7 @@ static void offer(NSPopUpButton *p, NSString *title, id what)
     [[_window contentView] addSubview:_name];
     _kind = [self choice:NSLocalizedString(@"Save as", @"") y:120];
     offer(_kind, NSLocalizedString(@"PDF document", @""), @"pdf");
+    offer(_kind, NSLocalizedString(@"PDF, text can be searched", @""), @"text");
     offer(_kind, NSLocalizedString(@"Pictures (JPEG)", @""), @"jpg");
     _where = [self choice:NSLocalizedString(@"Save in", @"") y:86];
     NSSearchPathDirectory places[] = { NSDocumentDirectory, NSDesktopDirectory, NSPicturesDirectory, NSDownloadsDirectory };
@@ -182,6 +192,9 @@ static void offer(NSPopUpButton *p, NSString *title, id what)
     }
     if ([_where numberOfItems] == 0)
         offer(_where, NSLocalizedString(@"Home", @""), NSHomeDirectory());
+    // as the last time
+    again(_kind, @"ScanSaveAs");
+    again(_where, @"ScanSaveIn");
     _save = [self button:NSLocalizedString(@"Save", @"") at:NSMakeRect(x, 46, w, 30) action:@selector(save:)];
     _show = [self button:NSLocalizedString(@"Show in Files", @"") at:NSMakeRect(x, 10, w, 28) action:@selector(show:)];
 
@@ -237,6 +250,8 @@ static void allow(NSButton *b, BOOL yes) { [b setEnabled:yes]; }
 
     [_scan setTitle:_task != nil ? NSLocalizedString(@"Stop", @"") : count > 0 ? NSLocalizedString(@"Scan Next Page", @"") : NSLocalizedString(@"Scan", @"")];
     allow(_scan, (_task != nil && !_stopped) || ready);
+    for (NSPopUpButton *p in @[ _kind, _where ])
+        [p setEnabled:!_working];
     for (NSPopUpButton *p in @[ _from, _color, _size ])
         [p setEnabled:ready && [p numberOfItems] > 1];
     // one document has one size of dots
@@ -281,7 +296,7 @@ static void allow(NSButton *b, BOOL yes) { [b setEnabled:yes]; }
         if ([_from numberOfItems] == 0)
             offer(_from, NSLocalizedString(@"Scanner", @""), @"-");
         offer(_color, NSLocalizedString(@"Color", @""), _can[@"color"]);
-        offer(_color, NSLocalizedString(@"Gray", @""), _can[@"gray"]);
+        offer(_color, NSLocalizedString(@"Black & White", @""), _can[@"gray"]);
         if ([_color numberOfItems] == 0)
             offer(_color, NSLocalizedString(@"Automatic", @""), @"-");
         NSArray *dpi = _can[@"dpi"], *how = @[ NSLocalizedString(@"Small file", @""), NSLocalizedString(@"Good", @""), NSLocalizedString(@"Best", @"") ];
@@ -471,6 +486,10 @@ static NSString *scanTrouble(NSString *why, BOOL some)
     NSString *kind = [[_kind selectedItem] representedObject], *where = [[_where selectedItem] representedObject], *place = [_where titleOfSelectedItem];
     NSArray *arguments = [@[ @"save", kind, [NSString stringWithFormat:@"%ld", (long)(_dpi > 0 ? _dpi : 300)], where, [_name stringValue] ] arrayByAddingObjectsFromArray:_pages];
 
+    [[NSUserDefaults standardUserDefaults] setObject:kind forKey:@"ScanSaveAs"];
+    [[NSUserDefaults standardUserDefaults] setObject:where forKey:@"ScanSaveIn"];
+    if ([kind isEqualToString:@"text"])
+        [self say:NSLocalizedString(@"Reading the text on the pages…", @"")];
     _working = YES;
     [self refresh];
     askProgram(@"argonix-scan", arguments, ^(id said) {

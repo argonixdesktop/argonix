@@ -329,7 +329,7 @@
 "Mount it first to make it smaller." = "Mount it first to make it smaller.";
 
 /* No comment provided by engineer. */
-"From %@ to %@ GB. Its files stay, but keep a copy of what you cannot lose." = "From %@ to %@ GB. Its files stay, but keep a copy of what you cannot lose.";
+"From %@ to %@ GB. Its files stay, but have a copy of them." = "From %@ to %@ GB. Its files stay, but have a copy of them.";
 
 /* No comment provided by engineer. */
 "Delete “%@”?" = "Delete “%@”?";
@@ -368,3 +368,79 @@
 "Close" = "Close";
 "The drives could not be read" = "The drives could not be read";
 "argonix-disks gave no answer." = "argonix-disks gave no answer.";
+
+"Image" = "Image";
+
+"Restore" = "Restore";
+
+"Restore from Image…" = "Restore from Image…";
+
+"The disc that is on it (.iso)" = "The disc that is on it (.iso)";
+
+"An exact copy of the disc. A drive it is restored to starts a computer if this one does." = "An exact copy of the disc. A drive it is restored to starts a computer if this one does.";
+
+"Its files as a disc (.iso)" = "Its files as a disc (.iso)";
+
+"Every computer can open it, and it takes only the room its files need." = "Every computer can open it, and it takes only the room its files need.";
+
+"Exact copy (.img)" = "Exact copy (.img)";
+
+"All of it, to restore later to a drive that is at least as large." = "All of it, to restore later to a drive that is at least as large.";
+
+"less than a minute left" = "less than a minute left";
+
+"about a minute left" = "about a minute left";
+
+"about %d minutes left" = "about %d minutes left";
+
+"about %d hours left" = "about %d hours left";
+
+"Getting ready…" = "Getting ready…";
+
+"Writing" = "Writing";
+
+"Reading" = "Reading";
+
+"Comparing it with the image" = "Comparing it with the image";
+
+"Stopped" = "Stopped";
+
+"It ended without saying why." = "It ended without saying why.";
+
+"Image:" = "Image:";
+
+"Make an image of “%@”" = "Make an image of “%@”";
+
+"Continue…" = "Continue…";
+
+"Making an image of “%@”…" = "Making an image of “%@”…";
+
+"There is no image of “%@”." = "There is no image of “%@”.";
+
+"The image is ready." = "The image is ready.";
+
+"“%@” is in “%@”." = "“%@” is in “%@”.";
+
+"Onto:" = "Onto:";
+
+"The whole drive, %@" = "The whole drive, %@";
+
+"Only “%@”, %@" = "Only “%@”, %@";
+
+"Restore “%@” to “%@”?" = "Restore “%@” to “%@”?";
+
+"Everything on the place you choose here is deleted and replaced by the image. This cannot be undone. The drive is %@ (%@)." = "Everything on the place you choose here is deleted and replaced by the image. This cannot be undone. The drive is %@ (%@).";
+
+"Restoring “%@”…" = "Restoring “%@”…";
+
+"The image couldn’t be restored." = "The image couldn’t be restored.";
+
+"Only a part of the image is on the drive. Restore it again, or erase the drive to use it for something else." = "Only a part of the image is on the drive. Restore it again, or erase the drive to use it for something else.";
+
+"The image is on the drive." = "The image is on the drive.";
+
+"All of it was compared and is right." = "All of it was compared and is right.";
+
+"Opening “%@”…" = "Opening “%@”…";
+
+"“%@” couldn’t be opened." = "“%@” couldn’t be opened.";

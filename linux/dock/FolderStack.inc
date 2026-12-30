@@ -70,7 +70,7 @@ enum { StackCell = 94, StackHead = 44, StackFoot = 54, StackPad = 12 };
 {
     _progress = MIN(1, _progress + .125);
     CGFloat remaining = (1 - _progress) * (1 - _progress);
-    [_panel setFrame:NSOffsetRect(_stackFrame, 0, -22 * remaining) display:YES];
+    [_panel setFrame:edge == EdgeBottom ? NSOffsetRect(_stackFrame, 0, -22 * remaining) : NSOffsetRect(_stackFrame, (edge == EdgeLeft ? -22 : 22) * remaining, 0) display:YES];
     [_panel setAlphaValue:1 - remaining];
     if (_progress >= 1) {
         [_timer invalidate];
@@ -118,6 +118,8 @@ enum { StackCell = 94, StackHead = 44, StackFoot = 54, StackPad = 12 };
     _rows = MAX(1, MIN(4, (NSInteger)([_names count] + _columns - 1) / _columns));
     CGFloat w = MAX(3, _columns) * StackCell + StackPad * 2, h = StackHead + _rows * StackCell + StackFoot;
     _stackFrame = NSMakeRect(MAX(NSMinX(screen) + 6, MIN(point.x - w / 2, NSMaxX(screen) - w - 6)), point.y + 5, w, h);
+    if (edge != EdgeBottom)
+        _stackFrame.origin = NSMakePoint(edge == EdgeLeft ? point.x + 5 : point.x - 5 - w, floor(MAX(NSMinY(screen) + 6, MIN(point.y - h / 2, NSMaxY(screen) - h - 34))));
     BOOL still = [[NSWorkspace sharedWorkspace] accessibilityDisplayShouldReduceMotion];
     [_panel setAlphaValue:still ? 1 : 0];
     [_panel orderFront:nil];

@@ -70,3 +70,28 @@
 /* No comment provided by engineer. */
 "Zoom" = "Zoom";
 
+"Whole Display" = "Whole Display";
+
+"Copy" = "Copy";
+
+"Save" = "Save";
+
+"Click the display you want. Escape cancels." = "Click the display you want. Escape cancels.";
+
+"Drag over what you want to keep. Escape cancels." = "Drag over what you want to keep. Escape cancels.";
+
+"Record" = "Record";
+
+"Record Sound From" = "Record Sound From";
+
+"This Computer" = "This Computer";
+
+"Microphone" = "Microphone";
+
+"No Sound" = "No Sound";
+
+"Recording %@.mp4" = "Recording %@.mp4";
+
+"◼ Stop  %d:%02d" = "◼ Stop  %d:%02d";
+
+"Stop recording. The Print key does it too." = "Stop recording. The Print key does it too.";

@@ -6,6 +6,7 @@
  * SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
  */
 
+#include <fcntl.h>
 #import <AppKit/AppKit.h>
 #import "PDMenuServer.h"
 #import <AppKit/NSInterfaceTheme.h>
@@ -47,7 +48,7 @@ uint32_t notify_register_dispatch(const char *name, int *out_token, dispatch_que
 - (void)_setBackgroundBlurInset:(CGFloat)inset radius:(CGFloat)radius;
 #ifdef __linux__
 - (void)_pdRestPicture;
-- (void)_setGlassPane:(NSRect)pane radius:(CGFloat)radius above:(CGFloat)above zone:(CGFloat)zone;
+- (void)_setGlassPane:(NSRect)pane radius:(CGFloat)radius above:(CGFloat)above zone:(CGFloat)zone edge:(int)edge;
 #endif
 @end
 
@@ -116,8 +117,11 @@ uint32_t notify_register_dispatch(const char *name, int *out_token, dispatch_que
 @end
 
 // sizes from the demo's dock: 48px tiles, 6px gaps, 8px side padding, 16px corners
-// the tile size and magnify switch come from Settings and can change while running
-static CGFloat TILE = 48;
+// the tile size and magnify switch come from Settings and can change while running. WANTED is the chosen size, TILE what fits
+static CGFloat TILE = 48, WANTED = 48;
+// where on the main display it is
+enum { EdgeBottom, EdgeLeft, EdgeRight };
+static int edge = EdgeBottom;
 static BOOL magnify = YES;
 #ifdef __linux__
 #include "../../../../linux/dock/DockWave.h"
@@ -226,6 +230,30 @@ static void restoreTileOrder(NSMutableArray *items)
 }
 #endif
 
+// The bar is worked out as one at the bottom, x along it and y away from the edge. At a side it is that one turned, with the
+// first tile at the top: rects are turned to draw them, points are turned back
+static NSRect turned(NSRect r, NSSize view)
+{
+    if (edge == EdgeBottom)
+        return r;
+    return NSMakeRect(edge == EdgeLeft ? NSMinY(r) : view.width - NSMaxY(r), view.height - NSMaxX(r), NSHeight(r), NSWidth(r));
+}
+
+static NSPoint turnedBack(NSPoint p, NSSize view)
+{
+    if (edge == EdgeBottom)
+        return p;
+    return NSMakePoint(view.height - p.y, edge == EdgeLeft ? p.x : view.width - p.x);
+}
+
+// how long a bar may be
+static CGFloat dockRoom(void)
+{
+    NSSize screen = [[NSScreen mainScreen] frame].size;
+
+    return (edge == EdgeBottom ? screen.width : screen.height - 64) - 2 * MARGIN - 8;
+}
+
 @class DockBarView;
 
 @protocol DockBarDelegate
@@ -271,6 +299,10 @@ static void restoreTileOrder(NSMutableArray *items)
 - (void)continueFrom:(DockBarView *)old;
 - (void)end;
 - (NSRect)restRect;
+// where a tile is drawn in the view, or lies at rest
+- (NSRect)rectOf:(DockItem *)item shown:(BOOL)shown;
+// from the window's end at the edge to the top of the bar
+- (CGFloat)depth;
 - (void)showPane;
 // the pointer, a menu, a drag or the keyboard is at it
 - (BOOL)inUse;
@@ -281,17 +313,35 @@ static void restoreTileOrder(NSMutableArray *items)
 
 @implementation DockBarView
 
-+ (NSSize)sizeForItems:(NSArray *)items
++ (CGFloat)lengthOf:(NSArray *)items
 {
     CGFloat w = 2 * PAD_X + 2 + GAP * ((CGFloat)[items count] - 1);
 
     for (DockItem *item in items)
         w += item->separator ? SEP_W : TILE;
+    return w;
+}
+
+// more tiles than there is room for get smaller
++ (void)fit:(NSArray *)items
+{
+    CGFloat room = dockRoom();
+
+    TILE = WANTED;
+    while (TILE > 16 && [self lengthOf:items] > room)
+        TILE--;
+}
+
+// of a bar at the bottom
++ (NSSize)sizeForItems:(NSArray *)items
+{
+    CGFloat w = [self lengthOf:items];
+
 #ifdef __linux__
     // room for the wave at its largest, so the window never has to change. One as wide as the screen would be a full bar
-    CGFloat screen = NSWidth([[NSScreen mainScreen] frame]), more = (LARGE_MAX - TILE) * 5.5;
+    CGFloat more = (LARGE_MAX - TILE) * 5.5;
 
-    w = MAX(w, MIN(w + 2 * more, screen - 2 * MARGIN - 8));
+    w = MAX(w, MIN(w + 2 * more, dockRoom()));
     return NSMakeSize(floor(w) + 2 * MARGIN, PAD_BOTTOM + 1 + LARGE_MAX + 2 * MARGIN);
 #else
     return NSMakeSize(w + 2 * MARGIN, PAD_TOP + TILE + PAD_BOTTOM + 2 + 2 * MARGIN);
@@ -303,7 +353,7 @@ static void restoreTileOrder(NSMutableArray *items)
     NSSize size = [DockBarView sizeForItems:items];
     CGFloat x;
 
-    if ((self = [super initWithFrame:NSMakeRect(0, 0, size.width, size.height)]) == nil)
+    if ((self = [super initWithFrame:edge == EdgeBottom ? NSMakeRect(0, 0, size.width, size.height) : NSMakeRect(0, 0, size.height, size.width)]) == nil)
         return nil;
 #ifdef __linux__
     _items = [items mutableCopy];
@@ -314,10 +364,8 @@ static void restoreTileOrder(NSMutableArray *items)
     _delegate = delegate;
     x = MARGIN + 1 + PAD_X;
 #ifdef __linux__
-    CGFloat w = 2 * PAD_X + 2 + GAP * ((CGFloat)[_items count] - 1);
+    CGFloat w = [DockBarView lengthOf:_items];
 
-    for (DockItem *item in _items)
-        w += item->separator ? SEP_W : TILE;
     _rest = _shownBar = NSMakeRect(floor((size.width - w) / 2), MARGIN, w, PAD_TOP + TILE + PAD_BOTTOM + 2);
     x = NSMinX(_rest) + 1 + PAD_X;
 #endif
@@ -344,7 +392,7 @@ static void restoreTileOrder(NSMutableArray *items)
 - (NSRect)barRect
 {
 #ifdef __linux__
-    return _shownBar;
+    return turned(_shownBar, [self bounds].size);
 #else
     return NSInsetRect([self bounds], MARGIN, MARGIN);
 #endif
@@ -353,7 +401,17 @@ static void restoreTileOrder(NSMutableArray *items)
 #ifdef __linux__
 - (NSRect)restRect
 {
-    return _rest;
+    return turned(_rest, [self bounds].size);
+}
+
+- (NSRect)rectOf:(DockItem *)item shown:(BOOL)shown
+{
+    return turned(shown ? item->shown : item->frame, [self bounds].size);
+}
+
+- (CGFloat)depth
+{
+    return NSMaxY(_rest);
 }
 
 - (BOOL)inUse
@@ -402,8 +460,8 @@ static void restoreTileOrder(NSMutableArray *items)
     CGFloat above = _amountGoal > 0 ? MAX(0, MARGIN + 1 + PAD_BOTTOM + largeSize - NSMaxY(_rest)) : 0;
 
     // between a flat dock's tiles the desktop shows as it is
-    [[self window] _setGlassPane:_shownBar radius:PDThemeMetric(@"dockFlat") > 0 ? 0 : BAR_R above:above
-                            zone:hiding ? 0 : NSHeight(_rest) + MARGIN + SCREEN_GAP];
+    [[self window] _setGlassPane:[self barRect] radius:PDThemeMetric(@"dockFlat") > 0 ? 0 : BAR_R above:above
+                            zone:hiding ? 0 : NSHeight(_rest) + MARGIN + SCREEN_GAP edge:edge];
 }
 
 - (void)viewDidMoveToWindow
@@ -460,7 +518,7 @@ static void restoreTileOrder(NSMutableArray *items)
 
 - (void)continueFrom:(DockBarView *)old
 {
-    CGFloat by = old != nil ? (NSWidth([self bounds]) - NSWidth([old bounds])) / 2 : 0;
+    CGFloat by = old != nil ? ((edge == EdgeBottom ? NSWidth([self bounds]) : NSHeight([self bounds])) - (edge == EdgeBottom ? NSWidth([old bounds]) : NSHeight([old bounds]))) / 2 : 0;
 
     if (old != nil)
         _inside = old->_inside;
@@ -488,17 +546,19 @@ static void restoreTileOrder(NSMutableArray *items)
 {
     static NSImage *shadow;
     static CGFloat height;
+    static int madeFor;
     const CGFloat out = 14, end = out + BAR_R + 10, middle = 8;
     NSRect bar = _shownBar;
-    NSSize size = NSMakeSize(2 * end + middle, NSHeight(bar) + 2 * out);
+    NSSize flat = NSMakeSize(2 * end + middle, NSHeight(bar) + 2 * out), size = edge == EdgeBottom ? flat : NSMakeSize(flat.height, flat.width);
 
-    if (shadow == nil || height != NSHeight(bar)) {
+    if (shadow == nil || height != NSHeight(bar) || madeFor != edge) {
         [shadow release];
         shadow = [[NSImage alloc] initWithSize:size];
         height = NSHeight(bar);
+        madeFor = edge;
         [shadow lockFocus];
         for (int i = 0; i < 8; i++) {
-            NSRect r = NSOffsetRect(NSInsetRect(NSMakeRect(out, out, size.width - 2 * out, height), -i - 1, -i - 1), 0, -4);
+            NSRect r = NSOffsetRect(NSInsetRect(NSMakeRect(out, out, size.width - 2 * out, size.height - 2 * out), -i - 1, -i - 1), 0, -4);
 
             [[NSColor colorWithCalibratedWhite:0 alpha:0.018] setFill];
             [[NSBezierPath bezierPathWithRoundedRect:r xRadius:BAR_R + i yRadius:BAR_R + i] fill];
@@ -506,22 +566,26 @@ static void restoreTileOrder(NSMutableArray *items)
         [shadow unlockFocus];
     }
     CGFloat x = NSMinX(bar) - out, y = NSMinY(bar) - out, w = NSWidth(bar) + 2 * out;
+    NSSize view = [self bounds].size;
+    NSRect parts[3][2] = { { NSMakeRect(x, y, end, flat.height), NSMakeRect(0, 0, end, flat.height) },
+                           { NSMakeRect(x + end, y, w - 2 * end, flat.height), NSMakeRect(end + 2, 0, middle - 4, flat.height) },
+                           { NSMakeRect(x + w - end, y, end, flat.height), NSMakeRect(end + middle, 0, end, flat.height) } };
 
-    [shadow drawInRect:NSMakeRect(x, y, end, size.height) fromRect:NSMakeRect(0, 0, end, size.height)
-             operation:NSCompositeSourceOver fraction:1];
-    [shadow drawInRect:NSMakeRect(x + end, y, w - 2 * end, size.height) fromRect:NSMakeRect(end + 2, 0, middle - 4, size.height)
-             operation:NSCompositeSourceOver fraction:1];
-    [shadow drawInRect:NSMakeRect(x + w - end, y, end, size.height) fromRect:NSMakeRect(end + middle, 0, end, size.height)
-             operation:NSCompositeSourceOver fraction:1];
+    for (int i = 0; i < 3; i++)
+        [shadow drawInRect:turned(parts[i][0], view) fromRect:turned(parts[i][1], size) operation:NSCompositeSourceOver fraction:1];
 }
 #endif
 
 - (void)drawRect:(NSRect)dirty
 {
     NSRect bar = [self barRect];
-#ifndef __linux__
+#ifdef __linux__
+    NSRect flat = _shownBar;
+#else
+    NSRect flat = bar;
     int i;
 #endif
+    NSSize view = [self bounds].size;
 
     // the window is clear outside the bar, NSRectFill copies so this resets every pixel
     [[NSColor clearColor] setFill];
@@ -586,12 +650,12 @@ static void restoreTileOrder(NSMutableArray *items)
                 continue;
             [[NSColor colorWithCalibratedWhite:dark ? 1 : 0 alpha:[[NSWorkspace sharedWorkspace] accessibilityDisplayShouldIncreaseContrast] ? 0.6 : 0.15] setFill];
             // 70% of the bar, centred, about the height of the icons
-            [[NSBezierPath bezierPathWithRect:NSMakeRect(NSMidX(r) - 0.5, NSMinY(bar) + NSHeight(bar) * 0.15, 1,
-                NSHeight(bar) * 0.7)] fill];
+            [[NSBezierPath bezierPathWithRect:turned(NSMakeRect(NSMidX(r) - 0.5, NSMinY(flat) + NSHeight(flat) * 0.15, 1,
+                NSHeight(flat) * 0.7), view)] fill];
             continue;
         }
         // a theme may put each icon on a tile of its own, as wide as the icon and its gap and as tall as the bar
-        PDThemeDrawPart(@"dockTile", nil, NSMakeRect(NSMinX(r) - GAP / 2, NSMinY(bar), NSWidth(r) + GAP, NSHeight(bar)),
+        PDThemeDrawPart(@"dockTile", nil, turned(NSMakeRect(NSMinX(r) - GAP / 2, NSMinY(flat), NSWidth(r) + GAP, NSHeight(flat)), view),
                         [self isFlipped], dark);
 #ifdef __linux__
         if (_dragging && item == _pressed)
@@ -604,17 +668,17 @@ static void restoreTileOrder(NSMutableArray *items)
             r.origin.y += 6;
         }
 #endif
-        [item->icon drawInRect:r fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:1];
-        if (item->running && PDThemeDrawPart(@"dockIndicator", nil, NSMakeRect(NSMidX(r) - 4, NSMinY(item->frame) - 7, 8, 8), [self isFlipped], dark))
+        [item->icon drawInRect:turned(r, view) fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:1];
+        if (item->running && PDThemeDrawPart(@"dockIndicator", nil, turned(NSMakeRect(NSMidX(r) - 4, NSMinY(item->frame) - 7, 8, 8), view), [self isFlipped], dark))
             continue;
         if (item->running) {
             [[NSColor colorWithCalibratedWhite:dark ? 1 : 0 alpha:dark ? 0.75 : 0.65] setFill];
-            [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(NSMidX(SHOWN(item)) - 2, NSMinY(item->frame) - 5, 4, 4)] fill];
+            [[NSBezierPath bezierPathWithOvalInRect:turned(NSMakeRect(NSMidX(SHOWN(item)) - 2, NSMinY(item->frame) - 5, 4, 4), view)] fill];
         }
     }
 #ifdef __linux__
     if (_drop) {
-        NSRect target = [self folderZone];
+        NSRect target = turned([self folderZone], view);
         [[NSColor colorWithCalibratedRed:.2 green:.55 blue:1 alpha:.35] setFill];
         [[NSBezierPath bezierPathWithRoundedRect:target xRadius:10 yRadius:10] fill];
     }
@@ -624,9 +688,15 @@ static void restoreTileOrder(NSMutableArray *items)
         icon.origin.x = _dragX;
         if (![[NSWorkspace sharedWorkspace] accessibilityDisplayShouldReduceMotion])
             icon.origin.y += 7;
-        [_pressed->icon drawInRect:icon fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:.95];
+        [_pressed->icon drawInRect:turned(icon, view) fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:.95];
     }
 #endif
+}
+
+// a place in the window, as in a bar at the bottom
+- (NSPoint)along:(NSPoint)p
+{
+    return turnedBack([self convertPoint:p fromView:nil], [self bounds].size);
 }
 
 - (DockItem *)itemAtPoint:(NSPoint)p
@@ -671,7 +741,7 @@ static void restoreTileOrder(NSMutableArray *items)
 - (void)mouseMoved:(NSEvent *)event
 {
 #ifdef __linux__
-    NSPoint p = [self convertPoint:[event locationInWindow] fromView:nil];
+    NSPoint p = [self along:[event locationInWindow]];
     DockItem *item = [self itemAtPoint:p];
 
     _inside = YES;
@@ -691,8 +761,16 @@ static void restoreTileOrder(NSMutableArray *items)
     [self setHover:item];
     return;
 #endif
-    [self setHover:[self itemAtPoint:[self convertPoint:[event locationInWindow] fromView:nil]]];
+    [self setHover:[self itemAtPoint:[self along:[event locationInWindow]]]];
 }
+
+#ifdef __linux__
+// it can come under a pointer that does not move: out of hiding, or made anew
+- (void)mouseEntered:(NSEvent *)event
+{
+    [self mouseMoved:event];
+}
+#endif
 
 - (void)mouseExited:(NSEvent *)event
 {
@@ -713,7 +791,7 @@ static void restoreTileOrder(NSMutableArray *items)
     if (menu == nil)
         return;
     NSView *measure = [[[NSClassFromString(@"NSMenuView") alloc] initWithFrame:NSMakeRect(0, 0, 10, 10)] autorelease];
-    CGFloat height = 0;
+    CGFloat height = 0, width = 0;
 
     // the location is the menu's top-left, so the menu's own height lifts it clear of the bar
     if ([measure respondsToSelector:@selector(setMenu:)]) {
@@ -721,15 +799,19 @@ static void restoreTileOrder(NSMutableArray *items)
         [measure sizeToFit];
         // the view carries a 16 point shadow margin on each side
         height = MAX(0, NSHeight([measure frame]) - 32);
+        width = MAX(0, NSWidth([measure frame]) - 32);
     }
     [self setHover:nil];
     // timers run while the menu is open and may replace the bar, this one has to last until the event is done
     [[self retain] autorelease];
     [[[self window] retain] autorelease];
+    NSRect bar = [self barRect], tile = turned(SHOWN(item), [self bounds].size);
+    NSPoint at = edge == EdgeBottom ? NSMakePoint(NSMinX(tile), NSMaxY(bar) + 4 + height)
+               : NSMakePoint(edge == EdgeLeft ? NSMaxX(bar) + 4 : NSMinX(bar) - 4 - width, NSMaxY(tile));
 #ifdef __linux__
     _menuUp = YES;
 #endif
-    [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(NSMinX(SHOWN(item)), NSMaxY([self barRect]) + 4 + height) inView:self];
+    [menu popUpMenuPositioningItem:nil atLocation:at inView:self];
 #ifdef __linux__
     _menuUp = NO;
 #endif
@@ -737,7 +819,7 @@ static void restoreTileOrder(NSMutableArray *items)
 
 - (void)mouseDown:(NSEvent *)event
 {
-    DockItem *item = [self itemAtPoint:[self convertPoint:[event locationInWindow] fromView:nil]];
+    DockItem *item = [self itemAtPoint:[self along:[event locationInWindow]]];
 
     if (item == nil)
         return;
@@ -746,7 +828,7 @@ static void restoreTileOrder(NSMutableArray *items)
     else {
 #ifdef __linux__
         _pressed = item;
-        _pressPoint = [self convertPoint:[event locationInWindow] fromView:nil];
+        _pressPoint = [self along:[event locationInWindow]];
         _dragging = NO;
 #else
         [_delegate dockBar:self clickedItem:item];
@@ -764,7 +846,7 @@ static void restoreTileOrder(NSMutableArray *items)
         if (tile->trash)
             right = NSMinX(tile->frame);
     }
-    NSRect bar = [self barRect];
+    NSRect bar = _shownBar;
     // If the last shortcut was removed, leave the right end available for a new one.
     if (right - x < TILE)
         right = NSMaxX(bar);
@@ -773,7 +855,7 @@ static void restoreTileOrder(NSMutableArray *items)
 
 - (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)info
 {
-    NSPoint p = [self convertPoint:[info draggingLocation] fromView:nil];
+    NSPoint p = [self along:[info draggingLocation]];
     _drop = NSPointInRect(p, [self folderZone]) && ([info draggingSourceOperationMask] & NSDragOperationCopy);
     [self setHover:nil];
     [self setNeedsDisplay:YES];
@@ -811,7 +893,7 @@ static void restoreTileOrder(NSMutableArray *items)
 {
     if (!_pressed)
         return;
-    NSPoint p = [self convertPoint:[event locationInWindow] fromView:nil];
+    NSPoint p = [self along:[event locationInWindow]];
     CGFloat dx = p.x - _pressPoint.x, dy = p.y - _pressPoint.y;
     if (!_dragging && dx * dx + dy * dy < 25)
         return;
@@ -855,7 +937,7 @@ static void restoreTileOrder(NSMutableArray *items)
     _pressed = nil;
     if (!item)
         return;
-    NSPoint p = [self convertPoint:[event locationInWindow] fromView:nil];
+    NSPoint p = [self along:[event locationInWindow]];
     if (!_dragging) {
         if (item == [self itemAtPoint:p])
             [_delegate dockBar:self clickedItem:item];
@@ -909,6 +991,10 @@ static void restoreTileOrder(NSMutableArray *items)
     DockItem *item = _hover ?: [_items firstObject];
     NSInteger i = [_items indexOfObjectIdenticalTo:item], count = [_items count];
 
+    // along a Dock at a side the other two arrows go
+    if (edge != EdgeBottom)
+        c = c == NSUpArrowFunctionKey ? NSLeftArrowFunctionKey : c == NSDownArrowFunctionKey ? NSRightArrowFunctionKey :
+            c == NSLeftArrowFunctionKey || c == NSRightArrowFunctionKey ? NSUpArrowFunctionKey : c;
     switch (c) {
     case NSLeftArrowFunctionKey:
     case NSRightArrowFunctionKey:
@@ -936,7 +1022,7 @@ static void restoreTileOrder(NSMutableArray *items)
 
 - (void)rightMouseDown:(NSEvent *)event
 {
-    DockItem *item = [self itemAtPoint:[self convertPoint:[event locationInWindow] fromView:nil]];
+    DockItem *item = [self itemAtPoint:[self along:[event locationInWindow]]];
 
     if (item != nil)
         [self popUpMenuForItem:item];
@@ -1003,7 +1089,7 @@ static void restoreTileOrder(NSMutableArray *items)
 - (void)bringDock;
 @end
 
-// the strip at the bottom edge
+// the strip at the edge
 @interface DockEdgeView : NSView {
 @public
     id<DockBringing> dock;
@@ -1473,7 +1559,7 @@ static BOOL notByItself(NSString *path)
     return apps;
 }
 
-// centred 6px above the bottom edge, the margin hangs below the screen
+// centred 6px from its edge of the screen, the margin hangs over it
 - (void)placeDock
 {
     NSRect screen = [[NSScreen mainScreen] frame];
@@ -1482,7 +1568,21 @@ static BOOL notByItself(NSString *path)
     frame.origin.x = floor(NSMidX(screen) - NSWidth(frame) / 2);
     frame.origin.y = NSMinY(screen) + SCREEN_GAP - MARGIN;
 #ifdef __linux__
-    frame.origin.y -= [self dockSunk];
+    CGFloat sunk = [self dockSunk];
+
+    // with another display behind this edge it would slide over there, so it fades instead
+    if (hiding && [self edgeShared]) {
+        [_dock setAlphaValue:1 - sunk / ([_bar depth] + SCREEN_GAP)];
+        sunk = 0;
+    } else if (![_picker isOpen] && _dockFade == nil)
+        [_dock setAlphaValue:1];
+
+    if (edge == EdgeBottom)
+        frame.origin.y -= sunk;
+    else {
+        frame.origin.x = edge == EdgeLeft ? NSMinX(screen) + SCREEN_GAP - MARGIN - sunk : NSMaxX(screen) - SCREEN_GAP + MARGIN + sunk - NSWidth(frame);
+        frame.origin.y = floor(NSMidY(screen) - NSHeight(frame) / 2);
+    }
     [self placeEdge];
 #endif
     [_dock setFrame:frame display:YES];
@@ -1500,7 +1600,7 @@ static BOOL notByItself(NSString *path)
         notify_register_check("org.puredarwin.Dock.bounds", &token);
     if (token != -1) {
         // a file dragged to the edge brings a hidden Dock back
-        NSRect r = hiding && _outGoal == 0 ? NSMakeRect(NSMinX(screen), NSMinY(screen), NSWidth(screen), 2) : NSOffsetRect([_bar restRect], frame.origin.x, frame.origin.y);
+        NSRect r = hiding && _outGoal == 0 ? [self edgeStrip:2] : NSOffsetRect([_bar restRect], frame.origin.x, frame.origin.y);
         uint64_t bounds = (uint16_t)NSMinX(r) | ((uint64_t)(uint16_t)NSMinY(r) << 16) |
             ((uint64_t)(uint16_t)NSWidth(r) << 32) | ((uint64_t)(uint16_t)NSHeight(r) << 48);
         notify_set_state(token, bounds);
@@ -1530,6 +1630,16 @@ static BOOL notByItself(NSString *path)
 #endif
     [_items release];
     _items = [[self makeItems] retain];
+#ifdef __linux__
+    static int madeFor;
+    if (madeFor != edge) {
+        // a turned one has nothing to go on with
+        [oldBar end];
+        oldBar = nil;
+        madeFor = edge;
+    }
+#endif
+    [DockBarView fit:_items];
     _bar = [[DockBarView alloc] initWithItems:_items delegate:self];
     size = [_bar frame].size;
     _dock = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, size.width, size.height)
@@ -1590,8 +1700,8 @@ static BOOL notByItself(NSString *path)
         _picture = [picture copy];
         [self showDesktop];
     }
-    if (tile != TILE) {
-        TILE = tile;
+    if (tile != WANTED) {
+        WANTED = tile;
         [_tip orderOut:nil];
         [self makeBar];
         [self updateRunning:nil];
@@ -1599,9 +1709,35 @@ static BOOL notByItself(NSString *path)
     }
 }
 
+#ifdef __linux__
+- (int)chosenEdge
+{
+    id at = [self pref:@"Position"];
+
+    return [at isEqual:@"left"] ? EdgeLeft : [at isEqual:@"right"] ? EdgeRight : EdgeBottom;
+}
+
+- (void)readPosition
+{
+    int now = [self chosenEdge];
+
+    if (now == edge)
+        return;
+    edge = now;
+    [_tip orderOut:nil];
+    [_fan close];
+    [self makeBar];
+    [self updateRunning:nil];
+    [self placeDock];
+}
+#endif
+
 - (void)makeDock
 {
-    TILE = [self pref:@"TileSize"] != nil ? MIN(MAX([[self pref:@"TileSize"] doubleValue], 32), 72) : 48;
+#ifdef __linux__
+    edge = [self chosenEdge];
+#endif
+    WANTED = [self pref:@"TileSize"] != nil ? MIN(MAX([[self pref:@"TileSize"] doubleValue], 32), 72) : 48;
 #ifdef __linux__
     [self readMagnification];
     hiding = [[self pref:@"AutoHide"] respondsToSelector:@selector(boolValue)] && [[self pref:@"AutoHide"] boolValue];
@@ -1645,6 +1781,7 @@ static BOOL notByItself(NSString *path)
     notify_register_dispatch("org.puredarwin.Dock.prefs", &sizes, dispatch_get_main_queue(), ^(int t) {
         CFPreferencesAppSynchronize(CFSTR("org.puredarwin.Dock"));
         [self readMagnification];
+        [self readPosition];
         [self readHiding];
     });
     notify_register_dispatch("org.argonix.launchpad.open", &pad, dispatch_get_main_queue(), ^(int t) { [self showLaunchpad]; });
@@ -1889,7 +2026,8 @@ static BOOL processesChanged(void)
     }
     if (item->folder) {
         [bar setHover:nil];
-        if (foldersAreStacks()) {
+        // the fan rises from the bottom, a Dock at a side has the window
+        if (foldersAreStacks() && edge == EdgeBottom) {
             [_stack close];
             if (_fan == nil)
                 _fan = [[FolderFan alloc] initWithFrame:NSMakeRect(0, 0, 300, 180)];
@@ -1900,7 +2038,9 @@ static BOOL processesChanged(void)
         [_fan close];
         if (!_stack)
             _stack = [[FolderStack alloc] initWithFrame:NSMakeRect(0, 0, 300, 180)];
-        NSPoint point = [_dock convertBaseToScreen:NSMakePoint(NSMidX(SHOWN(item)), NSMaxY([bar barRect]))];
+        NSRect tile = [bar rectOf:item shown:YES], whole = [bar barRect];
+        NSPoint point = [_dock convertBaseToScreen:edge == EdgeBottom ? NSMakePoint(NSMidX(tile), NSMaxY(whole))
+                                                                      : NSMakePoint(edge == EdgeLeft ? NSMaxX(whole) : NSMinX(whole), NSMidY(tile))];
         [_stack toggle:item->path above:point owner:self];
         return;
     }
@@ -1987,6 +2127,46 @@ static BOOL processesChanged(void)
         _picker = [[AppPicker alloc] initWithFrame:NSMakeRect(0, 0, 300, 180)];
     if (![_picker isOpen])
         [_picker toggleFor:self];
+}
+
+// the apps chosen with Open at Login
+- (NSArray *)loginApps
+{
+    id apps = [self pref:@"LoginApps"];
+
+    return [apps isKindOfClass:[NSArray class]] ? apps : @[];
+}
+
+- (void)toggleLogin:(NSMenuItem *)sender
+{
+    NSString *path = ((DockItem *)[sender representedObject])->path;
+    NSMutableArray *apps = [[[self loginApps] mutableCopy] autorelease];
+
+    [apps containsObject:path] ? [apps removeObject:path] : [apps addObject:path];
+    [self setPref:@"LoginApps" list:apps];
+}
+
+// once in a session: a Dock that comes back after a crash finds the mark of the first one
+- (void)openLoginApps
+{
+    const char *run = getenv("XDG_RUNTIME_DIR"), *session = getenv("ARGON_SESSION_PID");
+
+    if (run == NULL || session == NULL || [[self loginApps] count] == 0)
+        return;
+    NSString *mark = [NSString stringWithFormat:@"%s/argon/opened-%s", run, session];
+    int fd = open([mark fileSystemRepresentation], O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0600);
+
+    if (fd < 0)
+        return;
+    close(fd);
+    // one after another, so that the desktop stays quick while they start
+    NSTimeInterval after = 0;
+    for (NSString *path in [self loginApps]) {
+        if (![path isKindOfClass:[NSString class]] || ![[NSFileManager defaultManager] fileExistsAtPath:path])
+            continue;
+        [self performSelector:@selector(openApplication:) withObject:path afterDelay:after];
+        after += .4;
+    }
 }
 
 - (void)openApplication:(NSString *)path
@@ -2134,6 +2314,9 @@ static NSMenuItem *menuItem(NSMenu *menu, NSString *title, SEL action, id target
             menuItem(menu, NSLocalizedString(@"Remove from Dock", @""), @selector(removeFromDock:), self, item);
         else
             menuItem(menu, NSLocalizedString(@"Keep in Dock", @""), @selector(keepInDock:), self, item);
+#ifdef __linux__
+        [menuItem(menu, NSLocalizedString(@"Open at Login", @""), @selector(toggleLogin:), self, item) setState:[[self loginApps] containsObject:item->path] ? NSOnState : NSOffState];
+#endif
     }
 #ifdef __linux__
     // where it runs the next time it is opened, on a computer with two GPUs
@@ -2314,18 +2497,24 @@ static NSMenuItem *menuItem(NSMenu *menu, NSString *title, SEL action, id target
 }
 
 #ifdef __linux__
-// above the icon as it is drawn now
-- (NSPoint)tipOriginFor:(DockItem *)item width:(CGFloat)width
+// beside the icon as it is drawn now, away from the edge
+- (NSPoint)tipOriginFor:(DockItem *)item size:(NSSize)size
 {
-    NSPoint top = [_dock convertBaseToScreen:NSMakePoint(NSMidX(item->shown), MAX(NSMaxY(item->shown), NSMaxY([_bar barRect]) - 6))];
+    NSRect tile = [_bar rectOf:item shown:YES], bar = [_bar barRect];
+    NSPoint at;
 
-    return NSMakePoint(floor(top.x - width / 2), floor(top.y) + 8);
+    if (edge == EdgeBottom)
+        at = NSMakePoint(NSMidX(tile) - size.width / 2, MAX(NSMaxY(tile), NSMaxY(bar) - 6) + 8);
+    else
+        at = NSMakePoint(edge == EdgeLeft ? MAX(NSMaxX(tile), NSMaxX(bar) - 6) + 8 : MIN(NSMinX(tile), NSMinX(bar) + 6) - 8 - size.width, NSMidY(tile) - size.height / 2);
+    at = [_dock convertBaseToScreen:at];
+    return NSMakePoint(floor(at.x), floor(at.y));
 }
 
 - (void)dockBar:(DockBarView *)bar movedItem:(DockItem *)item
 {
     if ([_tip isVisible])
-        [_tip setFrameOrigin:[self tipOriginFor:item width:NSWidth([_tip frame])]];
+        [_tip setFrameOrigin:[self tipOriginFor:item size:[_tip frame].size]];
 }
 #endif
 
@@ -2347,7 +2536,7 @@ static NSMenuItem *menuItem(NSMenu *menu, NSString *title, SEL action, id target
     frame.size = NSMakeSize(ceil(size.width) + 18 + 8, ceil(size.height) + 6 + 8);
     frame.origin = NSMakePoint(floor(tile.x - frame.size.width / 2), tile.y + 62 - 4);
 #ifdef __linux__
-    frame.origin = [self tipOriginFor:item width:frame.size.width];
+    frame.origin = [self tipOriginFor:item size:frame.size];
 #endif
     [_tipView setText:label];
     [_tip setFrame:frame display:YES];
@@ -2381,6 +2570,9 @@ static NSMenuItem *menuItem(NSMenu *menu, NSString *title, SEL action, id target
     NSDistributedNotificationCenter *center = [NSDistributedNotificationCenter defaultCenter];
     [center addObserver:self selector:@selector(foreignAppsChanged:) name:ForeignAppsChanged object:nil];
     [center postNotificationName:ForeignAppsRequest object:nil userInfo:nil deliverImmediately:YES];
+#ifdef __linux__
+    [self performSelector:@selector(openLoginApps) withObject:nil afterDelay:1.5];
+#endif
 }
 
 @end

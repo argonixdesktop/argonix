@@ -629,7 +629,9 @@ static NSMutableDictionary *padFolder(NSString *name, NSArray *apps)
     [self fit];
     [_field setStringValue:@""];
     NSRect box = [self searchBox];
-    [_field setFrame:NSMakeRect(NSMinX(box) + 30, NSMinY(box) + 6, NSWidth(box) - 40, 20)];
+    // on the middle of the box, whatever the font's own height is
+    CGFloat line = ceil([@"Ag" sizeWithAttributes:@{ NSFontAttributeName: [_field font] }].height);
+    [_field setFrame:NSMakeRect(NSMinX(box) + 34, NSMinY(box) + round((NSHeight(box) - line) / 2), NSWidth(box) - 48, line)];
     _down = -1;
     _open = YES;
     _opened++;
@@ -652,7 +654,7 @@ static NSMutableDictionary *padFolder(NSString *name, NSArray *apps)
     [self loadIcons];
 }
 
-- (NSRect)searchBox { return NSMakeRect(round((NSWidth([self bounds]) - PadField) / 2), round(NSHeight([self bounds]) * .045), PadField, 32); }
+- (NSRect)searchBox { return NSMakeRect(round((NSWidth([self bounds]) - PadField) / 2), round(NSHeight([self bounds]) * .045), PadField, 34); }
 
 // finding and rendering an icon takes a moment the first time, so the panel is there before they are
 - (void)loadIcons
@@ -804,16 +806,16 @@ static NSMutableDictionary *padFolder(NSString *name, NSArray *apps)
         [[NSColor colorWithCalibratedWhite:.18 alpha:1] setFill];
         NSRectFill(dirty);
     }
-    [[NSColor colorWithCalibratedWhite:1 alpha:.16] setFill];
-    [[NSBezierPath bezierPathWithRoundedRect:box xRadius:9 yRadius:9] fill];
-    [[NSColor colorWithCalibratedWhite:1 alpha:.22] setStroke];
-    [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(box, .5, .5) xRadius:8.5 yRadius:8.5] stroke];
-    NSBezierPath *glass = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(NSMinX(box) + 11, NSMinY(box) + 10, 9.5, 9.5)];
-    [glass moveToPoint:NSMakePoint(NSMinX(box) + 19, NSMinY(box) + 18)];
-    [glass lineToPoint:NSMakePoint(NSMinX(box) + 23, NSMinY(box) + 22)];
-    [glass setLineWidth:1.6];
+    // one round shape without an outline, a little brighter while something is typed
+    [[NSColor colorWithCalibratedWhite:1 alpha:[self searching] ? .24 : .18] setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:box xRadius:NSHeight(box) / 2 yRadius:NSHeight(box) / 2] fill];
+    CGFloat mid = NSMidY(box);
+    NSBezierPath *glass = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(NSMinX(box) + 14, mid - 7, 10, 10)];
+    [glass moveToPoint:NSMakePoint(NSMinX(box) + 22.6, mid + 1.6)];
+    [glass lineToPoint:NSMakePoint(NSMinX(box) + 27, mid + 6)];
+    [glass setLineWidth:1.7];
     [glass setLineCapStyle:NSRoundLineCapStyle];
-    [[white colorWithAlphaComponent:.75] setStroke];
+    [[white colorWithAlphaComponent:.8] setStroke];
     [glass stroke];
 
     if ([_shown count] == 0) {

@@ -771,8 +771,11 @@ static NSDictionary *defaultLinkAttributes(void)
     NSRange          glyphRange;
     NSRect           glyphRect=rect;
 
-    [_backgroundColor setFill];
-    NSRectFill(rect);
+    // without a background of its own what is behind it stays, see _displayInsertionPointWithState:
+    if([self drawsBackground]){
+        [_backgroundColor setFill];
+        NSRectFill(rect);
+    }
 
     glyphRect.origin.x-=_textContainerInset.width;
     glyphRect.origin.y-=_textContainerInset.height;
@@ -846,6 +849,11 @@ static NSDictionary *defaultLinkAttributes(void)
 -(void)_displayInsertionPointWithState:(BOOL)ison {
     _insertionPointOn=ison;
 
+    if(![self drawsBackground]){
+        // whoever is behind it draws that place again, clearing it here would leave a hole in the window
+        [self setNeedsDisplayInRect:_insertionPointRect];
+        return;
+    }
     [self lockFocus];
     [self drawInsertionPointInRect:_insertionPointRect color:_insertionPointColor turnedOn:_insertionPointOn];
     [self unlockFocus];

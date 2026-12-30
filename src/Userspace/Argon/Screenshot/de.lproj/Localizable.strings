@@ -70,3 +70,28 @@
 /* No comment provided by engineer. */
 "Zoom" = "Zoomen";
 
+"Whole Display" = "Ganzer Bildschirm";
+
+"Copy" = "Kopieren";
+
+"Save" = "Sichern";
+
+"Click the display you want. Escape cancels." = "Klick auf den gewünschten Bildschirm. Escape bricht ab.";
+
+"Drag over what you want to keep. Escape cancels." = "Zieh über das, was du behalten willst. Escape bricht ab.";
+
+"Record" = "Aufzeichnen";
+
+"Record Sound From" = "Ton aufnehmen von";
+
+"This Computer" = "Dieser Computer";
+
+"Microphone" = "Mikrofon";
+
+"No Sound" = "Kein Ton";
+
+"Recording %@.mp4" = "Aufzeichnung %@.mp4";
+
+"◼ Stop  %d:%02d" = "◼ Stopp  %d:%02d";
+
+"Stop recording. The Print key does it too." = "Aufzeichnung beenden. Die Druck-Taste tut das auch.";

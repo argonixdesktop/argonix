@@ -140,10 +140,12 @@ struct wsRPCPane {
     int windowID;
     // from the window's top left
     int x, y, w, h, radius;
-    // how far above the pane the window takes the pointer too, below it does down to its end
+    // how far above the pane the window takes the pointer too, below it does down to its end. At a side, above is away from it
     int above;
     // the room at the edge of the screen other windows leave free
     int zone;
+    // of the screen: 0 the bottom, 1 the left, 2 the right one
+    int edge;
 };
 
 #define WS_BLUR_RECTS 48

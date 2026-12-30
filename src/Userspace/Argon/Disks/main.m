@@ -213,6 +213,11 @@ static int run(NSArray *args)
 - (IBAction)check:(id)sender;
 - (IBAction)partition:(id)sender;
 - (IBAction)erase:(id)sender;
+- (IBAction)makeImage:(id)sender;
+- (IBAction)restoreImage:(id)sender;
+- (IBAction)openImage:(id)sender;
+- (BOOL)canImage;
+- (BOOL)canRestore;
 - (BOOL)canCheck;
 - (BOOL)canPartition;
 - (BOOL)canErase;
@@ -235,6 +240,10 @@ static int run(NSArray *args)
     _buttons = [@[ [PDToolButton buttonWithGlyph:@"check" label:NSLocalizedString(@"Check", @"") target:nil action:NULL],
                    [PDToolButton buttonWithGlyph:@"partition" label:NSLocalizedString(@"Partition", @"") target:nil action:NULL],
                    [PDToolButton buttonWithGlyph:@"erase" label:NSLocalizedString(@"Erase", @"") target:nil action:NULL],
+#ifdef __linux__
+                   [PDToolButton buttonWithGlyph:@"image" label:NSLocalizedString(@"Image", @"") target:self action:@selector(makeImage:)],
+                   [PDToolButton buttonWithGlyph:@"restore" label:NSLocalizedString(@"Restore", @"") target:self action:@selector(restoreImage:)],
+#endif
                    _mount, [PDToolButton buttonWithGlyph:@"info" label:nil target:self action:@selector(showInfo:)] ] retain];
 #ifdef __linux__
     SEL does[] = { @selector(check:), @selector(partition:), @selector(erase:) };
@@ -630,8 +639,6 @@ static int run(NSArray *args)
 
     [[NSBezierPath bezierPathWithRoundedRect:b xRadius:8 yRadius:8] addClip];
     PDDrawToolbar(self, NSMakeRect(0, 0, NSWidth(b), PD_TOOLBAR_H));
-    PDDrawTitle(NSLocalizedString(@"Disks", @""), v != nil ? [NSString stringWithFormat:@"%@, %@", v->name, v->bsd] : d != nil ? [NSString stringWithFormat:@"%@, %@", d->name, d->bsd] : nil,
-                NSMakePoint(PD_LIGHTS_W, PD_TOOLBAR_H / 2), NSWidth(b) - PD_LIGHTS_W - 470, NO);
     [_mount->glyph release];
     [_mount->label release];
     _mount->glyph = [(v != nil && v->mount == nil ? @"mount" : @"eject") copy];
@@ -643,8 +650,13 @@ static int run(NSArray *args)
     ((PDToolButton *)_buttons[0])->enabled = [self canCheck];
     ((PDToolButton *)_buttons[1])->enabled = [self canPartition];
     ((PDToolButton *)_buttons[2])->enabled = [self canErase];
+    ((PDToolButton *)_buttons[3])->enabled = [self canImage];
+    ((PDToolButton *)_buttons[4])->enabled = [self canRestore];
 #endif
-    PDLayoutButtons(_buttons, NSWidth(b) - 10, PD_TOOLBAR_H, NO);
+    // the title has the room that the buttons leave, their words are longer in some languages
+    CGFloat left = PDLayoutButtons(_buttons, NSWidth(b) - 10, PD_TOOLBAR_H, NO);
+    PDDrawTitle(NSLocalizedString(@"Disks", @""), v != nil ? [NSString stringWithFormat:@"%@, %@", v->name, v->bsd] : d != nil ? [NSString stringWithFormat:@"%@, %@", d->name, d->bsd] : nil,
+                NSMakePoint(PD_LIGHTS_W, PD_TOOLBAR_H / 2), left - PD_LIGHTS_W - 8, NO);
 
     [self drawSidebarIn:NSMakeRect(0, PD_TOOLBAR_H + 1, SIDE_W, NSHeight(b) - PD_TOOLBAR_H - 1)];
     [PDColor(0xffffff, 0x1f1f21) setFill];
@@ -763,6 +775,10 @@ static int run(NSArray *args)
         return [self canPartition];
     if (sel_isEqual([item action], @selector(erase:)))
         return [self canErase];
+    if (sel_isEqual([item action], @selector(makeImage:)))
+        return [self canImage];
+    if (sel_isEqual([item action], @selector(restoreImage:)))
+        return [self canRestore];
 #endif
     return [item action] != NULL;
 }
@@ -793,6 +809,9 @@ static int run(NSArray *args)
     [PDAddItem(file, NSLocalizedString(@"New Disk Image…", @""), NULL, @"n", 0) setEnabled:NO];
     [PDAddItem(file, NSLocalizedString(@"Open Disk Image…", @""), NULL, @"o", NSCommandKeyMask | NSAlternateKeyMask) setEnabled:NO];
 #else
+    PDAddItem(file, NSLocalizedString(@"New Disk Image…", @""), @selector(makeImage:), @"n", 0);
+    PDAddItem(file, NSLocalizedString(@"Open Disk Image…", @""), @selector(openImage:), @"o", 0);
+    [file addItem:[NSMenuItem separatorItem]];
     PDAddItem(file, NSLocalizedString(@"Close", @""), @selector(performClose:), @"w", 0);
 #endif
     PDAddItem(disk, NSLocalizedString(@"Mount", @""), @selector(mountVolume:), @"", 0);
@@ -802,6 +821,7 @@ static int run(NSArray *args)
     PDAddItem(disk, NSLocalizedString(@"Check", @""), @selector(check:), @"", 0);
     PDAddItem(disk, NSLocalizedString(@"Partition…", @""), @selector(partition:), @"", 0);
     PDAddItem(disk, NSLocalizedString(@"Erase…", @""), @selector(erase:), @"e", NSCommandKeyMask | NSShiftKeyMask);
+    PDAddItem(disk, NSLocalizedString(@"Restore from Image…", @""), @selector(restoreImage:), @"", 0);
 #else
     [PDAddItem(disk, NSLocalizedString(@"Check and Repair…", @""), NULL, @"", 0) setEnabled:NO];
     [PDAddItem(disk, NSLocalizedString(@"Partition…", @""), NULL, @"", 0) setEnabled:NO];
@@ -822,7 +842,7 @@ static int run(NSArray *args)
 - (void)applicationDidFinishLaunching:(NSNotification *)note
 {
     [self buildMenu];
-    _window = [PDMakeWindow(NSMakeSize(880, 560), NSMakeSize(640, 400), 0, self) retain];
+    _window = [PDMakeWindow(NSMakeSize(880, 560), NSMakeSize(800, 480), 0, self) retain];
     _view = [[DisksView alloc] initWithFrame:[[_window contentView] bounds]];
     [_window setContentView:_view];
     [_window setTitle:NSLocalizedString(@"Disks", @"")];

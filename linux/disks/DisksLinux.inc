@@ -40,6 +40,75 @@ static void ask(NSArray *args, void (^done)(NSString *said, NSString *why))
     });
 }
 
+// runs a copy that takes a while. STEP hears how far it is, both blocks run on the main thread. Closing what comes back stops it
+static NSFileHandle *copying(NSArray *args, void (^step)(NSString *what, double done, double all), void (^end)(int status, NSString *why))
+{
+    NSString *root = [[NSProcessInfo processInfo] environment][@"ARGON_ROOT"] ?: @"/usr/lib/argonix";
+    NSTask *task = [[NSTask alloc] init];
+    NSPipe *in = [NSPipe pipe], *out = [NSPipe pipe], *err = [NSPipe pipe];
+
+    [task setLaunchPath:[root stringByAppendingPathComponent:@"bin/argonix-disks"]];
+    [task setArguments:args];
+    [task setStandardInput:in];
+    [task setStandardOutput:out];
+    [task setStandardError:err];
+    step = [step copy];
+    end = [end copy];
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+        NSString *why = nil;
+        int status = 1;
+
+        @try {
+            NSMutableData *rest = [NSMutableData data];
+
+            [task launch];
+            for (;;) {
+                NSAutoreleasePool *inner = [[NSAutoreleasePool alloc] init];
+                NSData *d = [[out fileHandleForReading] availableData];
+                NSUInteger length = [d length];
+
+                [rest appendData:d];
+                NSString *said = [[[NSString alloc] initWithData:rest encoding:NSUTF8StringEncoding] autorelease];
+                NSArray *lines = [said componentsSeparatedByString:@"\n"];
+                // the last whole line is the newest, one that is cut short waits for its end
+                if ([lines count] > 1) {
+                    NSArray *w = [lines[[lines count] - 2] componentsSeparatedByString:@" "];
+
+                    [rest setData:[[lines lastObject] dataUsingEncoding:NSUTF8StringEncoding]];
+                    if ([w count] == 3) {
+                        NSString *what = [w[0] copy];
+                        double done = [w[1] doubleValue], all = [w[2] doubleValue];
+
+                        dispatch_async(dispatch_get_main_queue(), ^{
+                            step(what, done, all);
+                            [what release];
+                        });
+                    }
+                }
+                [inner release];
+                if (length == 0)
+                    break;
+            }
+            NSData *e = [[err fileHandleForReading] readDataToEndOfFile];
+            [task waitUntilExit];
+            status = [task terminationStatus];
+            why = [[[[[NSString alloc] initWithData:e encoding:NSUTF8StringEncoding] autorelease] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] copy];
+        } @catch (NSException *e) {
+            why = [[e reason] copy];
+        }
+        [task release];
+        [pool release];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            end(status, why ?: @"");
+            [why release];
+            [step release];
+            [end release];
+        });
+    });
+    return [in fileHandleForWriting];
+}
+
 static NSArray *formats(void)
 {
     return @[ @[ @"btrfs", NSLocalizedString(@"btrfs, for Argonix and Linux", @"") ], @[ @"exfat", NSLocalizedString(@"exFAT, for every computer", @"") ],
@@ -437,16 +506,22 @@ static NSString *sizeText(double n)
 
 - (IBAction)check:(id)sender
 {
-    if (!_busy && !_asking && [self canCheck])
+    if (![self taken] && [self canCheck])
         [self checked:_selected repair:NO];
 }
 
-- (void)sheet:(NSAlert *)a then:(void (^)(NSInteger button))then
+// something is open already, or being done
+- (BOOL)taken
+{
+    return _busy || _asking || [PDSheet openInView:self];
+}
+
+- (PDSheet *)question:(NSString *)title text:(NSString *)says form:(NSView *)form buttons:(NSArray *)buttons styles:(NSArray *)styles then:(void (^)(NSInteger button))then
 {
     _asking = YES;
-    [a beginSheetModalForWindow:[self window] completionHandler:^(NSModalResponse r) {
+    return [PDSheet showInView:self icon:@"disks" title:title message:says form:form buttons:buttons styles:styles done:^(NSInteger i, NSString *f) {
         _asking = NO;
-        then(r);
+        then(i);
     }];
 }
 
@@ -455,12 +530,11 @@ static NSString *sizeText(double n)
     Volume *v = [_selected isKindOfClass:[Volume class]] ? _selected : nil;
     Disk *d = v == nil ? _selected : nil;
     NSString *device = v != nil ? v->bsd : d != nil ? d->bsd : nil, *name = v != nil ? v->name : d != nil ? d->name : nil;
-    NSAlert *a = [[[NSAlert alloc] init] autorelease];
     NSView *form = [[[NSView alloc] initWithFrame:NSMakeRect(0, 0, 340, d != nil ? 104 : 68)] autorelease];
     CGFloat y = NSHeight([form frame]) - 28;
     NSPopUpButton *map = nil;
 
-    if (_busy || _asking || ![self canErase])
+    if ([self taken] || ![self canErase])
         return;
     BOOL known = v != nil && [[formats() valueForKey:@"firstObject"] containsObject:v->format];
     label(form, NSLocalizedString(@"Name:", @""), NSMakeRect(0, y + 3, 70, 18), YES);
@@ -476,16 +550,12 @@ static NSString *sizeText(double n)
         [map addItemWithTitle:NSLocalizedString(@"Master Boot Record", @"")];
         [form addSubview:map];
     }
-    [a setAlertStyle:NSWarningAlertStyle];
-    [a setMessageText:[NSString stringWithFormat:NSLocalizedString(@"Erase “%@”?", @""), name]];
-    [a setInformativeText:[NSString stringWithFormat:d != nil ? NSLocalizedString(@"Everything on the whole drive (%@, %@) is deleted, with all its volumes. This cannot be undone.", @"")
-                                                             : NSLocalizedString(@"Everything on this volume (%@, %@) is deleted. This cannot be undone.", @""), PDBytes(v != nil ? v->size : d->size), device]];
-    [a setAccessoryView:form];
+    NSString *says = [NSString stringWithFormat:d != nil ? NSLocalizedString(@"Everything on the whole drive (%@, %@) is deleted, with all its volumes. This cannot be undone.", @"")
+                                                             : NSLocalizedString(@"Everything on this volume (%@, %@) is deleted. This cannot be undone.", @""), PDBytes(v != nil ? v->size : d->size), device];
     // Return does not erase, it takes a click
-    [[a addButtonWithTitle:NSLocalizedString(@"Erase", @"")] setKeyEquivalent:@""];
-    [a addButtonWithTitle:NSLocalizedString(@"Cancel", @"")];
-    [self sheet:a then:^(NSInteger b) {
-        if (b != NSAlertFirstButtonReturn)
+    [self question:[NSString stringWithFormat:NSLocalizedString(@"Erase “%@”?", @""), name] text:says form:form
+           buttons:@[ NSLocalizedString(@"Cancel", @""), NSLocalizedString(@"Erase", @"") ] styles:@[ @"", @"danger" ] then:^(NSInteger b) {
+        if (b != 1)
             return;
         NSMutableArray *args = [NSMutableArray arrayWithObjects:@"erase", device, [[format selectedItem] representedObject], [called stringValue], nil];
         if (map != nil)
@@ -495,15 +565,229 @@ static NSString *sizeText(double n)
     }];
 }
 
+#pragma mark images
+
+static BOOL readable(Volume *v)
+{
+    return [@[ @"btrfs", @"ext4", @"ext3", @"ext2", @"vfat", @"exfat", @"ntfs", @"xfs", @"f2fs", @"udf" ] containsObject:v->format ?: @""];
+}
+
+// what an image can be made of the selection: words, what argonix-disks calls it, the device, the end of the name
+- (NSArray *)imageKinds
+{
+    Volume *v = [_selected isKindOfClass:[Volume class]] ? _selected : nil;
+    Disk *d = v != nil ? [self diskOf:v] : _selected;
+    NSMutableArray *kinds = [NSMutableArray array];
+    Volume *files = v;
+
+    if (d == nil)
+        return kinds;
+    if (v == nil) {
+        for (Volume *each in d->vols) {
+            if ([each->format isEqualToString:@"iso9660"]) {
+                [kinds addObject:@[ NSLocalizedString(@"The disc that is on it (.iso)", @""), @"disc", d->bsd, @"iso", NSLocalizedString(@"An exact copy of the disc. A drive it is restored to starts a computer if this one does.", @"") ]];
+                break;
+            }
+            files = [d->vols count] == 1 ? each : nil;
+        }
+    }
+    if ([kinds count] == 0 && files != nil && !files->system && (readable(files) || [files->format isEqualToString:@"iso9660"]))
+        [kinds addObject:@[ NSLocalizedString(@"Its files as a disc (.iso)", @""), @"files", files->bsd, @"iso", NSLocalizedString(@"Every computer can open it, and it takes only the room its files need.", @"") ]];
+    if (!(v != nil ? v->system || v->container : d->system))
+        [kinds addObject:@[ NSLocalizedString(@"Exact copy (.img)", @""), @"exact", v != nil ? v->bsd : d->bsd, @"img", NSLocalizedString(@"All of it, to restore later to a drive that is at least as large.", @"") ]];
+    return kinds;
+}
+
+- (BOOL)canImage { return [[self imageKinds] count] > 0; }
+
+- (BOOL)canRestore
+{
+    Volume *v = [_selected isKindOfClass:[Volume class]] ? _selected : nil;
+    Disk *d = v != nil ? [self diskOf:v] : _selected;
+
+    return d != nil && !d->readonly && !d->image && (!d->system || (v != nil && !v->system && !v->container));
+}
+
+static NSString *timeLeft(double seconds)
+{
+    if (seconds < 60)
+        return NSLocalizedString(@"less than a minute left", @"");
+    if (seconds < 90)
+        return NSLocalizedString(@"about a minute left", @"");
+    return seconds < 5400 ? [NSString stringWithFormat:NSLocalizedString(@"about %d minutes left", @""), (int)round(seconds / 60)] : [NSString stringWithFormat:NSLocalizedString(@"about %d hours left", @""), (int)round(seconds / 3600)];
+}
+
+// a copy under a sheet that says how far it is and can stop it
+- (void)copying:(NSString *)title args:(NSArray *)args failed:(NSString *)failed stopped:(NSString *)stopped then:(void (^)(void))then
+{
+    __block BOOL stop = NO;
+    __block NSFileHandle *in = nil;
+    __block NSTimeInterval began = 0;
+    PDSheet *s = [PDSheet showInView:self icon:@"disks" title:title message:NSLocalizedString(@"Getting ready…", @"") field:nil mono:nil buttons:@[ NSLocalizedString(@"Cancel", @"") ] styles:@[ @"" ] done:^(NSInteger i, NSString *f) {
+        stop = YES;
+        // it ends when nobody holds this any more
+        [in closeFile];
+    }];
+
+    _busy = YES;
+    [s retain];
+    [self retain];
+    then = [then copy];
+    in = [copying(args, ^(NSString *what, double done, double all) {
+        NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+        double part = all > 0 ? done / all : 0;
+        NSString *does = [what isEqualToString:@"write"] ? NSLocalizedString(@"Writing", @"") : [what isEqualToString:@"check"] ? NSLocalizedString(@"Comparing it with the image", @"") : NSLocalizedString(@"Reading", @"");
+
+        // the clock starts with the copying, not while the password is typed
+        if (began == 0 && done > 0)
+            began = now;
+        NSString *says = [NSString stringWithFormat:@"%@  ·  %d %%", does, (int)(part * 100)];
+        if (began > 0 && now - began > 4 && part > .01 && part < 1)
+            says = [says stringByAppendingFormat:@"  ·  %@", timeLeft((now - began) / part * (1 - part))];
+        [s setMessage:says part:part];
+    }, ^(int status, NSString *why) {
+        _busy = NO;
+        if (!stop)
+            [s dismiss];
+        [s release];
+        [in release];
+        [_seen release];
+        _seen = nil;
+        [self reload];
+        if (stop && status != 0) {
+            if (stopped != nil)
+                [self tell:NSLocalizedString(@"Stopped", @"") text:stopped];
+        } else if (status != 0) {
+            if ([why rangeOfString:@"dismissed"].location == NSNotFound)
+                [self tell:failed text:[why length] > 0 ? why : NSLocalizedString(@"It ended without saying why.", @"")];
+        } else
+            then();
+        [then release];
+        [self release];
+    }) retain];
+}
+
+- (IBAction)makeImage:(id)sender
+{
+    NSArray *kinds = [self imageKinds];
+    NSString *name = [_selected isKindOfClass:[Volume class]] ? ((Volume *)_selected)->name : _selected != nil ? ((Disk *)_selected)->name : nil;
+
+    if ([self taken] || [kinds count] == 0)
+        return;
+    name = [[name retain] autorelease];
+    NSView *form = [[[NSView alloc] initWithFrame:NSMakeRect(0, 0, 340, 30)] autorelease];
+    NSPopUpButton *kind = [[[NSPopUpButton alloc] initWithFrame:NSMakeRect(78, 0, 262, 26) pullsDown:NO] autorelease];
+    NSMutableString *says = [NSMutableString string];
+
+    label(form, NSLocalizedString(@"Image:", @""), NSMakeRect(0, 5, 70, 18), YES);
+    for (NSArray *k in kinds) {
+        [kind addItemWithTitle:k[0]];
+        [says appendFormat:@"%@%@: %@", [says length] > 0 ? @"\n" : @"", k[0], k[4]];
+    }
+    [form addSubview:kind];
+    [self question:[NSString stringWithFormat:NSLocalizedString(@"Make an image of “%@”", @""), name] text:says form:form
+           buttons:@[ NSLocalizedString(@"Cancel", @""), NSLocalizedString(@"Continue…", @"") ] styles:@[ @"", @"go" ] then:^(NSInteger b) {
+        NSInteger chosen = [kind indexOfSelectedItem];
+
+        if (b != 1 || chosen < 0)
+            return;
+        NSArray *k = kinds[chosen];
+        NSSavePanel *panel = [NSSavePanel savePanel];
+
+        if ([panel runModalForDirectory:nil file:[[name stringByReplacingOccurrencesOfString:@"/" withString:@"-"] stringByAppendingPathExtension:k[3]]] != NSOKButton)
+            return;
+        NSString *path = [panel filename];
+        if (![[[path pathExtension] lowercaseString] isEqualToString:k[3]])
+            path = [path stringByAppendingPathExtension:k[3]];
+        [self copying:[NSString stringWithFormat:NSLocalizedString(@"Making an image of “%@”…", @""), name] args:@[ @"image", k[2], path, k[1] ]
+               failed:[NSString stringWithFormat:NSLocalizedString(@"There is no image of “%@”.", @""), name] stopped:nil then:^{
+            [self tell:NSLocalizedString(@"The image is ready.", @"") text:[NSString stringWithFormat:NSLocalizedString(@"“%@” is in “%@”.", @""), [path lastPathComponent], [[path stringByDeletingLastPathComponent] lastPathComponent]]];
+        }];
+    }];
+}
+
+- (NSString *)chooseImage
+{
+    NSOpenPanel *panel = [NSOpenPanel openPanel];
+
+    [panel setCanChooseDirectories:NO];
+    [panel setCanChooseFiles:YES];
+    [panel setAllowsMultipleSelection:NO];
+    if ([panel runModalForDirectory:nil file:nil types:@[ @"iso", @"img", @"raw", @"ISO", @"IMG" ]] != NSOKButton || [[panel filenames] count] == 0)
+        return nil;
+    return [panel filenames][0];
+}
+
+- (IBAction)restoreImage:(id)sender
+{
+    if ([self taken] || ![self canRestore])
+        return;
+    Volume *v = [_selected isKindOfClass:[Volume class]] ? _selected : nil;
+    Disk *d = v != nil ? [self diskOf:v] : _selected;
+
+    // the list may change while the file is chosen
+    [[v retain] autorelease];
+    [[d retain] autorelease];
+    _asking = YES;
+    NSString *path = [self chooseImage];
+    _asking = NO;
+    if (path == nil)
+        return;
+    BOOL whole = !d->system, iso = [[[path pathExtension] lowercaseString] isEqualToString:@"iso"];
+    NSView *form = [[[NSView alloc] initWithFrame:NSMakeRect(0, 0, 340, 30)] autorelease];
+    NSPopUpButton *onto = [[[NSPopUpButton alloc] initWithFrame:NSMakeRect(78, 0, 262, 26) pullsDown:NO] autorelease];
+
+    label(form, NSLocalizedString(@"Onto:", @""), NSMakeRect(0, 5, 70, 18), YES);
+    if (whole) {
+        [onto addItemWithTitle:[NSString stringWithFormat:NSLocalizedString(@"The whole drive, %@", @""), PDBytes(d->size)]];
+        [[onto lastItem] setRepresentedObject:d->bsd];
+    }
+    for (Volume *each in d->table ? d->vols : nil) {
+        if (each->system || each->container)
+            continue;
+        // two volumes may have one name, which addItemWithTitle: would take for the same entry
+        [[onto menu] addItemWithTitle:[NSString stringWithFormat:NSLocalizedString(@"Only “%@”, %@", @""), each->name, PDBytes(each->size)] action:NULL keyEquivalent:@""];
+        [[onto lastItem] setRepresentedObject:each->bsd];
+        // a disc only starts a computer from a whole drive
+        if (each == v && !iso)
+            [onto selectItem:[onto lastItem]];
+    }
+    [form addSubview:onto];
+    NSString *says = [NSString stringWithFormat:NSLocalizedString(@"Everything on the place you choose here is deleted and replaced by the image. This cannot be undone. The drive is %@ (%@).", @""), d->name, d->bsd];
+    // Return does not do it, it takes a click
+    [self question:[NSString stringWithFormat:NSLocalizedString(@"Restore “%@” to “%@”?", @""), [path lastPathComponent], whole ? d->name : v->name] text:says form:form
+           buttons:@[ NSLocalizedString(@"Cancel", @""), NSLocalizedString(@"Restore", @"") ] styles:@[ @"", @"danger" ] then:^(NSInteger b) {
+        NSString *device = [[onto selectedItem] representedObject];
+
+        if (b != 1 || device == nil)
+            return;
+        [self copying:[NSString stringWithFormat:NSLocalizedString(@"Restoring “%@”…", @""), [path lastPathComponent]] args:@[ @"restore", path, device ]
+               failed:NSLocalizedString(@"The image couldn’t be restored.", @"") stopped:NSLocalizedString(@"Only a part of the image is on the drive. Restore it again, or erase the drive to use it for something else.", @"") then:^{
+            [self tell:NSLocalizedString(@"The image is on the drive.", @"") text:NSLocalizedString(@"All of it was compared and is right.", @"")];
+        }];
+    }];
+}
+
+- (IBAction)openImage:(id)sender
+{
+    if ([self taken])
+        return;
+    _asking = YES;
+    NSString *path = [self chooseImage];
+    _asking = NO;
+    if (path != nil)
+        [self doing:[NSString stringWithFormat:NSLocalizedString(@"Opening “%@”…", @""), [path lastPathComponent]] args:@[ @"open", path ]
+             failed:[NSString stringWithFormat:NSLocalizedString(@"“%@” couldn’t be opened.", @""), [path lastPathComponent]] then:nil];
+}
+
 // one change at a time: a new volume in free space, another size, or one that goes away
 - (IBAction)partition:(id)sender
 {
     Volume *v = [_selected isKindOfClass:[Volume class]] ? _selected : nil;
     Disk *d = v != nil ? [self diskOf:v] : _selected;
 
-    if (_busy || _asking || ![self canPartition])
+    if ([self taken] || ![self canPartition])
         return;
-    NSAlert *a = [[[NSAlert alloc] init] autorelease];
     NSView *form = [[[NSView alloc] initWithFrame:NSMakeRect(0, 0, 440, 212)] autorelease];
     PartitionBar *bar = [[[PartitionBar alloc] initWithFrame:NSMakeRect(0, 160, 440, 52)] autorelease];
 
@@ -527,13 +811,7 @@ static NSString *sizeText(double n)
     [[hint cell] setWraps:YES];
     [hint setTextColor:PDColor(0x6e6e6e, 0xa0a0a0)];
 
-    NSButton *go = [a addButtonWithTitle:NSLocalizedString(@"Resize", @"")];
-    [go setKeyEquivalent:@""];
-    [a addButtonWithTitle:NSLocalizedString(@"Cancel", @"")];
-    NSButton *drop = [a addButtonWithTitle:NSLocalizedString(@"Delete…", @"")];
-    [a setMessageText:[NSString stringWithFormat:NSLocalizedString(@"Partition “%@”", @""), d->name]];
-    [a setInformativeText:NSLocalizedString(@"Click free space to add a volume, or a volume to resize or delete it. To make room, make a volume smaller first.", @"")];
-
+    __block PDSheet *sheet = nil;
     __block double least = 0, most = 0;
     __block PartitionBar *b = bar;
     bar->changed = [^{
@@ -556,32 +834,30 @@ static NSString *sizeText(double n)
         }
         [size setStringValue:sizeText(c->size)];
         [size setEditable:c->empty || sizes];
-        [go setTitle:c->empty ? NSLocalizedString(@"Add", @"") : NSLocalizedString(@"Resize", @"")];
-        [go setEnabled:c->empty || (sizes && most - least > 1e7)];
-        [drop setEnabled:!c->empty && !c->system && !c->container];
+        [sheet setButton:0 title:NSLocalizedString(@"Delete…", @"") enabled:!c->empty && !c->system && !c->container];
+        [sheet setButton:2 title:c->empty ? NSLocalizedString(@"Add", @"") : NSLocalizedString(@"Resize", @"") enabled:c->empty || (sizes && most - least > 1e7)];
         [hint setStringValue:c->empty ? [NSString stringWithFormat:NSLocalizedString(@"Up to %@ GB.", @""), sizeText(most)]
                             : !sizes ? NSLocalizedString(@"The size of this format cannot be changed.", @"")
                             : c->mount == nil ? NSLocalizedString(@"Mount it first to make it smaller.", @"")
-                            : [NSString stringWithFormat:NSLocalizedString(@"From %@ to %@ GB. Its files stay, but keep a copy of what you cannot lose.", @""), sizeText(least + GB / 100), sizeText(most)]];
+                            : [NSString stringWithFormat:NSLocalizedString(@"From %@ to %@ GB. Its files stay, but have a copy of them.", @""), sizeText(least + GB / 100), sizeText(most)]];
     } copy];
-    bar->changed();
-    [a setAccessoryView:form];
-
-    [self sheet:a then:^(NSInteger button) {
+    sheet = [self question:[NSString stringWithFormat:NSLocalizedString(@"Partition “%@”", @""), d->name]
+                      text:NSLocalizedString(@"Click free space to add a volume, or a volume to resize or delete it. To make room, make a volume smaller first.", @"")
+                      form:form buttons:@[ NSLocalizedString(@"Delete…", @""), NSLocalizedString(@"Cancel", @""), NSLocalizedString(@"Resize", @"") ] styles:@[ @"", @"", @"go" ] then:^(NSInteger button) {
         Volume *c = [[b->chosen retain] autorelease];
         double n = [[[size stringValue] stringByReplacingOccurrencesOfString:@"," withString:@"."] doubleValue] * GB;
 
-        if (button == NSAlertThirdButtonReturn) {
+        if (button == 0) {
             [PDSheet showInView:self icon:@"disks" title:[NSString stringWithFormat:NSLocalizedString(@"Delete “%@”?", @""), c->name]
                         message:[NSString stringWithFormat:NSLocalizedString(@"Everything on this volume (%@, %@) is deleted. This cannot be undone.", @""), PDBytes(c->size), c->bsd] field:nil mono:nil
-                        buttons:@[ NSLocalizedString(@"Delete", @""), NSLocalizedString(@"Cancel", @"") ] styles:@[ @"danger", @"" ] done:^(NSInteger i, NSString *f) {
-                if (i == 0)
+                        buttons:@[ NSLocalizedString(@"Cancel", @""), NSLocalizedString(@"Delete", @"") ] styles:@[ @"", @"danger" ] done:^(NSInteger i, NSString *f) {
+                if (i == 1)
                     [self doing:[NSString stringWithFormat:NSLocalizedString(@"Deleting “%@”…", @""), c->name] args:@[ @"delete", c->bsd ]
                          failed:[NSString stringWithFormat:NSLocalizedString(@"“%@” couldn’t be deleted.", @""), c->name] then:nil];
             }];
             return;
         }
-        if (button != NSAlertFirstButtonReturn)
+        if (button != 2)
             return;
         // the field shows two places, all of it means all of it
         if (n > most - GB / 50 && n < most + GB / 50)
@@ -599,6 +875,8 @@ static NSString *sizeText(double n)
             [self doing:[NSString stringWithFormat:NSLocalizedString(@"Resizing “%@”…", @""), c->name] args:@[ @"resize", c->bsd, bytes ]
                  failed:[NSString stringWithFormat:NSLocalizedString(@"The size of “%@” couldn’t be changed.", @""), c->name] then:nil];
     }];
+    // now that it has its buttons
+    bar->changed();
 }
 
 @end

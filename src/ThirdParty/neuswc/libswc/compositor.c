@@ -3499,7 +3499,8 @@ compositor_initialize(void)
 	swc_add_binding(SWC_BINDING_KEY, SWC_MOD_LOGO | SWC_MOD_SHIFT, XKB_KEY_s, &handle_screenshot, "org.argonix.screenshot.selection");
 	swc_add_binding(SWC_BINDING_KEY, 0, XKB_KEY_XF86SelectiveScreenshot, &handle_screenshot, "org.argonix.screenshot.selection");
 	swc_add_binding(SWC_BINDING_KEY, SWC_MOD_LOGO | SWC_MOD_SHIFT, XKB_KEY_5, &handle_screenshot, "org.argonix.screenshot.bar");
-	swc_add_binding(SWC_BINDING_KEY, 0, XKB_KEY_Print, &handle_screenshot, "org.argonix.screenshot.screen");
+	// the choice of what, and whether to save or copy it
+	swc_add_binding(SWC_BINDING_KEY, 0, XKB_KEY_Print, &handle_screenshot, "org.argonix.screenshot.bar");
 	swc_add_binding(SWC_BINDING_KEY, SWC_MOD_SHIFT, XKB_KEY_Print, &handle_screenshot, "org.argonix.screenshot.selection");
 	media_timer = wl_event_loop_add_timer(swc.event_loop, &handle_media_repeat, NULL);
 	for (size_t i = 0; i < sizeof(media_keys) / sizeof(*media_keys); i++)

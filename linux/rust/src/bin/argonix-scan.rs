@@ -15,7 +15,7 @@ usage: argonix-scan list                     those on the network and on USB, as
                                              pages into DIR as page-001.jpg and on. - for what it does not let one choose
        argonix-scan preview PAGE DPI OUT     a small picture of a page
        argonix-scan turn PAGE                a quarter to the right
-       argonix-scan save pdf|jpg DPI FOLDER NAME PAGE...   says what it wrote, never over something that is there";
+       argonix-scan save pdf|text|jpg DPI FOLDER NAME PAGE...   says what it wrote, never over something that is there";
 /// Those of SANE's drivers that are no scanner on USB: they search the network for seconds, or take every camera for a scanner
 const NOT_USB: [&str; 9] = ["net", "escl", "v4l", "airscan", "test", "gphoto2", "dell1600n_net", "qcam", "pint"];
 
@@ -184,7 +184,7 @@ fn measures(j: &[u8]) -> Option<(u32, u32, u8)> {
     }
 }
 /// The pages as they are, one after the other
-fn pdf(pages: &[String], dpi: u32, out: &mut impl Write) -> Answer<()> {
+fn pdf(pages: &[String], read: &[Vec<Word>], dpi: u32, out: &mut impl Write) -> Answer<()> {
     let bad = |e: std::io::Error| e.to_string();
     let mut at = 0; let mut places = vec![]; let mut put = |b: &[u8], object: bool| { if object { places.push(at); } at += b.len(); out.write_all(b) };
     put(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n", false).map_err(bad)?; put(b"1 0 obj\n<</Type/Catalog/Pages 2 0 R>>\nendobj\n", true).map_err(bad)?;
@@ -193,13 +193,81 @@ fn pdf(pages: &[String], dpi: u32, out: &mut impl Write) -> Answer<()> {
     for (i, p) in pages.iter().enumerate() {
         let n = 3 + i * 3; let j = fs::read(p).map_err(bad)?; let (w, h, colors) = measures(&j).ok_or("A page is damaged.")?;
         let point = |v: u32| f64::from(v) * 72.0 / f64::from(dpi.max(1)); let (pw, ph) = (point(w), point(h)); let space = match colors { 1 => "Gray", 3 => "RGB", _ => return Err("A page is damaged.".into()) };
-        put(format!("{n} 0 obj\n<</Type/Page/Parent 2 0 R/MediaBox[0 0 {pw:.2} {ph:.2}]/Resources<</XObject<</P {} 0 R>>>>/Contents {} 0 R>>\nendobj\n", n + 2, n + 1).as_bytes(), true).map_err(bad)?;
-        let draw = format!("q {pw:.2} 0 0 {ph:.2} 0 0 cm /P Do Q"); put(format!("{} 0 obj\n<</Length {}>>\nstream\n{draw}\nendstream\nendobj\n", n + 1, draw.len()).as_bytes(), true).map_err(bad)?;
+        put(format!("{n} 0 obj\n<</Type/Page/Parent 2 0 R/MediaBox[0 0 {pw:.2} {ph:.2}]/Resources<</XObject<</P {} 0 R>>/Font<</F<</Type/Font/Subtype/Type1/BaseFont/Courier/Encoding/WinAnsiEncoding>>>>>>/Contents {} 0 R>>\nendobj\n", n + 2, n + 1).as_bytes(), true).map_err(bad)?;
+        let mut draw = format!("q {pw:.2} 0 0 {ph:.2} 0 0 cm /P Do Q").into_bytes(); if let Some(w) = read.get(i).filter(|w| !w.is_empty()) { draw.extend(unseen(w, dpi, h)); }
+        put(&[format!("{} 0 obj\n<</Length {}>>\nstream\n", n + 1, draw.len()).as_bytes(), &draw, b"\nendstream\nendobj\n"].concat(), true).map_err(bad)?;
         put(format!("{} 0 obj\n<</Type/XObject/Subtype/Image/Width {w}/Height {h}/ColorSpace/Device{space}/BitsPerComponent 8/Filter/DCTDecode/Length {}>>\nstream\n", n + 2, j.len()).as_bytes(), true).map_err(bad)?;
         put(&j, false).map_err(bad)?; put(b"\nendstream\nendobj\n", false).map_err(bad)?;
     }
     let mut end = format!("xref\n0 {}\n0000000000 65535 f \n", places.len() + 1); for p in &places { end += &format!("{p:010} 00000 n \n"); }
     end += &format!("trailer\n<</Size {}/Root 1 0 R>>\nstartxref\n{at}\n%%EOF\n", places.len() + 1); out.write_all(end.as_bytes()).map_err(bad)
+}
+/// A word that was read, in dots from the top left. The line it stands in says how high and how low
+#[derive(Debug, PartialEq)]
+struct Word { text: Vec<u8>, left: f64, width: f64, bottom: f64, high: f64 }
+
+/// The letters as the fonts every PDF reader has know them: Windows' Latin alphabet. Others are left out
+fn latin(word: &str) -> Vec<u8> {
+    const MORE: [(char, u8); 17] = [('€', 128), ('‚', 130), ('„', 132), ('…', 133), ('Š', 138), ('Œ', 140), ('Ž', 142), ('‘', 145), ('’', 146), ('“', 147), ('”', 148), ('•', 149), ('–', 150), ('—', 151), ('š', 154), ('œ', 156), ('ž', 158)];
+    let mut b = vec![];
+    for c in word.chars() {
+        match c { ' '..='~' | '\u{a1}'..='\u{ff}' => b.push(c as u32 as u8), 'ﬁ' => b.extend(b"fi"), 'ﬂ' => b.extend(b"fl"), _ => b.extend(MORE.iter().find(|m| m.0 == c).map(|m| m.1)) }
+    }
+    b
+}
+/// From tesseract's table. SCALE when it was given a smaller picture
+fn words(table: &str, scale: f64) -> Vec<Word> {
+    let mut all = vec![]; let mut line = (0.0, 0.0);
+    for l in table.lines().skip(1) {
+        let f: Vec<&str> = l.split('\t').collect(); if f.len() < 12 { continue; }
+        let n = |i: usize| f[i].parse::<f64>().unwrap_or(0.0) * scale;
+        if f[0] == "4" { line = (n(7) + n(9), n(9)); }
+        // what it is not at all sure of is a stain or a part of a picture
+        if f[0] != "5" || f[10].parse::<f64>().unwrap_or(-1.0) < 25.0 || n(8) <= 0.0 { continue; }
+        let text = latin(f[11].trim()); if !text.is_empty() { all.push(Word { text, left: n(6), width: n(8), bottom: line.0, high: line.1 }); }
+    }
+    all
+}
+/// The words over the picture that nobody sees, for searching and copying. Courier is as wide for every letter, so each word is stretched to its place
+fn unseen(words: &[Word], dpi: u32, high: u32) -> Vec<u8> {
+    let point = |v: f64| v * 72.0 / f64::from(dpi.max(1)); let mut t = b"\nBT 3 Tr".to_vec();
+    for w in words {
+        let size = point(w.high).max(1.0); let wide = point(w.width) / (w.text.len() as f64 * 0.6 * size) * 100.0;
+        t.extend(format!("\n/F {size:.2} Tf {wide:.1} Tz 1 0 0 1 {:.2} {:.2} Tm (", point(w.left), point(f64::from(high) - w.bottom + w.high * 0.2)).as_bytes());
+        for &c in &w.text { if b"()\\".contains(&c) { t.push(b'\\'); } t.push(c); }
+        t.extend(b" ) Tj");
+    }
+    t.extend(b"\nET"); t
+}
+/// The languages to read: that of the person when it is there, and English
+fn languages() -> String {
+    const NAMES: [(&str, &str); 14] = [("de", "deu"), ("fr", "fra"), ("es", "spa"), ("it", "ita"), ("nl", "nld"), ("pt", "por"), ("sv", "swe"), ("da", "dan"), ("nb", "nor"), ("fi", "fin"), ("is", "isl"), ("ca", "cat"), ("ga", "gle"), ("en", "eng")];
+    let mine = ["LC_ALL", "LC_MESSAGES", "LANG"].iter().find_map(|v| std::env::var(v).ok().filter(|s| !s.is_empty())).unwrap_or_default();
+    let there = Run::new("tesseract").args(["--list-langs"]).done().map(|s| s.text() + &s.error()).unwrap_or_default();
+    let mut l: Vec<&str> = NAMES.iter().filter(|(short, _)| mine.starts_with(short)).map(|n| n.1).filter(|n| there.lines().any(|t| t.trim() == *n)).collect();
+    if !l.contains(&"eng") { l.push("eng"); }
+    l.join("+")
+}
+fn read_page(page: &str, dpi: u32, languages: &str) -> Answer<Vec<Word>> {
+    // more than 300 dots only take longer
+    let half = dpi >= 500; let mut small = None;
+    if half { let s = Run::new("djpeg").args(["-grayscale", "-scale", "1/2", page]).seconds(60).done().map_err(|e| e.to_string())?; if !s.ok() { return Err("A page is damaged.".into()); } small = Some(s.out); }
+    let (from, dots, scale) = if half { ("stdin", dpi / 2, 2.0) } else { (page, dpi, 1.0) };
+    // one processor for each page, that is faster than four for one after another
+    let s = Run::new("tesseract").env("OMP_THREAD_LIMIT", "1").args([from, "stdout", "-l", languages, "--dpi", &dots.to_string(), "-c", "tessedit_create_tsv=1"]).input(small.as_deref().unwrap_or(b"")).seconds(600).done()
+        .map_err(|e| format!("The text cannot be read, tesseract: {e}"))?;
+    if s.ok() { Ok(words(&s.text(), scale)) } else { Err(format!("The text could not be read: {}", tail(&s.error(), 300))) }
+}
+/// Several pages at once, as many as there are processors and memory for
+fn read_all(pages: &[String], dpi: u32) -> Answer<Vec<Vec<Word>>> {
+    let room = fs::read_to_string("/proc/meminfo").unwrap_or_default().lines().find_map(|l| l.strip_prefix("MemAvailable:")?.trim().split(' ').next()?.parse::<usize>().ok()).unwrap_or(0) / 500_000;
+    let many = std::thread::available_parallelism().map_or(1, |n| n.get()).min(room).min(pages.len()).clamp(1, 16); let l = languages(); let next = std::sync::atomic::AtomicUsize::new(0);
+    let done: std::sync::Mutex<Vec<Option<Answer<Vec<Word>>>>> = std::sync::Mutex::new(pages.iter().map(|_| None).collect());
+    std::thread::scope(|s| for _ in 0..many { s.spawn(|| loop {
+        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed); let Some(p) = pages.get(i) else { break }; let r = read_page(p, dpi, &l);
+        if let Ok(mut d) = done.lock() { d[i] = Some(r); }
+    }); });
+    done.into_inner().map_err(|e| e.to_string())?.into_iter().map(|r| r.unwrap_or_else(|| Err("The text could not be read.".into()))).collect()
 }
 /// A name nobody has yet: Scan, Scan 2, Scan 3
 fn fresh(folder: &Path, name: &str, end: &str) -> Answer<(PathBuf, fs::File)> {
@@ -216,7 +284,7 @@ fn save(kind: &str, dpi: u32, folder: &str, name: &str, pages: &[&str]) -> Answe
     let pages: Vec<String> = pages.iter().map(|p| full(p).map(String::from)).collect::<Answer<_>>()?; let folder = Path::new(folder); let mut wrote = vec![];
     let r = (|| -> Answer<()> {
         let end = |f: fs::File| f.sync_all().map_err(|e| e.to_string());
-        if kind == "pdf" { let (p, f) = fresh(folder, name, "pdf")?; wrote.push(p); let mut b = std::io::BufWriter::new(f); pdf(&pages, dpi, &mut b)?; return end(b.into_inner().map_err(|e| e.to_string())?); }
+        if kind != "jpg" { let read = if kind == "text" { read_all(&pages, dpi)? } else { vec![] }; let (p, f) = fresh(folder, name, "pdf")?; wrote.push(p); let mut b = std::io::BufWriter::new(f); pdf(&pages, &read, dpi, &mut b)?; return end(b.into_inner().map_err(|e| e.to_string())?); }
         for from in &pages { let (p, mut f) = fresh(folder, name, "jpg")?; wrote.push(p); std::io::copy(&mut fs::File::open(from).map_err(|e| e.to_string())?, &mut f).map_err(|e| e.to_string())?; end(f)?; }
         Ok(())
     })();
@@ -233,7 +301,7 @@ fn main() {
         ["scan", rest @ ..] => scan(rest),
         ["preview", page, dpi, out] => preview(page, dots(dpi), out),
         ["turn", page] => turn(page),
-        ["save", kind @ ("pdf" | "jpg"), dpi, folder, name, pages @ ..] if !pages.is_empty() => save(kind, dots(dpi), folder, name, pages).map(|w| say(&json!(w).to_string())),
+        ["save", kind @ ("pdf" | "text" | "jpg"), dpi, folder, name, pages @ ..] if !pages.is_empty() => save(kind, dots(dpi), folder, name, pages).map(|w| say(&json!(w).to_string())),
         _ => fail(USAGE, 2),
     };
     if let Err(e) = r { fail(&e, 1) }
@@ -261,6 +329,13 @@ mod tests {
         let old = "    --mode Lineart|Halftone|24bit Color [Lineart]\n    --resolution 50..400dpi (in steps of 1) [50]\n    --source Automatic Document Feeder|ADF Duplex [inactive]\n";
         assert_eq!(described(old, "a").to_string(), r#"{"address":"a","dpi":[150,300,400],"glass":null,"feeder":null,"both":null,"color":"24bit Color","gray":null,"size":false}"#);
         assert_eq!(meant(&["ADF Duplex", "ADF Front"], &["adf"], &["duplex"]), Some("ADF Front")); assert_eq!(resolutions(&["300dpi"]), [300]);
+    }
+    #[test]
+    fn reads_words() {
+        let w = words("level\tx\n4\t1\t1\t1\t1\t0\t10\t20\t300\t40\t-1\t\n5\t1\t1\t1\t1\t1\t10\t25\t100\t30\t96.5\tÄ(b\n5\t1\t1\t1\t1\t2\t10\t25\t100\t30\t3.1\tstain\n5\t1\t1\t1\t1\t3\t10\t25\t100\t30\t90\t \n", 2.0);
+        assert_eq!(w, [Word { text: b"\xc4(b".to_vec(), left: 20.0, width: 200.0, bottom: 120.0, high: 80.0 }]);
+        let t = unseen(&w, 72, 1000); assert!(t.windows(6).any(|x| x == b"\xc4\\(b )") && String::from_utf8_lossy(&t).contains("/F 80.00 Tf 138.9 Tz 1 0 0 1 20.00 896.00 Tm"));
+        assert_eq!(latin("“ﬁx” 5€ да"), b"\x93fix\x94 5\x80 ");
     }
     #[test]
     fn saves_a_document() {

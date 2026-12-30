@@ -32,6 +32,8 @@ APPKIT_EXPORT NSString *const NSMenuDidEndTrackingNotification;
     // what was typed to find an item, and when the last key of it came
     NSMutableString *_typed;
     NSTimeInterval _typedAt;
+    // as wide as the button it belongs to, 0 for a menu of its own
+    CGFloat _leastWidth;
 }
 
 - (void)setMenu:(NSMenu *)menu;
@@ -56,6 +58,7 @@ APPKIT_EXPORT NSString *const NSMenuDidEndTrackingNotification;
 - (NSFont *)font;
 
 - (void)sizeToFit;
+- (void)_pdSetLeastWidth:(CGFloat)width;
 // after sizeToFit: a menu higher than this gets this height and scrolls
 - (void)_pdLimitHeight:(CGFloat)height;
 // scrolls so that the item's middle is this far below the view's top, as near as the ends allow

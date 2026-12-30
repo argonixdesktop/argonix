@@ -249,6 +249,17 @@ void PDDrawGlyph(NSString *name, NSRect r, NSColor *color)
         [p lineToPoint:P(11.5, 7.5)];
         [p moveToPoint:P(3, 13.5)];
         [p lineToPoint:P(13, 13.5)];
+    } else if ([name isEqualToString:@"restore"]) {
+        [p moveToPoint:P(8, 3)];
+        [p lineToPoint:P(8, 11)];
+        [p moveToPoint:P(4.5, 7.5)];
+        [p lineToPoint:P(8, 11)];
+        [p lineToPoint:P(11.5, 7.5)];
+        [p moveToPoint:P(3, 13.5)];
+        [p lineToPoint:P(13, 13.5)];
+    } else if ([name isEqualToString:@"image"]) {
+        [p appendBezierPathWithOvalInRect:R(2, 2, 12, 12)];
+        [p appendBezierPathWithOvalInRect:R(6.2, 6.2, 3.6, 3.6)];
     } else if ([name isEqualToString:@"plus"]) {
         [p moveToPoint:P(8, 3)];
         [p lineToPoint:P(8, 13)];
@@ -470,6 +481,27 @@ BOOL PDClickButtons(NSArray *buttons, NSPoint p)
                   field:(NSString *)field mono:(NSString *)mono buttons:(NSArray *)buttons styles:(NSArray *)styles
                    done:(void (^)(NSInteger index, NSString *field))done
 {
+    return [self showInView:host icon:icon title:title message:message field:field mono:mono form:nil buttons:buttons styles:styles done:done];
+}
+
++ (PDSheet *)showInView:(NSView *)host icon:(NSString *)icon title:(NSString *)title message:(NSString *)message
+                   form:(NSView *)form buttons:(NSArray *)buttons styles:(NSArray *)styles done:(void (^)(NSInteger index, NSString *field))done
+{
+    return [self showInView:host icon:icon title:title message:message field:nil mono:nil form:form buttons:buttons styles:styles done:done];
+}
+
++ (BOOL)openInView:(NSView *)host
+{
+    for (NSView *v in [host subviews])
+        if ([v isKindOfClass:[PDSheet class]])
+            return YES;
+    return NO;
+}
+
++ (PDSheet *)showInView:(NSView *)host icon:(NSString *)icon title:(NSString *)title message:(NSString *)message
+                  field:(NSString *)field mono:(NSString *)mono form:(NSView *)form buttons:(NSArray *)buttons styles:(NSArray *)styles
+                   done:(void (^)(NSInteger index, NSString *field))done
+{
     // a question that is still open comes first
     for (PDSheet *open in [host subviews]) {
         if ([open isKindOfClass:[PDSheet class]])
@@ -481,11 +513,12 @@ BOOL PDClickButtons(NSArray *buttons, NSPoint p)
     s->_icon = [icon copy];
     s->_title = [title copy];
     s->_message = [message copy];
+    s->_part = -1;
     s->_mono = [mono copy];
     s->_buttons = [buttons copy];
     s->_styles = [styles copy];
     s->_done = [done copy];
-    s->_rects = [[NSMutableArray alloc] init];
+    s->_keys = [[NSMutableArray alloc] init];
     [s setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
     if (field != nil) {
         s->_field = [[NSTextField alloc] initWithFrame:NSZeroRect];
@@ -495,6 +528,24 @@ BOOL PDClickButtons(NSArray *buttons, NSPoint p)
         [s->_field setAction:@selector(fieldDone:)];
         [s->_field setDelegate:(id)s];
         [s addSubview:s->_field];
+    }
+    if (form != nil) {
+        s->_form = [form retain];
+        [s addSubview:form];
+    }
+    // the buttons every window has
+    for (NSUInteger i = 0; i < [buttons count]; i++) {
+        NSButton *b = [[[NSButton alloc] initWithFrame:NSZeroRect] autorelease];
+
+        [b setTitle:buttons[i]];
+        [b setBezelStyle:NSRoundedBezelStyle];
+        [b setTag:i];
+        [b setTarget:s];
+        [b setAction:@selector(pressed:)];
+        if (i + 1 == [buttons count] && [s returnPresses])
+            [b setKeyEquivalent:@"\r"];
+        [s->_keys addObject:b];
+        [s addSubview:b];
     }
     [host addSubview:s];
     [s placeField];
@@ -557,7 +608,8 @@ BOOL PDClickButtons(NSArray *buttons, NSPoint p)
     [_buttons release];
     [_styles release];
     [_field release];
-    [_rects release];
+    [_form release];
+    [_keys release];
     [_done release];
     [super dealloc];
 }
@@ -567,10 +619,19 @@ BOOL PDClickButtons(NSArray *buttons, NSPoint p)
     return YES;
 }
 
+- (void)setMessage:(NSString *)message part:(double)part
+{
+    [_message autorelease];
+    _message = [message copy];
+    _part = MIN(part, 1);
+    [self placeField];
+    [self setNeedsDisplay:YES];
+}
+
 - (NSRect)panelRect
 {
     NSRect b = [self bounds];
-    CGFloat w = MIN(440, NSWidth(b) - 24), h = 132 + (_field != nil ? 34 : 0) + (_mono != nil ? 132 : 0);
+    CGFloat w = MIN(MAX(440, _form != nil ? NSWidth([_form frame]) + 102 : 0), NSWidth(b) - 24), h = (_form != nil ? NSHeight([_form frame]) + 4 : 0) + 132 + (_field != nil ? 34 : 0) + (_mono != nil ? 132 : 0) + (_part >= 0 ? 16 : 0);
     NSDictionary *msg = PDText(PDFont(@"Inter-Regular", 12), [NSColor blackColor]);
     NSRect text = [_message boundingRectWithSize:NSMakeSize(w - 102, 1000) options:NSStringDrawingUsesLineFragmentOrigin attributes:msg];
 
@@ -581,9 +642,38 @@ BOOL PDClickButtons(NSArray *buttons, NSPoint p)
 - (void)placeField
 {
     NSRect p = [self panelRect];
+    CGFloat x = NSMaxX(p) - 14;
 
     if (_field != nil)
         [_field setFrame:NSMakeRect(NSMinX(p) + 82, NSMaxY(p) - 52 - 34 - (_mono != nil ? 132 : 0), NSWidth(p) - 102, 24)];
+    if (_form != nil)
+        [_form setFrameOrigin:NSMakePoint(NSMinX(p) + 82, NSMaxY(p) - 56 - NSHeight([_form frame]))];
+    for (NSButton *b in [_keys reverseObjectEnumerator]) {
+        CGFloat w = MAX(88, ceil([[b title] sizeWithAttributes:PDText(PDFont(@"Inter-Regular", 13), [NSColor blackColor])].width) + 40);
+
+        x -= w;
+        [b setFrame:NSMakeRect(x, NSMaxY(p) - 42, w, 28)];
+    }
+}
+
+// Return answers with the last button when that is what most people want, never when something is lost by it
+- (BOOL)returnPresses
+{
+    return [_buttons count] > 0 && [_buttons count] <= [_styles count] && [_styles[[_buttons count] - 1] isEqualToString:@"go"];
+}
+
+- (void)pressed:(NSButton *)sender
+{
+    [self finish:[sender tag]];
+}
+
+- (void)setButton:(NSUInteger)index title:(NSString *)title enabled:(BOOL)enabled
+{
+    if (index >= [_keys count])
+        return;
+    [_keys[index] setTitle:title];
+    [_keys[index] setEnabled:enabled];
+    [self placeField];
 }
 
 - (void)resizeWithOldSuperviewSize:(NSSize)old
@@ -598,8 +688,8 @@ BOOL PDClickButtons(NSArray *buttons, NSPoint p)
     NSDictionary *head = PDText(PDFont(@"Inter-SemiBold", 13), PDColor(0x1b1b1b, 0xeeeeee));
     NSDictionary *msg = PDText(PDFont(@"Inter-Regular", 12), PDColor(0x6e6e6e, 0xa0a0a0));
     NSImage *icon = PDResourceImage(_icon);
-    CGFloat x, y = NSMinY(p) + 20;
-    // a theme with push buttons of its own gets them here too, and its sheet corners
+    CGFloat y = NSMinY(p) + 20;
+    // a theme may have sheet corners of its own
     BOOL themed = PDThemeHasPart(@"pushButton");
     BOOL dark = [[self effectiveAppearance] _isDark];
 
@@ -624,42 +714,28 @@ BOOL PDClickButtons(NSArray *buttons, NSPoint p)
         [_mono drawInRect:NSInsetRect(box, 9, 7) withAttributes:PDText(PDMono(11), PDFixed(0xd8d8d8))];
     }
 
-    [_rects removeAllObjects];
-    x = NSMaxX(p) - 20;
-    for (NSInteger i = [_buttons count] - 1; i >= 0; i--) {
-        NSDictionary *attrs = PDText(PDFont(@"Inter-Regular", 12.5), [NSColor blackColor]);
-        NSString *style = i < (NSInteger)[_styles count] ? _styles[i] : @"";
-        NSSize sz = [_buttons[i] sizeWithAttributes:attrs];
-        NSRect r = NSMakeRect(x - sz.width - 28, NSMaxY(p) - 40, sz.width + 28, 26);
-        NSColor *fill = [style isEqualToString:@"go"] ? [NSColor controlAccentColor] : [style isEqualToString:@"danger"] ? PDFixed(0xc9433a) : PDColor(0xffffff, 0x3a3537);
-        NSColor *ink = [style length] > 0 ? [NSColor whiteColor] : PDColor(0x1b1b1b, 0xeeeeee);
+    if (_part >= 0) {
+        NSRect bar = NSMakeRect(NSMinX(p) + 82, NSMaxY(p) - 62, NSWidth(p) - 102, 6);
 
-        if (themed) {
-            BOOL go = [style isEqualToString:@"go"];
+        PDFillRounded(bar, 3, PDColor(0xdedad7, 0x454145));
+        bar.size.width = MAX(6, floor(NSWidth(bar) * _part));
+        PDFillRounded(bar, 3, [NSColor controlAccentColor]);
+    }
 
-            PDThemeDrawPart(@"pushButton", go ? @"default" : nil, r, [self isFlipped], dark);
-            ink = go ? [NSColor whiteColor] : [style length] > 0 ? PDColor(0x8e1020, 0xff8a94) : PDColor(0x000000, 0xeeeeee);
-        } else
-            PDFillRounded(r, 6, fill);
-        if (!themed && [style length] == 0) {
-            [PDAlpha(PDColor(0x000000, 0xffffff), .15) setStroke];
-            [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(r, .5, .5) xRadius:6 yRadius:6] stroke];
-        }
-        [_buttons[i] drawAtPoint:NSMakePoint(NSMinX(r) + 14, floor(NSMidY(r) - sz.height / 2)) withAttributes:PDText(PDFont(@"Inter-Regular", 12.5), ink)];
-        if (i == _focus && [NSApp isFullKeyboardAccessEnabled] && [[self window] firstResponder] == self) {
-            NSBezierPath *ring = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(r, -2.5, -2.5) xRadius:8 yRadius:8];
+    // the button that has the keyboard
+    if (_focus >= 0 && _focus < (NSInteger)[_keys count] && [NSApp isFullKeyboardAccessEnabled] && [[self window] firstResponder] == self) {
+        NSBezierPath *ring = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect([_keys[_focus] frame], 1, 0) xRadius:8 yRadius:8];
 
-            [[NSColor keyboardFocusIndicatorColor] setStroke];
-            [ring setLineWidth:3];
-            [ring stroke];
-        }
-        [_rects insertObject:[NSValue valueWithRect:r] atIndex:0];
-        x = NSMinX(r) - 8;
+        [[NSColor keyboardFocusIndicatorColor] setStroke];
+        [ring setLineWidth:3];
+        [ring stroke];
     }
 }
 
 - (void)finish:(NSInteger)i
 {
+    if ([self window] == nil)
+        return;
     void (^done)(NSInteger, NSString *) = [[_done retain] autorelease];
     NSString *value = _field != nil ? [[[_field stringValue] copy] autorelease] : nil;
 
@@ -672,19 +748,13 @@ BOOL PDClickButtons(NSArray *buttons, NSPoint p)
 - (void)fieldDone:(id)sender
 {
     // return in the field presses the last button, the default one
-    [self finish:[_buttons count] - 1];
+    if ([self returnPresses])
+        [self finish:[_buttons count] - 1];
 }
 
+// nothing under it is clicked
 - (void)mouseDown:(NSEvent *)event
 {
-    NSPoint p = [self convertPoint:[event locationInWindow] fromView:nil];
-
-    for (NSUInteger i = 0; i < [_rects count]; i++) {
-        if (NSPointInRect(p, [_rects[i] rectValue])) {
-            [self finish:i];
-            return;
-        }
-    }
 }
 
 - (void)keyDown:(NSEvent *)event
@@ -693,9 +763,10 @@ BOOL PDClickButtons(NSArray *buttons, NSPoint p)
 
     if ([c isEqualToString:@"\e"])
         [self cancel];
-    else if ([c isEqualToString:@"\r"])
-        [self finish:[_buttons count] - 1];
-    else if ([c isEqualToString:@" "] && _focus >= 0 && [NSApp isFullKeyboardAccessEnabled])
+    else if ([c isEqualToString:@"\r"]) {
+        if ([self returnPresses] && [[_keys lastObject] isEnabled])
+            [self finish:[_buttons count] - 1];
+    } else if ([c isEqualToString:@" "] && _focus >= 0 && [NSApp isFullKeyboardAccessEnabled])
         [self finish:_focus];
     else if ([c isEqualToString:@"\t"] || [c isEqualToString:@"\x19"])
         [self moveFocusBy:[c isEqualToString:@"\t"] && !([event modifierFlags] & NSShiftKeyMask) ? 1 : -1];

@@ -1,4 +1,17 @@
 [
+  { "version": 140, "pages": [
+    { "picture": "screenshot", "open": "screenshot",
+      "title": "Pictures and films of your screen", "text": "Press Print. Choose a whole display or draw an area, then Copy it, Save it, or Record a film with sound. To stop a film, click Stop in the menu bar or press Print again.",
+      "title_de": "Bilder und Filme vom Bildschirm", "text_de": "Drück die Druck-Taste. Wähl einen ganzen Bildschirm oder zieh einen Bereich auf, dann kopier ihn, sichere ihn oder nimm einen Film mit Ton auf. Zum Beenden klick auf Stopp in der Menüleiste oder drück noch einmal die Druck-Taste." },
+    { "picture": "dock", "open": "dock",
+      "title": "The Dock where you want it", "text": "Put it at the bottom, left or right in Settings, Dock. Right-click a program in the Dock and choose Open at Login to have it start with the computer.",
+      "title_de": "Das Dock, wo du es willst", "text_de": "Leg es in Einstellungen, Dock nach unten, links oder rechts. Klick mit rechts auf ein Programm im Dock und wähl „Beim Anmelden öffnen“, dann startet es mit dem Computer." },
+    { "picture": "queue", "open": "printers",
+      "title": "See what is printing", "text": "The print queue is in Printers & Scanners: pause, resume or cancel each document. All choices for scanning work now, and a PDF can have text you can search.",
+      "title_de": "Sehen, was gedruckt wird", "text_de": "Die Warteschlange ist in Drucker & Scanner: Halt jedes Dokument an, setz es fort oder brich es ab. Beim Scannen geht jetzt jede Auswahl, und in einer PDF kann der Text durchsucht werden." },
+    { "picture": "disks", "open": "disks",
+      "title": "Disks makes and restores images", "text": "Turn a drive into an .iso or an exact copy, and put an image back on a drive. The menus for formats and partitions work again.",
+      "title_de": "Laufwerke erstellt Abbilder", "text_de": "Mach aus einem Laufwerk eine .iso oder eine genaue Kopie und spiel ein Abbild wieder auf. Die Menüs für Formate und Partitionen gehen wieder." } ] },
   { "version": 139, "pages": [
     { "picture": "scanning", "open": "printers",
       "title": "Scan your documents", "text": "Settings has Printers & Scanners now. Put a page in, click Scan, and save it as a PDF. Scan more pages and they become one document. Nothing to set up.",

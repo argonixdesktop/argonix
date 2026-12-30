@@ -76,15 +76,28 @@ BOOL PDClickButtons(NSArray *buttons, NSPoint p);
     NSArray *_buttons;
     NSArray *_styles;
     NSTextField *_field;
-    NSMutableArray *_rects;
+    // what else is asked, under the message
+    NSView *_form;
+    // the buttons as they are on the sheet
+    NSMutableArray *_keys;
     // the button that has the keyboard, -1 for the field
     NSInteger _focus;
+    // how far something is, from 0 to 1. Less than 0 shows no bar
+    double _part;
     void (^_done)(NSInteger index, NSString *field);
 }
 + (PDSheet *)showInView:(NSView *)host icon:(NSString *)icon title:(NSString *)title message:(NSString *)message
                   field:(NSString *)field mono:(NSString *)mono buttons:(NSArray *)buttons styles:(NSArray *)styles
                    done:(void (^)(NSInteger index, NSString *field))done;
+// the same with a form under the message. The last button is the one that does it, the style go has Return, danger never has
++ (PDSheet *)showInView:(NSView *)host icon:(NSString *)icon title:(NSString *)title message:(NSString *)message
+                   form:(NSView *)form buttons:(NSArray *)buttons styles:(NSArray *)styles done:(void (^)(NSInteger index, NSString *field))done;
+// whether one is open there
++ (BOOL)openInView:(NSView *)host;
+- (void)setButton:(NSUInteger)index title:(NSString *)title enabled:(BOOL)enabled;
 - (void)dismiss;
+// what a sheet about something that takes a while says now
+- (void)setMessage:(NSString *)message part:(double)part;
 @end
 
 // the menus every app has, the app menu first

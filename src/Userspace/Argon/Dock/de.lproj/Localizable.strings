@@ -89,3 +89,15 @@
 "Take Out of Folder" = "Aus dem Ordner nehmen";
 "New Folder with This" = "Neuer Ordner damit";
 "Move to Folder" = "In Ordner bewegen";
+
+"Open at Login" = "Beim Anmelden öffnen";
+
+"Graphics: Automatic" = "Grafik: Automatisch";
+
+"Graphics: Save Power" = "Grafik: Strom sparen";
+
+"Graphics: High Performance" = "Grafik: Hohe Leistung";
+
+"%ld more in Files" = "%ld weitere in Dateien";
+
+"Search" = "Suchen";

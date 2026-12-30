@@ -53,7 +53,10 @@ fn one(f: impl FnOnce(&Viewer)) { ONE.with(|o| if let Some(v) = o.get() { f(v); 
 unsafe extern "C" fn rendered(_v: Obj, buffer: Obj, _d: Obj) { one(|o| unsafe {
     let (w, h) = (wpe_buffer_get_width(buffer), wpe_buffer_get_height(buffer)); let pixels = wpe_buffer_import_to_pixels(buffer, null_mut()); if pixels.is_null() || w < 1 || h < 1 { return; } let (w, h) = (w as usize, h as usize);
     let (mut size, stride) = (0, w * 4); let bytes = g_bytes_get_data(pixels, &mut size); let from = if g_type_check_instance_is_a(buffer, wpe_buffer_shm_get_type()) != 0 { wpe_buffer_shm_get_stride(buffer) as usize } else { size / h };
-    if bytes.is_null() || from < stride || size < from * (h - 1) + stride { return; } let mut s = o.shared.borrow_mut();
+    if bytes.is_null() || from < stride || size < from * (h - 1) + stride { return; }
+    // a view that has just begun hands over a picture with nothing on it. The paper has a colour of its own, so nothing in a real one is clear
+    if [0, h / 2, h - 1].iter().all(|y| *bytes.add(y * from + w / 2 * 4 + 3) == 0) { return; }
+    let mut s = o.shared.borrow_mut();
     if stride * h > s.half {
         if !s.at.is_null() { libc::munmap(s.at.cast(), s.half * 2); } s.half = (stride * h).next_multiple_of(1 << 20); if libc::ftruncate(o.memory, (s.half * 2) as i64) != 0 { exit(1); }
         let m = libc::mmap(null_mut(), s.half * 2, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_SHARED, o.memory, 0); if m == libc::MAP_FAILED { exit(1); } s.at = m.cast();

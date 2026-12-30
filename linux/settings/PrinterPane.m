@@ -8,8 +8,10 @@
 
 static NSArray *printersHere, *printersNear;
 static NSArray *scannersNear;
+static NSArray *printJobs;
 static BOOL printersLooking, scannersLooking;
 static NSTimer *printersTimer;
+static unsigned printersTicks;
 
 static NSString *ownProgram(NSString *name)
 {
@@ -58,6 +60,18 @@ static void askProgram(NSString *program, NSArray *arguments, void (^answer)(id)
     });
 }
 
+- (void)readJobs
+{
+    askProgram(@"argonix-printers", @[ @"jobs" ], ^(id said) {
+        if (![said isKindOfClass:[NSArray class]] || [said isEqual:printJobs])
+            return;
+        [printJobs release];
+        printJobs = [said retain];
+        [self setNeedsDisplay:YES];
+        [self readPrinters];
+    });
+}
+
 - (void)lookForPrinters
 {
     if (printersLooking)
@@ -89,7 +103,10 @@ static void askProgram(NSString *program, NSArray *arguments, void (^answer)(id)
 - (void)printersTick:(NSTimer *)timer
 {
     if ([_pane isEqualToString:@"printers"]) {
-        [self readPrinters];
+        // what a printer does changes slowly, the queue is looked at every time
+        [self readJobs];
+        if (++printersTicks % 3 == 0)
+            [self readPrinters];
         return;
     }
     [printersTimer invalidate];
@@ -98,11 +115,12 @@ static void askProgram(NSString *program, NSArray *arguments, void (^answer)(id)
 
 - (void)printersOpened
 {
+    [self readJobs];
     [self readPrinters];
     [self lookForPrinters];
     [self lookForScanners];
     if (printersTimer == nil)
-        printersTimer = [NSTimer scheduledTimerWithTimeInterval:4 target:self selector:@selector(printersTick:) userInfo:nil repeats:YES];
+        printersTimer = [NSTimer scheduledTimerWithTimeInterval:1.5 target:self selector:@selector(printersTick:) userInfo:nil repeats:YES];
 }
 
 - (void)changePrinters:(NSArray *)arguments waiting:(NSString *)waiting trouble:(NSString *)trouble
@@ -128,6 +146,7 @@ static void askProgram(NSString *program, NSArray *arguments, void (^answer)(id)
     } @catch (NSException *e) {
         [self setMessage:NSLocalizedString(@"The test page could not be printed.", @"")];
     }
+    [self readJobs];
     [self readPrinters];
 }
 
@@ -168,6 +187,8 @@ static NSString *printerWants(NSString *why)
             right = [self wifiControl:NSLocalizedString(@"Use as Default", @"") button:YES right:right mid:NSMidY(r) action:^{ [self changePrinters:@[ @"default", queue ] waiting:nil trouble:failed]; }];
         if (jobs > 0)
             right = [self wifiControl:NSLocalizedString(@"Cancel All", @"") button:YES right:right mid:NSMidY(r) action:^{ [self changePrinters:@[ @"clear", queue ] waiting:nil trouble:failed]; }];
+        if (!stopped && jobs > 0)
+            right = [self wifiControl:NSLocalizedString(@"Pause", @"") button:YES right:right mid:NSMidY(r) action:^{ [self changePrinters:@[ @"pause", queue ] waiting:nil trouble:failed]; }];
         if (stopped)
             right = [self wifiControl:NSLocalizedString(@"Resume", @"") button:YES right:right mid:NSMidY(r) action:^{ [self changePrinters:@[ @"resume", queue ] waiting:nil trouble:failed]; }];
         else if (jobs == 0)
@@ -176,6 +197,65 @@ static NSString *printerWants(NSString *why)
     }];
 
     return @[ first ];
+}
+
+// one document that waits or prints. Pausing and cancelling one's own needs no password
+- (NSDictionary *)jobRow:(NSDictionary *)j
+{
+    NSString *number = [j[@"job"] description], *name = [j[@"name"] length] > 0 ? j[@"name"] : NSLocalizedString(@"Document", @""), *state = j[@"state"], *printer = [j[@"queue"] stringByReplacingOccurrencesOfString:@"_" withString:@" "];
+    BOOL held = [state isEqualToString:@"held"], prints = [state isEqualToString:@"printing"];
+    int pages = [j[@"pages"] intValue];
+    NSString *says = held ? NSLocalizedString(@"Paused", @"") : prints ? pages > 0 ? [NSString stringWithFormat:NSLocalizedString(@"Printing, page %d", @""), pages + 1] : NSLocalizedString(@"Printing…", @"")
+                          : [state isEqualToString:@"stopped"] ? NSLocalizedString(@"Stopped", @"") : NSLocalizedString(@"Waiting", @"");
+    NSDateFormatter *clock = [[[NSDateFormatter alloc] init] autorelease];
+
+    for (NSDictionary *p in printersHere) {
+        if (![p[@"queue"] isEqual:j[@"queue"]])
+            continue;
+        printer = p[@"name"];
+        if (!held && !prints && [p[@"state"] isEqualToString:@"stopped"])
+            says = NSLocalizedString(@"Waiting, the printer is paused", @"");
+    }
+    [clock setTimeStyle:NSDateFormatterShortStyle];
+    [clock setDateStyle:NSDateFormatterNoStyle];
+    says = [says stringByAppendingFormat:@"  ·  %@  ·  %@", printer, [clock stringFromDate:[NSDate dateWithTimeIntervalSince1970:[j[@"at"] doubleValue]]]];
+    return [self row:46 draw:^(NSRect r) {
+        CGFloat right = [self wifiControl:NSLocalizedString(@"Cancel", @"") button:YES right:NSMaxX(r) - 12 mid:NSMidY(r) action:^{ [self job:@"cancel" number:number]; }];
+
+        right = [self wifiControl:held ? NSLocalizedString(@"Resume", @"") : NSLocalizedString(@"Pause", @"") button:YES right:right mid:NSMidY(r) action:^{ [self job:held ? @"release" : @"hold" number:number]; }];
+        [self drawLabel:name sub:says in:NSMakeRect(NSMinX(r) + 12, NSMinY(r), right - NSMinX(r) - 24, NSHeight(r)) code:NO];
+    }];
+}
+
+- (void)job:(NSString *)what number:(NSString *)number
+{
+    NSTask *task = [[[NSTask alloc] init] autorelease];
+    NSPipe *wrong = [NSPipe pipe];
+
+    [task setLaunchPath:ownProgram(@"argonix-printers")];
+    [task setArguments:@[ what, number ]];
+    [task setStandardError:wrong];
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        @autoreleasepool {
+            BOOL well = NO;
+
+            @try {
+                [task launch];
+                NSData *why = [[wrong fileHandleForReading] readDataToEndOfFile];
+
+                [task waitUntilExit];
+                well = [task terminationStatus] == 0;
+                if (!well)
+                    NSLog(@"Settings: %@ %@: %@", what, number, [[[NSString alloc] initWithData:why encoding:NSUTF8StringEncoding] autorelease]);
+            } @catch (NSException *e) {
+                NSLog(@"Settings: argonix-printers did not start: %@", e);
+            }
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [self setMessage:well ? nil : NSLocalizedString(@"This document could not be changed. It may be done already, or belong to somebody else.", @"")];
+                [self readJobs];
+            });
+        }
+    });
 }
 
 - (NSDictionary *)nearbyRow:(NSDictionary *)p
@@ -224,6 +304,17 @@ static NSString *printerWants(NSString *why)
         [rows addObjectsFromArray:[self printerRows:p]];
     if ([rows count] > 0) {
         y = [self title:NSLocalizedString(@"Your Printers", @"") at:y];
+        y = [self card:rows at:y] + 6;
+    }
+    if ([rows count] > 0 || [printJobs count] > 0) {
+        rows = [NSMutableArray array];
+        for (NSDictionary *j in printJobs)
+            [rows addObject:[self jobRow:j]];
+        if ([rows count] == 0)
+            [rows addObject:[self row:ROW_MIN draw:^(NSRect r) {
+                [self drawLabel:NSLocalizedString(@"Nothing is waiting to be printed", @"") sub:nil in:NSMakeRect(NSMinX(r) + 12, NSMinY(r), NSWidth(r) - 24, NSHeight(r)) code:NO];
+            }]];
+        y = [self title:NSLocalizedString(@"Print Queue", @"") at:y];
         y = [self card:rows at:y] + 6;
     }
     // no adding: a scanner that is there can be used

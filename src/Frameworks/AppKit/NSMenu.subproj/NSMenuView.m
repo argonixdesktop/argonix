@@ -621,6 +621,11 @@ static NSInteger pdExitStep;
     [arrow stroke];
 }
 
+- (void)_pdSetLeastWidth:(CGFloat)width
+{
+    _leastWidth = width;
+}
+
 - (void)sizeToFit
 {
     NSArray *items = [self presentedItems];
@@ -643,7 +648,7 @@ static NSInteger pdExitStep;
 
     _scroll = _scrollRange = 0;
     if (!_horizontal) {
-        total.width = MAX(total.width + 2 * PANEL_INSET, MENU_MIN_W);
+        total.width = MAX(total.width + 2 * PANEL_INSET, _leastWidth > 0 ? _leastWidth : MENU_MIN_W);
         if ([self _pdTitleHeight] > 0) {
             total.height += [self _pdTitleHeight];
             total.width = MAX(total.width, ceil([[_menu title] sizeWithAttributes:[self _pdTitleAttributes]].width) + 2 * ITEM_PAD_X);

@@ -2,6 +2,11 @@
 // Copyright (c) 2026 The Argonix contributors, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 use argonix::{Run, arguments, fail, say, tail};
 use serde_json::{Map, Value, json};
+use std::fs::{self, File};
+use std::io::{BufRead, BufReader, Read};
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
 
 const USAGE: &str = "argonix-disks - drives and their volumes, for the Disks app. DEVICE is a name such as sda1
 usage: argonix-disks list                                 every drive with its volumes and free space, as JSON
@@ -10,7 +15,11 @@ usage: argonix-disks list                                 every drive with its v
        argonix-disks erase DEVICE FORMAT NAME [gpt|dos]   a volume, or a whole drive with one volume on it
        argonix-disks add DRIVE OFFSET SIZE FORMAT NAME    a new volume in free space, in bytes
        argonix-disks delete DEVICE
-       argonix-disks resize DEVICE SIZE                   in bytes, its files stay";
+       argonix-disks resize DEVICE SIZE                   in bytes, its files stay
+       argonix-disks image DEVICE FILE exact|disc|files   a copy of all of it, of the disc that is on it, or a new disc (.iso) with the files of a volume
+       argonix-disks restore FILE DEVICE                  an image onto a drive, whose content is lost. Compares both afterwards
+       argonix-disks open FILE                            an image as a drive that can be read. Says its DEVICE
+While image and restore work they say how far they are: what they do, bytes, all bytes. They stop when standard input ends";
 const MIB: u64 = 1 << 20;
 const ROOT: &str = "/org/freedesktop/UDisks2";
 const FS: &str = "Filesystem";
@@ -221,6 +230,8 @@ fn resize(device: &str, size: u64) -> Answer<()> {
     } else if !mounted && !off { mount(&p)?; }
     let n = size.to_string();
     let files = |n: &str| {
+        // resize2fs wants it checked right before when it is not mounted
+        if format.starts_with("ext") && (!mounted || !live) && World::now().mounts(&p).is_empty() { on(&p, FS, "Repair", &NO)?; }
         let v = on(&p, FS, "Resize", &["ta{sv}", n, "0"])?;
         // ntfsresize leaves the mark that Windows shall check it, and with that Linux does not mount it
         if format == "ntfs" { on(&p, FS, "Repair", &NO)?; }
@@ -270,6 +281,116 @@ fn eject(device: &str) -> Answer<()> {
     if w.yes(drive, "Drive", "CanPowerOff") { on(drive, "Drive", "PowerOff", &NO) } else { on(drive, "Drive", "Eject", &NO) }.map(|_| ())
 }
 
+// --- images
+
+/// Whether a file lies on a device: the mount it is under is the longest one that its path starts with
+fn lies_on(w: &World, path: &str, file: &Path) -> bool {
+    let all: Vec<(String, String)> = w.blocks().flat_map(|p| w.mounts(p).into_iter().map(move |m| (m, p.clone()))).collect();
+    let on = all.iter().filter(|(m, _)| file.starts_with(m)).max_by_key(|(m, _)| m.len()); on.is_some_and(|(_, p)| w.above(path).contains(p))
+}
+/// Ends with the window that started it: what was half done goes
+fn watch(part: Option<PathBuf>) {
+    std::thread::spawn(move || { let _ = std::io::stdin().lock().read_to_end(&mut vec![]); if let Some(p) = part { let _ = fs::remove_file(p); } std::process::exit(130); });
+}
+/// Passes on how far it is until it ends. What is no progress is what went wrong
+fn follow(mut c: Child, progress: impl Fn(&str) -> Option<String>) -> Answer<()> {
+    let mut why = String::new();
+    if let Some(e) = c.stderr.take() {
+        for l in BufReader::new(e).split(b'\n').map_while(Result::ok).flat_map(|l| l.split(|&b| b == b'\r').map(|l| String::from_utf8_lossy(l).into_owned()).collect::<Vec<_>>()) {
+            match progress(&l) { Some(p) => say(&p), None => if !l.trim().is_empty() { why += &l; why.push('\n'); } }
+        }
+    }
+    if c.wait().map_err(|e| e.to_string())?.success() { Ok(()) } else { Err(tail(why.trim(), 400).to_string()) }
+}
+/// Runs argonix-image as root. The image is opened here, with what the person may do
+fn as_root(args: &[&str], from: Stdio, to: Stdio) -> Answer<()> {
+    let me = std::env::current_exe().map_err(|e| e.to_string())?;
+    let c = Command::new("/usr/bin/pkexec").arg(me.with_file_name("argonix-image")).args(args).stdin(from).stdout(to).stderr(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
+    follow(c, |l| { let mut w = l.split(' '); (matches!(w.next(), Some("read" | "write" | "check")) && w.clone().count() == 2 && w.all(|n| n.parse::<u64>().is_ok())).then(|| l.to_string()) })
+}
+/// 12.34% done, as xorriso says it
+fn percent(l: &str) -> Option<String> {
+    if !l.starts_with("xorriso : UPDATE") { return None; }
+    Some(l.split_once("% done").and_then(|(b, _)| b.rsplit(' ').next()?.parse::<f64>().ok()).map_or(String::new(), |p| format!("read {:.0} 10000", p * 100.0)))
+}
+
+fn image(device: &str, file: &str, what: &str) -> Answer<()> {
+    let w = World::now(); let p = w.find(device)?; let file = Path::new(file);
+    let folder = file.parent().ok_or("There is no such folder.")?.canonicalize().map_err(|e| e.to_string())?; let name = file.file_name().ok_or("The image has no name.")?;
+    let file = folder.join(name); let mut part = name.to_os_string(); part.push(".part"); let part = folder.join(part);
+    if what != "files" {
+        if w.system(&p) { return Err("Argonix is running from it. Start the computer from the installer to copy all of it.".into()); }
+        if lies_on(&w, &p, &folder) { return Err("The image cannot be saved on the drive it is made of.".into()); }
+    }
+    let to = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(&part).map_err(|e| format!("The image cannot be saved there: {e}"))?;
+    watch(Some(part.clone()));
+    let done = if what == "files" { files(&w, &p, &part, &folder) } else {
+        // it must not change meanwhile
+        let was = unmount(&w, &p);
+        let r = was.clone().and_then(|_| as_root(&["read", &w.device(&p), if what == "disc" { "iso" } else { "all" }], Stdio::null(), to.into()));
+        if was == Ok(true) { for q in w.above(&p) { if !w.mounts(&q).is_empty() { let _ = mount(&q); } } }
+        r
+    };
+    if let Err(e) = done.and_then(|()| fs::rename(&part, &file).map_err(|e| e.to_string())) { let _ = fs::remove_file(&part); return Err(e); }
+    Ok(())
+}
+/// A disc with the files of a volume, which any computer can read
+fn files(w: &World, p: &str, part: &Path, folder: &Path) -> Answer<()> {
+    let p = w.above(p).into_iter().find(|q| w.has(q, FS)).ok_or("There are no files on it.")?; let was = !w.mounts(&p).is_empty();
+    if !was { mount(&p)?; }
+    let now = World::now(); let all = now.mounts(&p); let from = all.iter().find(|m| *m != "/").or(all.first()).ok_or("It could not be opened.")?;
+    let done = if from == "/" { Err("Argonix is running from it. Start the computer from the installer to copy all of it.".into()) }
+        else if folder.starts_with(from) { Err("The image cannot be saved on the volume it is made of.".into()) }
+        else {
+            let label: String = w.text(&p, "Block", "IdLabel").chars().filter(|c| c.is_ascii_alphanumeric() || " _-".contains(*c)).take(32).collect();
+            // files of more than 4 GB, long names, and names as Windows reads them. A + is not matched as itself
+            Command::new("/usr/bin/xorriso").env("LC_ALL", "C.UTF-8").args(["-as", "mkisofs", "-iso-level", "3", "-r", "-J", "-joliet-long", "-V", if label.trim().is_empty() { "DISC" } else { label.trim() },
+                "-m", "lost?found", "-m", "System Volume Information", "-m", "$RECYCLE.BIN", "-o"]).arg(part).arg(from).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn()
+                .map_err(|e| format!("xorriso: {e}")).and_then(|c| follow(c, percent)).inspect(|()| say("read 10000 10000"))
+        };
+    if !was { let _ = unmount(&now, &p); }
+    done
+}
+
+/// What cannot be written to a drive as it is
+fn packed(start: &[u8], end: &[u8]) -> Option<&'static str> {
+    const PACKED: [&[u8]; 6] = [b"\xfd7zXZ\0", b"\x28\xb5\x2f\xfd", b"\x1f\x8b", b"PK\x03\x04", b"BZh", b"7z\xbc\xaf"];
+    if PACKED.iter().any(|m| start.starts_with(m)) { return Some("This image is compressed. Extract it in Files first."); }
+    // those of virtual machines and of macOS have a form of their own
+    (start.starts_with(b"QFI\xfb") || start.starts_with(b"KDMV") || start.starts_with(b"vhdxfile") || start.starts_with(b"conectix") || end.starts_with(b"koly") || end.starts_with(b"conectix")).then_some("This kind of image cannot be written to a drive. Choose an .iso or .img file.")
+}
+fn restore(file: &str, device: &str) -> Answer<()> {
+    use std::os::unix::fs::FileExt;
+    let path = Path::new(file).canonicalize().map_err(|e| format!("The image cannot be opened: {e}"))?; let f = File::open(&path).map_err(|e| format!("The image cannot be opened: {e}"))?;
+    let m = f.metadata().map_err(|e| e.to_string())?; if !m.is_file() || m.len() == 0 { return Err("That is not an image.".into()); }
+    let (mut start, mut end) = ([0; 8], [0; 8]); let _ = f.read_at(&mut start, 0); let _ = f.read_at(&mut end, m.len().saturating_sub(512));
+    if let Some(no) = packed(&start, &end) { return Err(no.into()); }
+    let w = World::now(); let p = w.find(device)?; not_the_system(&w, &p)?; let room = w.number(&p, "Block", "Size");
+    if m.len() > room { return Err(format!("The image needs {:.1} GB, the drive has {:.1} GB.", m.len() as f64 / 1e9, room as f64 / 1e9)); }
+    if lies_on(&w, &p, &path) { return Err("The image is on this drive. Copy it to another one first.".into()); }
+    unmount(&w, &p)?; watch(None);
+    as_root(&["write", &w.device(&p)], f.into(), Stdio::null())?;
+    let _ = on(&p, "Block", "Rescan", &NO); Ok(())
+}
+fn open(file: &str) -> Answer<String> {
+    let path = Path::new(file).canonicalize().map_err(|e| format!("The image cannot be opened: {e}"))?; let path = path.to_string_lossy().into_owned();
+    let there = |w: &World| w.blocks().find(|p| bytes(w.get(p, "Loop", "BackingFile")) == path).cloned();
+    if there(&World::now()).is_none() {
+        let s = Run::new("udisksctl").args(["loop-setup", "--no-user-interaction", "--read-only", "--file", &path]).seconds(120).done().map_err(|e| e.to_string())?;
+        if !s.ok() { return Err(tail(&s.error(), 300).to_string()); }
+    }
+    // what is on it is known a moment later
+    for i in 0..15 {
+        let w = World::now();
+        if let Some(p) = there(&w) {
+            let on: Vec<String> = if w.has(&p, FS) { vec![p.clone()] } else { w.parts(&p).into_iter().filter(|q| w.has(q, FS)).collect() };
+            if !on.is_empty() || i == 14 { for q in on { if w.mounts(&q).is_empty() { mount(&q)?; } } return Ok(w.device(&p)); }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    Err("The image could not be opened.".into())
+}
+
 fn main() {
     let a = arguments(USAGE); let a: Vec<&str> = a.iter().map(String::as_str).collect();
     let number = |s: &str| s.parse::<u64>().unwrap_or_else(|_| fail(USAGE, 2));
@@ -290,6 +411,9 @@ fn main() {
             if !w.has(&p, "Partition") { return Err("It is a whole drive. Erase it instead.".into()); }
             not_the_system(&w, &p)?; unmount(&w, &p)?; on(&p, "Partition", "Delete", &NO).map(|_| ())
         }) }
+        ["image", d, file, what @ ("exact" | "disc" | "files")] => image(d, file, what),
+        ["restore", file, d] => restore(file, d),
+        ["open", file] => open(file).map(|d| say(&d)),
         ["resize", d, size] => resize(d, number(size)),
         _ => fail(USAGE, 2),
     };
@@ -313,6 +437,12 @@ mod tests {
     }
     #[test] fn what_e2fsck_says() {
         assert!(damaged("ext4", "Process reported exit code 12: e2fsck") && damaged("ext4", "exit code 4: x") && !damaged("ext4", "exit code 8: x") && !damaged("vfat", "exit code 4: x") && !damaged("ext4", ""));
+    }
+    #[test] fn images() {
+        assert_eq!(percent("xorriso : UPDATE :  12.34% done, estimate finish").as_deref(), Some("read 1234 10000")); assert_eq!((percent("xorriso : UPDATE : 5 files added").as_deref(), percent("xorriso : FAILURE : x")), (Some(""), None));
+        assert!(packed(b"\x1f\x8b\x08", b"").is_some() && packed(b"", b"koly").is_some() && packed(b"\0\0\0\0", b"\0").is_none() && packed(b"EFI", b"").is_none());
+        let w = World(serde_json::from_value(json!({ "/a": { "org.freedesktop.UDisks2.Block": {}, "org.freedesktop.UDisks2.Filesystem": { "MountPoints": { "data": [[47, 0]] } } }, "/b": { "org.freedesktop.UDisks2.Block": {}, "org.freedesktop.UDisks2.Filesystem": { "MountPoints": { "data": [[47, 109, 0]] } } } })).unwrap());
+        assert!(lies_on(&w, "/b", Path::new("/m/x")) && !lies_on(&w, "/a", Path::new("/m/x")) && lies_on(&w, "/a", Path::new("/mm/x")));
     }
     #[test] fn paths() { assert_eq!(bytes(&json!([47, 97, 0])), "/a"); assert_eq!(bytes(&Value::Null), ""); }
 }

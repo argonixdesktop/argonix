@@ -1379,3 +1379,29 @@
 "Keep" = "Keep";
 
 "Throw Away" = "Throw Away";
+
+"Black & White" = "Black & White";
+
+"PDF, text can be searched" = "PDF, text can be searched";
+
+"Reading the text on the pages…" = "Reading the text on the pages…";
+
+"Print Queue" = "Print Queue";
+
+"Nothing is waiting to be printed" = "Nothing is waiting to be printed";
+
+"Pause" = "Pause";
+
+"Document" = "Document";
+
+"Printing, page %d" = "Printing, page %d";
+
+"Stopped" = "Stopped";
+
+"Waiting" = "Waiting";
+
+"Waiting, the printer is paused" = "Waiting, the printer is paused";
+
+"This document could not be changed. It may be done already, or belong to somebody else." = "This document could not be changed. It may be done already, or belong to somebody else.";
+
+"Position on the main display" = "Position on the main display";

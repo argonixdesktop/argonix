@@ -11,4 +11,4 @@ timeout 118 python3 "$top/tests/vm/run.py" "$o" --systemd --size 1280x800 --file
     'type:clear; echo "      touch /tmp/ok-window"' key:ret wait:1 drag:110,256,320,256 wait:.5 key:ctrl+c wait:.5 key:meta_l+n wait:2 \
     key:ctrl+v wait:.7 shot:other key:ret wait:1 \
     shot:end done:15
-cat "$o/root.log"
+cat "$o/root.log"; ! grep -q FAIL "$o/root.log" && grep -q "^done" "$o/root.log"

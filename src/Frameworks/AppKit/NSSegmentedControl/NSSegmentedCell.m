@@ -8,10 +8,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <sys/param.h>
 #import <AppKit/NSSegmentedCell.h>
+#import <AppKit/NSApplication.h>
+#import <AppKit/NSAttributedString.h>
+#import <AppKit/NSImage.h>
 #import <AppKit/NSRaise.h>
 #import "NSSegmentItem.h"
 #import <AppKit/NSButtonCell.h>
-#import <AppKit/NSPopUpWindow.h>
 #import <AppKit/NSGraphicsContext.h>
 #import <AppKit/NSStringDrawer.h>
 #import <AppKit/NSColor.h>

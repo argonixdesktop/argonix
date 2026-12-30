@@ -162,7 +162,7 @@ struct wsWindow {
     // or these places instead of the whole window
     struct wsRPCBlurRects *blurRects;
     // the part of a clear window that is glass and takes the pointer, w is 0 without one
-    struct { int x, y, w, h, above, zone; } pane;
+    struct { int x, y, w, h, above, zone, edge; } pane;
     // the window's size the region was last made for
     int blurW, blurH;
     int ignoresMouse, inputDirty;
@@ -1723,10 +1723,14 @@ static void windowApplyLayerGeometry(struct wsWindow *window, uint32_t layer) {
     if (window->level >= kWSDockLevel && window->level < kWSMainMenuLevel &&
         anchor == ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM)
         zone = window->pane.w > 0 ? window->pane.zone : (int32_t)(window->h + bottomGap);
+    // or beside it, where it is centred on that edge
+    if (window->pane.w > 0 && window->pane.edge != 0 &&
+        (anchor == ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT || anchor == ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT))
+        zone = window->pane.zone;
 
 #ifdef __linux__
     // the strip at the edge that brings a hidden Dock back lies over the windows, linux/dock/DockHiding.inc
-    if (window->level >= kWSDockLevel && window->level < kWSMainMenuLevel && window->h <= 1)
+    if (window->level >= kWSDockLevel && window->level < kWSMainMenuLevel && (window->h <= 8 || window->w <= 8))
         zone = 0;
 #endif
 
@@ -2713,9 +2717,18 @@ static void constraintsApply(void) {
 
 static void pointerEnter(void *data, struct wl_pointer *pointer, uint32_t serial,
                          struct wl_surface *surface, wl_fixed_t x, wl_fixed_t y) {
+    struct mach_event event = {0};
+
     for (struct wsWindow *w = ws.windows; w != NULL; w = w->next) {
         if (w->surface == surface) {
             ws.pointerWindowID = w->windowID;
+            event.windowID = w->windowID;
+            event.code = WS_MOUSE_MOVED;
+            event.x = wl_fixed_to_double(x);
+            event.y = w->h - wl_fixed_to_double(y);
+            event.mods = currentModifiers;
+            ws.lastMouseX = (int)(event.x + w->x);
+            ws.lastMouseY = (int)(event.y + w->y);
             if (w->toplevel != NULL) {
                 ws.activeAppWindowID = w->windowID;
             }
@@ -2740,6 +2753,10 @@ static void pointerEnter(void *data, struct wl_pointer *pointer, uint32_t serial
     }
     cursorApplyLocked();
     pthread_mutex_unlock(&cursor.lock);
+
+    // a window that comes under a pointer at rest gets no motion, its views would not know that the pointer is on them
+    if (event.windowID != 0)
+        queuePush(&event);
 }
 
 static void pointerLeave(void *data, struct wl_pointer *pointer, uint32_t serial,
@@ -4366,7 +4383,11 @@ static void windowApplyInput(struct wsWindow *window) {
     struct wl_region *empty = window->ignoresMouse || window->titleTop > 0 || window->pane.w > 0 ? wl_compositor_create_region(ws.compositor) : NULL;
     int top = window->pane.y - window->pane.above;
 
-    if (!window->ignoresMouse && window->pane.w > 0)
+    if (!window->ignoresMouse && window->pane.w > 0 && window->pane.edge == 1)
+        wl_region_add(empty, 0, window->pane.y, window->pane.x + window->pane.w + window->pane.above, window->pane.h);
+    else if (!window->ignoresMouse && window->pane.w > 0 && window->pane.edge == 2)
+        wl_region_add(empty, window->pane.x - window->pane.above, window->pane.y, (int32_t)window->w - window->pane.x + window->pane.above, window->pane.h);
+    else if (!window->ignoresMouse && window->pane.w > 0)
         wl_region_add(empty, window->pane.x, top, window->pane.w, (int32_t)window->h - top);
     else if (!window->ignoresMouse && empty != NULL)
         wl_region_add(empty, 0, window->titleTop, (int32_t)window->w, (int32_t)window->h - window->titleTop);
@@ -4535,7 +4556,7 @@ kern_return_t _windowServerRPC(void *data, size_t len, void *reply, int *replyLe
                 return KERN_FAILURE;
             }
             window->pane.x = msg->x, window->pane.y = msg->y, window->pane.w = msg->w, window->pane.h = msg->h;
-            window->pane.above = msg->above, window->pane.zone = msg->zone;
+            window->pane.above = msg->above, window->pane.zone = msg->zone, window->pane.edge = msg->edge;
             window->blurOn = msg->radius > 0, window->blurRadius = msg->radius;
             window->blurDirty = window->inputDirty = 1;
             return KERN_SUCCESS;
@@ -5470,13 +5491,19 @@ static void sourceSend(void *data, struct wl_data_source *source, const char *mi
 
 // someone else owns the selection now
 static void sourceCancelled(void *data, struct wl_data_source *source) {
+    WSSelectionSendHandler lost = NULL;
+
     pthread_mutex_lock(&selection.lock);
     if (source == selection.source) {
+        lost = selection.handler;
         selection.source = NULL;
         selection.handler = NULL;
     }
     pthread_mutex_unlock(&selection.lock);
     wl_data_source_destroy(source);
+    // no type and no file: AppKit tells the owner
+    if (lost != NULL)
+        lost(NULL, -1);
 }
 
 static const struct wl_data_source_listener sourceListener = {

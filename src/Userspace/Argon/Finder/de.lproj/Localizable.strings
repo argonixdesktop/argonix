@@ -326,3 +326,18 @@
 "The password needs at least four characters." = "Das Passwort braucht mindestens vier Zeichen.";
 
 "The folder is not shared" = "Der Ordner ist nicht geteilt";
+"Eject" = "Auswerfen";
+"%.1f TB" = "%.1f TB";
+"%.0f MB" = "%.0f MB";
+"%llu KB" = "%llu KB";
+"%.1f MB" = "%.1f MB";
+"%.2f GB" = "%.2f GB";
+"%@ of %@" = "%@ von %@";
+"Preparing…" = "Wird vorbereitet …";
+"Moving “%@” to “%@”" = "„%@“ wird nach „%@“ bewegt";
+"Copying “%@” to “%@”" = "„%@“ wird nach „%@“ kopiert";
+"Moving %lu items to “%@”" = "%lu Objekte werden nach „%@“ bewegt";
+"Copying %lu items to “%@”" = "%lu Objekte werden nach „%@“ kopiert";
+"“%@” couldn’t be ejected." = "„%@“ konnte nicht ausgeworfen werden.";
+"Quit any apps that are using it and try again." = "Beende die Programme, die es benutzen, und versuche es noch einmal.";
+"Eject “%@”" = "„%@“ auswerfen";

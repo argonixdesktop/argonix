@@ -519,7 +519,11 @@ static NSString *rootVolumeName(void)
         if ([[[@"/Volumes" stringByAppendingPathComponent:volume] stringByResolvingSymlinksInPath] isEqualToString:@"/"])
             return volume;
     }
+#ifdef __linux__
+    return @"Argonix";
+#else
     return @"PureDarwin";
+#endif
 }
 
 static NSString *standardDirectory(NSString *path)

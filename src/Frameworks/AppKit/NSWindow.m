@@ -2379,11 +2379,11 @@ static void redrawKeyboardFocus(id responder) {
 }
 
 // pane is in the window's coordinates, the change is seen with the next picture the window shows
--(void)_setGlassPane:(NSRect)pane radius:(CGFloat)radius above:(CGFloat)above zone:(CGFloat)zone {
+-(void)_setGlassPane:(NSRect)pane radius:(CGFloat)radius above:(CGFloat)above zone:(CGFloat)zone edge:(int)edge {
    struct wsRPCPane data = {
        { kWSWindowSetPane, sizeof(struct wsRPCPane) - sizeof(struct wsRPCBase) },
        (int)_number, (int)NSMinX(pane), (int)(NSHeight(_frame)-NSMaxY(pane)), (int)NSWidth(pane), (int)NSHeight(pane),
-       (int)radius, (int)above, (int)zone
+       (int)radius, (int)above, (int)zone, edge
    };
 
    _windowServerRPC(&data, sizeof(data), NULL, NULL);
