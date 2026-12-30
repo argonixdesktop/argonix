@@ -37,12 +37,16 @@ enum { PadField = 250 };
     // the one being dragged, which is in its list where it would land, and the one that would take it into a folder
     NSDictionary *_drag, *_into, *_over;
     NSPoint _dragAt, _dragGrab;
-    NSTimeInterval _overSince, _sideSince;
+    NSTimeInterval _overSince, _sideSince, _restSince;
+    NSPoint _restAt;
     NSTimer *_hold;
     // how far from its place each one still is
     NSMutableDictionary *_shift;
-    NSTimeInterval _shifted;
+    // when that began, and the moment they are drawn at, which only a step changes: what a step wipes is where they were
+    NSTimeInterval _shifted, _clock;
     NSMutableDictionary *_icons;
+    // each icon with its name as it is on the display. Scaling it and the shadow of its name take far longer than the copy
+    NSMutableDictionary *_cells;
     id<AppPickerOwner> _owner;
     NSInteger _picked, _down, _columns, _rows, _page;
     // the page on the display, on its way to _page, and where it set off
@@ -227,7 +231,10 @@ static NSInteger pickScore(NSDictionary *app, NSString *query)
         [self setNeedsDisplay:YES];
     }
     if (_shift != nil) {
-        [self setNeedsDisplay:YES];
+        // only what moves: all of a 4K display takes longer than the time to the next picture, and the pointer waits for it
+        [self stirShifted];
+        _clock = now;
+        [self stirShifted];
         if (now - _shifted >= PadShift) {
             [_shift release];
             _shift = nil;
@@ -310,6 +317,7 @@ static NSMutableDictionary *padFolder(NSString *name, NSArray *apps)
 {
     NSMutableDictionary *was = [NSMutableDictionary dictionary], *shift = [NSMutableDictionary dictionary];
     NSArray *front = [self front];
+    NSUInteger before = [front count];
 
     for (NSUInteger i = 0; i < [front count]; i++)
         was[front[i][@"path"]] = [NSValue valueWithPoint:[self placeOf:i]];
@@ -325,10 +333,34 @@ static NSMutableDictionary *padFolder(NSString *name, NSArray *apps)
     if (![self still]) {
         [_shift release];
         _shift = [shift retain];
-        _shifted = [[NSProcessInfo processInfo] systemUptime];
+        _shifted = _clock = [[NSProcessInfo processInfo] systemUptime];
         [self run];
+        if ([front count] == before && [shift count] > 0) {
+            [self stirShifted];
+            return;
+        }
     }
     [self setNeedsDisplay:YES];
+}
+
+// all that a cell draws, the plate behind it too
+- (NSRect)reach:(NSPoint)cell { return NSMakeRect(cell.x - 14, cell.y - 16, floor(NSWidth([self grid]) / _columns) + 28, [self iconSize] + 74); }
+
+- (void)stirShifted
+{
+    NSArray *front = [self front];
+
+    for (NSUInteger i = 0; i < [front count]; i++)
+        if (_shift[front[i][@"path"]] != nil)
+            [self setNeedsDisplayInRect:[self reach:[self placeOf:i]]];
+}
+
+- (void)stir:(NSDictionary *)one
+{
+    NSUInteger i = one != nil ? [[self front] indexOfObjectIdenticalTo:one] : NSNotFound;
+
+    if (i != NSNotFound)
+        [self setNeedsDisplayInRect:[self reach:[self placeOf:i]]];
 }
 
 // where the cell is drawn right now, on its way too
@@ -338,7 +370,7 @@ static NSMutableDictionary *padFolder(NSString *name, NSArray *apps)
     NSValue *shift = _shift[[self front][i][@"path"]];
 
     if (shift != nil) {
-        CGFloat rest = 1 - MIN(1, ([[NSProcessInfo processInfo] systemUptime] - _shifted) / PadShift);
+        CGFloat rest = 1 - MIN(1, MAX(0, _clock - _shifted) / PadShift);
 
         rest = rest * rest;
         at.x += round([shift pointValue].x * rest);
@@ -539,6 +571,7 @@ static NSMutableDictionary *padFolder(NSString *name, NSArray *apps)
     if (_all == nil) {
         _all = [[self applications] retain];
         [self arrange];
+        [self fit];
         [self loadIcons];
     }
     key = [key stringByAppendingFormat:@"|%.0fx%.0f", size.width, size.height];
@@ -567,6 +600,18 @@ static NSMutableDictionary *padFolder(NSString *name, NSArray *apps)
     [_wall addRepresentation:rep];
 }
 
+- (void)fit
+{
+    NSRect screen = [[NSScreen mainScreen] frame];
+
+    _columns = NSWidth(screen) >= NSHeight(screen) ? 7 : 5;
+    _rows = NSWidth(screen) >= NSHeight(screen) ? 5 : 7;
+    [_panel setFrame:screen display:NO];
+    [self setFrame:NSMakeRect(0, 0, NSWidth(screen), NSHeight(screen))];
+}
+
+- (NSFont *)font { return [NSFont systemFontOfSize:[self iconSize] >= 90 ? 14 : 12]; }
+
 - (void)toggleFor:(id<AppPickerOwner>)owner
 {
     if (_open) {
@@ -581,11 +626,7 @@ static NSMutableDictionary *padFolder(NSString *name, NSArray *apps)
     [self closeFolder];
     [self arrange];
 
-    NSRect screen = [[NSScreen mainScreen] frame];
-    _columns = NSWidth(screen) >= NSHeight(screen) ? 7 : 5;
-    _rows = NSWidth(screen) >= NSHeight(screen) ? 5 : 7;
-    [_panel setFrame:screen display:NO];
-    [self setFrame:NSMakeRect(0, 0, NSWidth(screen), NSHeight(screen))];
+    [self fit];
     [_field setStringValue:@""];
     NSRect box = [self searchBox];
     [_field setFrame:NSMakeRect(NSMinX(box) + 30, NSMinY(box) + 6, NSWidth(box) - 40, 20)];
@@ -635,6 +676,9 @@ static NSMutableDictionary *padFolder(NSString *name, NSArray *apps)
                         image = app[@"icon"] != nil ? pickTile(app[@"name"]) : [[NSWorkspace sharedWorkspace] iconForFile:app[@"path"]];
                     if (image != nil)
                         _icons[app[@"path"]] = image;
+                    // now, one at a time, and not all of them in the first picture of the opening
+                    if (_columns > 0)
+                        [self wholeOf:app font:[self font]];
                     if (turn == _opened) {
                         [self forgetFolderPictures];
                         [self setNeedsDisplay:YES];
@@ -741,10 +785,21 @@ static NSMutableDictionary *padFolder(NSString *name, NSArray *apps)
     NSRect b = [self bounds], box = [self searchBox];
     CGFloat side = [self iconSize];
     NSColor *white = [NSColor whiteColor];
-    NSFont *font = [NSFont systemFontOfSize:side >= 90 ? 14 : 12];
+    NSFont *font = [self font];
 
     if (_wall != nil && ![[NSWorkspace sharedWorkspace] accessibilityDisplayShouldReduceTransparency])
-        [_wall drawInRect:b fromRect:NSZeroRect operation:NSCompositeCopy fraction:1 respectFlipped:YES hints:nil];
+    {
+        const NSRect *parts = &dirty;
+        NSInteger count = 1;
+
+        [self getRectsBeingDrawn:&parts count:&count];
+        for (NSInteger i = 0; i < count; i++) {
+            NSRect r = NSIntersectionRect(NSIntegralRect(parts[i]), b);
+
+            if (!NSIsEmptyRect(r))
+                [_wall drawInRect:r fromRect:NSMakeRect(NSMinX(r), NSHeight(b) - NSMaxY(r), NSWidth(r), NSHeight(r)) operation:NSCompositeCopy fraction:1 respectFlipped:YES hints:nil];
+        }
+    }
     else {
         [[NSColor colorWithCalibratedWhite:.18 alpha:1] setFill];
         NSRectFill(dirty);
@@ -796,6 +851,32 @@ static NSMutableDictionary *padFolder(NSString *name, NSArray *apps)
     }
 }
 
+- (NSImage *)wholeOf:(NSDictionary *)one font:(NSFont *)font
+{
+    NSImage *image = [self pictureOf:one];
+    CGFloat side = [self iconSize], w = floor(NSWidth([self grid]) / _columns);
+    NSArray *had = _cells[one[@"path"]];
+
+    if (image == nil)
+        return nil;
+    if (had != nil && had[0] == image && [had[1] isEqual:one[@"name"]] && [had[2] doubleValue] == side && [had[3] doubleValue] == w)
+        return had[4];
+    // no wider than the name, for each of them stays in memory
+    CGFloat wide = MIN(w, 2 * ceil(MAX(side, [one[@"name"] sizeWithAttributes:@{ NSFontAttributeName: font }].width) / 2) + 16);
+    if ((NSInteger)(w - wide) % 2 != 0)
+        wide -= 1;
+    NSImage *whole = [[[NSImage alloc] initWithSize:NSMakeSize(wide, side + 52)] autorelease];
+    [whole lockFocusFlipped:YES];
+    [[NSGraphicsContext currentContext] setImageInterpolation:NSImageInterpolationHigh];
+    [image drawInRect:NSOffsetRect([self iconIn:NSZeroPoint], -(w - wide) / 2, 0) fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:1 respectFlipped:YES hints:nil];
+    pickLabel(one[@"name"], NSMakeRect(6, side + 11, wide - 12, 36), font, [NSColor whiteColor]);
+    [whole unlockFocus];
+    if (_cells == nil)
+        _cells = [[NSMutableDictionary alloc] init];
+    _cells[one[@"path"]] = @[ image, [[one[@"name"] copy] autorelease], @(side), @(w), whole ];
+    return whole;
+}
+
 - (void)drawOne:(NSDictionary *)one at:(NSPoint)cell picked:(BOOL)picked down:(BOOL)down font:(NSFont *)font dirty:(NSRect)dirty
 {
     NSRect icon = [self iconIn:cell];
@@ -803,11 +884,19 @@ static NSMutableDictionary *padFolder(NSString *name, NSArray *apps)
     NSColor *white = [NSColor whiteColor];
 
     // the dragged one is under the pointer, its place stays free
-    if (one == _drag || !NSIntersectsRect(NSMakeRect(cell.x, cell.y - 16, w, side + 70), dirty))
+    if (one == _drag || !NSIntersectsRect([self reach:cell], dirty) || ![self needsToDrawRect:[self reach:cell]])
         return;
     if (picked || one == _into) {
         [[white colorWithAlphaComponent:one == _into ? .34 : .2] setFill];
         [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(NSMinX(icon) - 14, cell.y - 2 - (one == _into ? 6 : 0), side + 28, one == _into ? side + 28 : side + 48) xRadius:one == _into ? 34 : 18 yRadius:one == _into ? 34 : 18] fill];
+    }
+    if (!down) {
+        NSImage *whole = [self wholeOf:one font:font];
+
+        if (whole != nil) {
+            [whole drawInRect:NSMakeRect(cell.x + (w - [whole size].width) / 2, cell.y, [whole size].width, [whole size].height) fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:1 respectFlipped:YES hints:nil];
+            return;
+        }
     }
     NSImage *image = [self pictureOf:one];
     if (image != nil)
@@ -909,19 +998,40 @@ static NSMutableDictionary *padFolder(NSString *name, NSArray *apps)
     _dragGrab = NSMakePoint(_pressed.x - NSMinX(icon), _pressed.y - NSMinY(icon));
     _dragAt = _pressed;
     _overSince = _sideSince = 0;
+    _restAt = _pressed;
+    _restSince = [[NSProcessInfo processInfo] systemUptime];
     // standing still over something counts too, so this looks while the pointer rests
     _hold = [NSTimer timerWithTimeInterval:.05 target:self selector:@selector(dragRests:) userInfo:nil repeats:YES];
     [[NSRunLoop currentRunLoop] addTimer:_hold forMode:NSRunLoopCommonModes];
-    [self setNeedsDisplay:YES];
+    [self stir:_drag];
 }
 
 - (void)setInto:(NSDictionary *)one
 {
     if (one == _into)
         return;
+    [self stir:_into];
     [_into release];
     _into = [one retain];
-    [self setNeedsDisplay:YES];
+    [self stir:_into];
+}
+
+// the folder the dragged one is on: by the pointer or by the middle of the icon, whoever took it at its corner aims with the icon
+- (NSDictionary *)folderUnderDrag
+{
+    NSRect r = [self dragRect];
+    NSPoint aims[] = { _dragAt, NSMakePoint(NSMidX(r), NSMidY(r)) };
+    NSArray *front = [self front];
+
+    if (_folder != nil || _at != _page || [self isFolder:_drag] || [front count] == 0)
+        return nil;
+    for (int k = 0; k < 2; k++) {
+        NSInteger i = [self slotAt:aims[k]];
+
+        if (i >= 0 && [self isFolder:front[i]] && NSPointInRect(aims[k], NSInsetRect([self iconIn:[self cell:i].origin], -10, -10)))
+            return front[i];
+    }
+    return nil;
 }
 
 - (void)dragRests:(NSTimer *)timer
@@ -968,6 +1078,18 @@ static NSMutableDictionary *padFolder(NSString *name, NSArray *apps)
     if (_at != _page && _folder == nil)
         return;
 
+    // a folder is there to be dropped into: it takes the icon at once and stays where it is
+    NSDictionary *taker = [self folderUnderDrag];
+    if (taker != nil) {
+        _over = nil;
+        [self setInto:taker];
+        return;
+    }
+    if (hypot(p.x - _restAt.x, p.y - _restAt.y) > 8) {
+        _restAt = p;
+        _restSince = now;
+    }
+
     NSMutableArray *list = (NSMutableArray *)[self front];
     NSInteger to = [self slotAt:p], from = [list indexOfObjectIdenticalTo:_drag];
     if (to < 0 || from == NSNotFound)
@@ -979,8 +1101,8 @@ static NSMutableDictionary *padFolder(NSString *name, NSArray *apps)
         return;
     }
     NSRect icon = [self iconIn:[self cell:to].origin];
-    // a folder does not go into a folder
-    BOOL middle = _folder == nil && ![self isFolder:_drag] && hypot(p.x - NSMidX(icon), p.y - NSMidY(icon)) < NSWidth(icon) * .36;
+    // on an icon makes a folder of the two, between them makes room. A folder does not go into a folder, and has only its place to change
+    BOOL middle = _folder == nil && ![self isFolder:_drag] && NSPointInRect(p, icon);
     if (there != _over) {
         _over = there;
         _overSince = now;
@@ -992,8 +1114,8 @@ static NSMutableDictionary *padFolder(NSString *name, NSArray *apps)
         return;
     }
     [self setInto:nil];
-    // moving on over the others does not stir them
-    if (now - _overSince < .12)
+    // moving on past the others does not stir them, only resting between them does. Beside a folder somebody is on the way into it
+    if (now - _overSince < .12 || now - _restSince < ([self isFolder:there] ? .5 : .15))
         return;
     _over = nil;
     [self gliding:^{
@@ -1007,6 +1129,9 @@ static NSMutableDictionary *padFolder(NSString *name, NSArray *apps)
 {
     if (_drag == nil)
         return;
+    // let go before it was looked at again
+    if (keep)
+        [self setInto:[self folderUnderDrag] ?: ([self isFolder:_into] ? nil : _into)];
     NSDictionary *drag = [_drag autorelease], *into = [_into autorelease];
     NSRect was = [self dragRect];
 
@@ -1045,7 +1170,7 @@ static NSMutableDictionary *padFolder(NSString *name, NSArray *apps)
 
             [_shift release];
             _shift = [[NSMutableDictionary dictionaryWithObject:[NSValue valueWithPoint:NSMakePoint(NSMinX(was) - NSMinX(icon), NSMinY(was) - NSMinY(icon))] forKey:drag[@"path"]] retain];
-            _shifted = [[NSProcessInfo processInfo] systemUptime];
+            _shifted = _clock = [[NSProcessInfo processInfo] systemUptime];
             [self run];
         }
     }

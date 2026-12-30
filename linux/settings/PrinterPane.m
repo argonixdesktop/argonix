@@ -1,13 +1,14 @@
 /*
- * PrinterPane.m - Settings: the printers of this computer and those nearby, and the folders it shares. argonix-printers and
- * argonix-sharing do the work. Part of SettingsView.m, which includes it at its end
+ * PrinterPane.m - Settings: the printers of this computer and those nearby, the scanners, and the folders it shares.
+ * argonix-printers, argonix-scan and argonix-sharing do the work. Part of SettingsView.m, which includes it at its end
  *
  * Copyright (c) 2026 The Argonix contributors
  * SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
  */
 
 static NSArray *printersHere, *printersNear;
-static BOOL printersLooking;
+static NSArray *scannersNear;
+static BOOL printersLooking, scannersLooking;
 static NSTimer *printersTimer;
 
 static NSString *ownProgram(NSString *name)
@@ -42,6 +43,8 @@ static void askProgram(NSString *program, NSArray *arguments, void (^answer)(id)
     });
 }
 
+#include "ScanWindow.m"
+
 @implementation SettingsView (Printers)
 
 - (void)readPrinters
@@ -69,6 +72,20 @@ static void askProgram(NSString *program, NSArray *arguments, void (^answer)(id)
     });
 }
 
+- (void)lookForScanners
+{
+    if (scannersLooking)
+        return;
+    scannersLooking = YES;
+    [self setNeedsDisplay:YES];
+    askProgram(@"argonix-scan", @[ @"list" ], ^(id said) {
+        scannersLooking = NO;
+        [scannersNear release];
+        scannersNear = [[said isKindOfClass:[NSArray class]] ? said : @[] retain];
+        [self setNeedsDisplay:YES];
+    });
+}
+
 - (void)printersTick:(NSTimer *)timer
 {
     if ([_pane isEqualToString:@"printers"]) {
@@ -83,6 +100,7 @@ static void askProgram(NSString *program, NSArray *arguments, void (^answer)(id)
 {
     [self readPrinters];
     [self lookForPrinters];
+    [self lookForScanners];
     if (printersTimer == nil)
         printersTimer = [NSTimer scheduledTimerWithTimeInterval:4 target:self selector:@selector(printersTick:) userInfo:nil repeats:YES];
 }
@@ -208,6 +226,21 @@ static NSString *printerWants(NSString *why)
         y = [self title:NSLocalizedString(@"Your Printers", @"") at:y];
         y = [self card:rows at:y] + 6;
     }
+    // no adding: a scanner that is there can be used
+    rows = [NSMutableArray array];
+    for (NSDictionary *s in scannersNear)
+        [rows addObject:[self row:46 draw:^(NSRect r) {
+            CGFloat right = [self wifiControl:NSLocalizedString(@"Scan…", @"") button:YES right:NSMaxX(r) - 12 mid:NSMidY(r) action:^{ openScanWindow(s[@"name"], s[@"addresses"]); }];
+            [self drawLabel:s[@"name"] sub:[s[@"usb"] boolValue] ? NSLocalizedString(@"On USB", @"") : NSLocalizedString(@"On your network", @"") in:NSMakeRect(NSMinX(r) + 12, NSMinY(r), right - NSMinX(r) - 24, NSHeight(r)) code:NO];
+        }]];
+    if ([rows count] == 0)
+        [rows addObject:[self row:ROW_MIN draw:^(NSRect r) {
+            if (scannersLooking || scannersNear == nil)
+                [self spinnerIn:NSMakeRect(NSMaxX(r) - 26, NSMidY(r) - 7, 14, 14)];
+            [self drawLabel:scannersLooking || scannersNear == nil ? NSLocalizedString(@"Looking for scanners…", @"") : NSLocalizedString(@"No scanner found", @"") sub:nil in:NSMakeRect(NSMinX(r) + 12, NSMinY(r), NSWidth(r) - 52, NSHeight(r)) code:NO];
+        }]];
+    y = [self title:NSLocalizedString(@"Scanners", @"") at:y];
+    y = [self card:rows at:y] + 6;
     rows = [NSMutableArray array];
     for (NSDictionary *p in printersNear)
         [rows addObject:[self nearbyRow:p]];
@@ -217,15 +250,15 @@ static NSString *printerWants(NSString *why)
         if (printersLooking)
             [self spinnerIn:NSMakeRect(right - 14, NSMidY(r) - 7, 14, 14)];
         else {
-            right = [self wifiControl:NSLocalizedString(@"Look Again", @"") button:YES right:right mid:NSMidY(r) action:^{ [self lookForPrinters]; }];
+            right = [self wifiControl:NSLocalizedString(@"Look Again", @"") button:YES right:right mid:NSMidY(r) action:^{ [self lookForPrinters]; [self lookForScanners]; }];
             right = [self wifiControl:NSLocalizedString(@"By Address…", @"") button:YES right:right mid:NSMidY(r) action:^{ [self addPrinterByAddress]; }];
         }
         [self drawLabel:printersLooking ? NSLocalizedString(@"Looking for printers…", @"") : [printersNear count] > 0 ? NSLocalizedString(@"Not the one you want?", @"") : NSLocalizedString(@"No other printers found", @"")
                     sub:nil in:NSMakeRect(NSMinX(r) + 12, NSMinY(r), right - NSMinX(r) - 40, NSHeight(r)) code:NO];
     }]];
-    y = [self title:NSLocalizedString(@"Nearby", @"") at:y];
+    y = [self title:NSLocalizedString(@"Printers Nearby", @"") at:y];
     y = [self card:rows at:y];
-    y = [self lead:NSLocalizedString(@"Switch the printer on and connect it to the same Wi-Fi, or plug it in.", @"") at:y];
+    y = [self lead:NSLocalizedString(@"Switch the printer or scanner on and connect it to the same Wi-Fi, or plug it in.", @"") at:y];
     return [self lead:NSLocalizedString(@"To print, choose Print in a program, or right-click a file.", @"") at:y - 4];
 }
 

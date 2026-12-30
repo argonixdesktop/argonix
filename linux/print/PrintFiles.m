@@ -81,7 +81,7 @@ static void ask(NSArray *paths, NSString *title, NSArray *printers)
 
     for (NSDictionary *p in printers) {
         [[which menu] addItemWithTitle:p[@"name"] action:NULL keyEquivalent:@""];
-        if ([p[@"default"] boolValue])
+        if ([p[@"default"] boolValue] || [which numberOfItems] == 1)
             [which selectItemAtIndex:[which numberOfItems] - 1];
     }
     for (int i = 1; i <= 20; i++)
@@ -121,7 +121,7 @@ static void ask(NSArray *paths, NSString *title, NSArray *printers)
                 NSAlert *sorry = [[[NSAlert alloc] init] autorelease];
 
                 [sorry setMessageText:NSLocalizedString(@"It could not be printed", @"")];
-                [sorry setInformativeText:NSLocalizedString(@"Settings, Printers shows whether the printer is ready.", @"")];
+                [sorry setInformativeText:NSLocalizedString(@"Settings, Printers & Scanners shows whether the printer is ready.", @"")];
                 [sorry addButtonWithTitle:NSLocalizedString(@"Open Settings", @"")];
                 [sorry addButtonWithTitle:NSLocalizedString(@"Cancel", @"")];
                 if ([sorry runModal] == NSAlertFirstButtonReturn)

@@ -45,7 +45,7 @@ static NSArray *searchLines(void)
             @[ @"displays", NSLocalizedString(@"Resolution", @"") ], @[ @"displays", NSLocalizedString(@"Rotation", @"") ],
             @[ @"displays", NSLocalizedString(@"Refresh rate", @"") ], @[ @"displays", NSLocalizedString(@"Font smoothing", @"") ],
 #ifdef __linux__
-            @[ @"printers", NSLocalizedString(@"Add a printer", @"") ], @[ @"network", NSLocalizedString(@"Shared Folders", @"") ], @[ @"displays", NSLocalizedString(@"Line up displays", @"") ],
+            @[ @"printers", NSLocalizedString(@"Add a printer", @"") ], @[ @"printers", NSLocalizedString(@"Scan a document", @"") ], @[ @"network", NSLocalizedString(@"Shared Folders", @"") ], @[ @"displays", NSLocalizedString(@"Line up displays", @"") ],
             @[ @"games", NSLocalizedString(@"Fastest response", @"") ], @[ @"games", @"Steam" ],
 #endif
             @[ @"notifications", NSLocalizedString(@"Do Not Disturb", @"") ],

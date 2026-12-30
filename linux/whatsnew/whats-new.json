@@ -1,4 +1,12 @@
 [
+  { "version": 139, "pages": [
+    { "picture": "scanning", "open": "printers",
+      "title": "Scan your documents", "text": "Settings has Printers & Scanners now. Put a page in, click Scan, and save it as a PDF. Scan more pages and they become one document. Nothing to set up.",
+      "title_de": "Dokumente scannen", "text_de": "In Einstellungen gibt es jetzt Drucker & Scanner. Leg eine Seite ein, klick auf Scannen und sichere sie als PDF. Mehrere Seiten werden ein Dokument. Du musst nichts einrichten." },
+    { "picture": "launchpad", "open": "launchpad",
+      "title": "Launchpad keeps up with you", "text": "Icons follow the pointer without lag, on large displays too. Folders hold still when you drop something in. To make room between two icons, rest there for a moment.",
+      "title_de": "Launchpad hält mit", "text_de": "Symbole folgen dem Zeiger ohne Verzögerung, auch auf großen Bildschirmen. Ordner bleiben stehen, wenn du etwas hineinlegst. Um zwischen zwei Symbolen Platz zu machen, bleib kurz dort." }
+  ] },
   { "version": 138, "pages": [
     { "picture": "programs", "open": "launchpad",
       "title": "More programs open", "text": "Some programs closed right after starting on computers with Intel or AMD graphics. That is fixed. Programs that start large now fit the screen, and more of them show their own icon.",

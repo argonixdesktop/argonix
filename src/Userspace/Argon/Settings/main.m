@@ -11,6 +11,10 @@
 #import "SettingsView.h"
 #import "SettingsData.h"
 
+#ifdef __linux__
+BOOL SettingsMayQuit(void);   // ScanWindow.m
+#endif
+
 @interface NSWindow (PDSettingsBlur)
 - (void)_setBackgroundBlurInset:(CGFloat)inset radius:(CGFloat)radius;
 @end
@@ -121,6 +125,12 @@ static NSMenu *addMenu(NSMenu *mainMenu, NSString *title)
     [_view showPane:open];
     PDSetPref(@"org.puredarwin.Settings", @"OpenPane", nil);
 }
+
+#ifdef __linux__
+// pages that were scanned and not saved are asked about
+- (BOOL)windowShouldClose:(id)sender { return SettingsMayQuit(); }
+- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)app { return SettingsMayQuit() ? NSTerminateNow : NSTerminateCancel; }
+#endif
 
 - (void)windowWillClose:(NSNotification *)note
 {

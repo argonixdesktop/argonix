@@ -1461,3 +1461,107 @@
 "Top" = "Oben";
 
 "Left" = "Links";
+
+"Printers & Scanners" = "Drucker & Scanner";
+
+"Scan a document" = "Ein Dokument scannen";
+
+"Scanners" = "Scanner";
+
+"Scan…" = "Scannen …";
+
+"Looking for scanners…" = "Scanner werden gesucht …";
+
+"No scanner found" = "Kein Scanner gefunden";
+
+"Printers Nearby" = "Drucker in der Nähe";
+
+"Switch the printer or scanner on and connect it to the same Wi-Fi, or plug it in." = "Schalte den Drucker oder Scanner ein und verbinde ihn mit demselben WLAN, oder steck ihn an.";
+
+"Rotate" = "Drehen";
+
+"Remove Page" = "Seite entfernen";
+
+"Scan from" = "Scannen von";
+
+"Color" = "Farbe";
+
+"Quality" = "Qualität";
+
+"Paper" = "Papier";
+
+"Scan" = "Scannen";
+
+"Scan %@" = "Scan %@";
+
+"Save as" = "Sichern als";
+
+"PDF document" = "PDF-Dokument";
+
+"Pictures (JPEG)" = "Bilder (JPEG)";
+
+"Save in" = "Sichern in";
+
+"Show in Files" = "In Dateien zeigen";
+
+"Scan Next Page" = "Nächste Seite scannen";
+
+"Page %ld of %ld" = "Seite %ld von %ld";
+
+"Scanning…" = "Wird gescannt …";
+
+"Put a page in the scanner, then click Scan." = "Leg eine Seite in den Scanner und klick auf Scannen.";
+
+"Asking the scanner what it can do…" = "Der Scanner wird gefragt, was er kann …";
+
+"The scanner did not answer. Make sure it is switched on, then close this window and try again." = "Der Scanner hat nicht geantwortet. Sieh nach, ob er eingeschaltet ist, schließ dieses Fenster und versuch es noch einmal.";
+
+"Feeder" = "Einzug";
+
+"Feeder, both sides" = "Einzug, beide Seiten";
+
+"Scanner" = "Scanner";
+
+"Gray" = "Grau";
+
+"Small file" = "Kleine Datei";
+
+"Good" = "Gut";
+
+"Best" = "Am besten";
+
+"US Letter" = "US Letter";
+
+"US Legal" = "US Legal";
+
+"All there is" = "Alles";
+
+"The feeder is empty. Put the pages in, or choose Glass." = "Der Einzug ist leer. Leg die Seiten ein, oder wähl Glas.";
+
+"A page is stuck in the feeder." = "Im Einzug steckt eine Seite fest.";
+
+"The scanner's cover is open." = "Der Deckel des Scanners ist offen.";
+
+"The scanner is busy. Try again in a moment." = "Der Scanner ist beschäftigt. Versuch es gleich noch einmal.";
+
+"The scanner does not let this computer scan. Its own settings may say why." = "Der Scanner lässt diesen Computer nicht scannen. Seine eigenen Einstellungen sagen vielleicht, warum.";
+
+"The scanner stopped answering. Make sure it is switched on, then try again." = "Der Scanner antwortet nicht mehr. Sieh nach, ob er eingeschaltet ist, und versuch es noch einmal.";
+
+"Stopping…" = "Wird angehalten …";
+
+"The scan could not be started." = "Das Scannen konnte nicht gestartet werden.";
+
+"Put in the next page and scan again, or save." = "Leg die nächste Seite ein und scann weiter, oder sichere.";
+
+"Saved in %@ as “%@”." = "In %@ als „%@“ gesichert.";
+
+"It could not be saved. Is there room on the disk?" = "Es konnte nicht gesichert werden. Ist noch Platz auf der Festplatte?";
+
+"Throw away the scanned pages?" = "Die gescannten Seiten wegwerfen?";
+
+"They were not saved." = "Sie wurden nicht gesichert.";
+
+"Keep" = "Behalten";
+
+"Throw Away" = "Wegwerfen";

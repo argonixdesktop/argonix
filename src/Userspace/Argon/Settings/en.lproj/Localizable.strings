@@ -1273,3 +1273,109 @@
 "Top" = "Top";
 
 "Left" = "Left";
+
+"Printers & Scanners" = "Printers & Scanners";
+
+"Scan a document" = "Scan a document";
+
+"Scanners" = "Scanners";
+
+"Scan…" = "Scan…";
+
+"Looking for scanners…" = "Looking for scanners…";
+
+"No scanner found" = "No scanner found";
+
+"Printers Nearby" = "Printers Nearby";
+
+"Switch the printer or scanner on and connect it to the same Wi-Fi, or plug it in." = "Switch the printer or scanner on and connect it to the same Wi-Fi, or plug it in.";
+
+"Rotate" = "Rotate";
+
+"Remove Page" = "Remove Page";
+
+"Scan from" = "Scan from";
+
+"Color" = "Color";
+
+"Quality" = "Quality";
+
+"Paper" = "Paper";
+
+"Scan" = "Scan";
+
+"Scan %@" = "Scan %@";
+
+"Save as" = "Save as";
+
+"PDF document" = "PDF document";
+
+"Pictures (JPEG)" = "Pictures (JPEG)";
+
+"Save in" = "Save in";
+
+"Show in Files" = "Show in Files";
+
+"Stop" = "Stop";
+
+"Scan Next Page" = "Scan Next Page";
+
+"Page %ld of %ld" = "Page %ld of %ld";
+
+"Scanning…" = "Scanning…";
+
+"Put a page in the scanner, then click Scan." = "Put a page in the scanner, then click Scan.";
+
+"Asking the scanner what it can do…" = "Asking the scanner what it can do…";
+
+"The scanner did not answer. Make sure it is switched on, then close this window and try again." = "The scanner did not answer. Make sure it is switched on, then close this window and try again.";
+
+"Feeder" = "Feeder";
+
+"Feeder, both sides" = "Feeder, both sides";
+
+"Scanner" = "Scanner";
+
+"Gray" = "Gray";
+
+"Small file" = "Small file";
+
+"Good" = "Good";
+
+"Best" = "Best";
+
+"US Letter" = "US Letter";
+
+"US Legal" = "US Legal";
+
+"All there is" = "All there is";
+
+"The feeder is empty. Put the pages in, or choose Glass." = "The feeder is empty. Put the pages in, or choose Glass.";
+
+"A page is stuck in the feeder." = "A page is stuck in the feeder.";
+
+"The scanner's cover is open." = "The scanner's cover is open.";
+
+"The scanner is busy. Try again in a moment." = "The scanner is busy. Try again in a moment.";
+
+"The scanner does not let this computer scan. Its own settings may say why." = "The scanner does not let this computer scan. Its own settings may say why.";
+
+"The scanner stopped answering. Make sure it is switched on, then try again." = "The scanner stopped answering. Make sure it is switched on, then try again.";
+
+"Stopping…" = "Stopping…";
+
+"The scan could not be started." = "The scan could not be started.";
+
+"Put in the next page and scan again, or save." = "Put in the next page and scan again, or save.";
+
+"Saved in %@ as “%@”." = "Saved in %@ as “%@”.";
+
+"It could not be saved. Is there room on the disk?" = "It could not be saved. Is there room on the disk?";
+
+"Throw away the scanned pages?" = "Throw away the scanned pages?";
+
+"They were not saved." = "They were not saved.";
+
+"Keep" = "Keep";
+
+"Throw Away" = "Throw Away";

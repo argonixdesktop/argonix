@@ -7,5 +7,6 @@ while ! pgrep -x Dock > /dev/null; do sleep .2; done; sleep 4; touch /out/ready
 seen moved;  want "dragging changes the order" "*Calendar.app*cmake-gui*Calculator.app*"
 seen named;  want "one on another is a folder with a name" "*{*'apps': \[*foot*foot*\], 'name': 'Feet'}*"
 seen out;    want "one was dragged out of it" "*{'apps': \['*foot*.desktop'\], 'name': 'Feet'}*"
+seen fed;    want "a folder waits for what comes to it" "*{'apps': \['*foot*.desktop', *\], 'name': 'Feet'}*"
 seen opened; pgrep -x Calculator > /dev/null && echo "PASS: the program started" || echo "FAIL: the program did not start"
 echo done

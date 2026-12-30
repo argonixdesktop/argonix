@@ -279,7 +279,7 @@ static NSArray *sections(void)
         @[ @[ @"keyboard", NSLocalizedString(@"Keyboard", @""), @"keyboard", @"7c7c82" ],
            @[ @"mouse", NSLocalizedString(@"Mouse & Touchpad", @""), @"mouse", @"7c7c82" ],
 #ifdef __linux__
-           @[ @"printers", NSLocalizedString(@"Printers", @""), @"printer", @"7c7c82" ],
+           @[ @"printers", NSLocalizedString(@"Printers & Scanners", @""), @"printer", @"7c7c82" ],
 #endif
         ],
         @[

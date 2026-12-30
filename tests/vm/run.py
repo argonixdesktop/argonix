@@ -19,7 +19,7 @@ usage: run.py OUTDIR [--iso FILE] [--disk FILE]... [--memory GB] [--cpu NAME] [-
        --vga gives it a plain graphics card with memory the firmware can draw in, as real computers have: for the startup picker
        --vars goes on with the firmware's settings of an earlier run, its OUTDIR/vars.fd, with the start entries made there
        --window shows the VM over the whole screen and leaves it running after the steps. Ctrl+Q puts it away, closing it ends it
-steps:  wait:SECONDS  done:SECONDS (until root.sh says done)  shot:NAME  shot2:NAME (the display on the second GPU)  move:X,Y  click:X,Y  rclick:X,Y  drag:X1,Y1,X2,Y2  down:X,Y  glide:X1,Y1,X2,Y2  up:  key:a+b  type:text  wake: (from sleep)  plug:IMAGE  unplug:IMAGE (a USB drive)  until:FILE (in OUTDIR, made by root.sh)
+steps:  wait:SECONDS  done:SECONDS (until root.sh says done)  shot:NAME  shot2:NAME (the display on the second GPU)  move:X,Y  click:X,Y  rclick:X,Y  drag:X1,Y1,X2,Y2  down:X,Y  glide:X1,Y1,X2,Y2  sweep:X1,Y1,X2,Y2,SECONDS (as a fast mouse)  up:  key:a+b  type:text  wake: (from sleep)  plug:IMAGE  unplug:IMAGE (a USB drive)  until:FILE (in OUTDIR, made by root.sh)
         film:SECONDS (every picture of the screen, tests/vm/film.py tells them apart)
 The guest root is the host's /usr with build/deps on top, read-only, and build/stage at /argon.
 """
@@ -199,6 +199,13 @@ try:
             # from where the pointer is said to be, slowly enough to be seen as a drag
             x1, y1, x2, y2 = map(int, v.split(','))
             for i in range(1, 13): pos(x1 + (x2 - x1) * i // 12, y1 + (y2 - y1) * i // 12)
+        elif op == 'sweep':
+            # X1,Y1,X2,Y2,SECONDS as a fast mouse does it, up to a thousand places a second
+            x1, y1, x2, y2, secs = map(float, v.split(',')); start = time.time(); n = 0
+            while (part := (time.time() - start) / secs) < 1:
+                cmd('input-send-event', events=[{'type': 'abs', 'data': {'axis': a, 'value': int((p + (q - p) * part) * 32767 / (m - 1))}} for a, p, q, m in (('x', x1, x2, size[0]), ('y', y1, y2, size[1]))]); n += 1
+                time.sleep(max(0, start + n * .001 - time.time()))
+            print(f'sweep: {n} places in {secs} s')
         elif op == 'key': keys(v.split('+'))
         elif op in ('hold', 'release'): ev({'type': 'key', 'data': {'down': op == 'hold', 'key': {'type': 'qcode', 'data': v}}})
         elif op == 'plug':
