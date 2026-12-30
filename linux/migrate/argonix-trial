@@ -26,7 +26,9 @@ note() {
     f=$other/grub/grubenv
     if [ "$(stat -c %s "$f")" = 1024 ] && [ "$(head -1 "$f")" = '# GRUB Environment Block' ]; then
         text=$(grep -v '^#*$' "$f" | grep -vE '^(next_entry=|#)'; [ -z "$1" ] || echo "next_entry=$1")
-        text=$(printf '# GRUB Environment Block\n%s\n_' "$text"); text=${text%_}
+        # no empty line: GRUB reads no further than that
+        [ -z "$text" ] || text+=$'\n'
+        text=$'# GRUB Environment Block\n'$text
         if [ ${#text} -lt 1024 ]; then
             { printf '%s' "$text"; head -c $((1024 - ${#text})) /dev/zero | tr '\0' '#'; } > "$run/grubenv" &&
                 [ "$(stat -c %s "$run/grubenv")" = 1024 ] && dd if="$run/grubenv" of="$f" conv=notrunc,fsync status=none && r=0
