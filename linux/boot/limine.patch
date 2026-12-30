@@ -1,41 +1,50 @@
---- a/common/menu.c
-+++ b/common/menu.c
-@@ -1677,6 +1677,10 @@
-     FOR_TERM(TERM->scroll_enabled = true);
- }
+--- a/common/drivers/disk.s2.c	2026-12-16 02:51:00.000000000 -0600
++++ b/common/drivers/disk.s2.c	2026-12-30 01:30:19.767265914 -0600
+@@ -363,9 +363,39 @@
+ int disk_read_sectors(struct volume *volume, void *buf, uint64_t block, size_t count) {
+     efi_status status;
  
-+#if defined(UEFI)
-+#include "picker.inc"
-+#endif
-+
- noreturn void _menu(bool first_run) {
-     size_t data_size = (uintptr_t)data_end - (uintptr_t)data_begin;
- #if defined(BIOS)
-@@ -2092,6 +2096,22 @@
-             goto autoboot;
-         }
-     }
-+
-+#if defined(UEFI)
-+    // Argonix: the picker with icons. It is left for the text menu with T, or when it cannot be drawn
-+    {
-+        bool drawn;
-+        struct menu_entry *picked = max_entries == 0 ? NULL : picker(selected_menu_entry, timeout_ms, skip_timeout, &drawn);
-+        if (picked != NULL) {
-+            selected_menu_entry = picked;
-+            quiet = true;
-+            goto autoboot;
+-    status = volume->block_io->read_blocks(volume->block_io,
+-                               volume->block_io->media->media_id,
+-                               block, count * volume->sector_size, buf);
++    // Argonix: one hiccup of a disk or stick is no reason not to start, so it is asked again after 20, 100 and 500 ms.
++    // Some firmware waits seconds for a stick, gives up and says all is well without having touched the buffer. It is
++    // emptied first, and what took long, or is still empty, only counts once it came again quickly
++    size_t size = count * volume->sector_size, errors = 0, doubts = 0;
++    for (;;) {
++        memset(buf, 0, size);
++        uint64_t start = rdtsc_usec();
++        status = volume->block_io->read_blocks(volume->block_io,
++                                   volume->block_io->media->media_id,
++                                   block, size, buf);
++        bool slow = rdtsc_usec() - start > 1000000;
++        if (status != EFI_SUCCESS) {
++            // a stick may say for a moment that it has no medium. Only a wrong question stays wrong
++            if (status == EFI_INVALID_PARAMETER || errors == 3) {
++                break;
++            }
++            gBS->stall(errors == 0 ? 20000 : errors == 1 ? 100000 : 500000);
++            errors++;
++            continue;
 +        }
-+        if (max_entries != 0 && drawn) {
-+            skip_timeout = true;
++        bool empty = true;
++        for (size_t i = 0; empty && i < size; i++) {
++            empty = ((uint8_t *)buf)[i] == 0;
++        }
++        if (!slow && (!empty || doubts > 0)) {
++            break;
++        }
++        if (++doubts == 6) {
++            // slow it may be, but zeros after that long are none of the disk's
++            status = slow && empty ? EFI_DEVICE_ERROR : EFI_SUCCESS;
++            break;
 +        }
 +    }
-+#endif
  
-     // Without autoboot, a hidden menu would pass for a hang.
-     if (skip_timeout) {
---- a/common/entry.s3.c
-+++ b/common/entry.s3.c
+     switch (status) {
+         case EFI_SUCCESS: return DISK_SUCCESS;
+--- a/common/entry.s3.c	2026-12-16 02:51:00.000000000 -0600
++++ b/common/entry.s3.c	2026-12-30 01:27:38.203241180 -0600
 @@ -70,7 +70,8 @@
          uint8_t secure_boot = 0;
          size_t sb_size = sizeof(secure_boot);
@@ -46,30 +55,8 @@
              uint8_t setup_mode = 0;
              size_t sm_size = sizeof(setup_mode);
              efi_status sm_status = gRT->get_variable(L"SetupMode", &global_variable, NULL, &sm_size, &setup_mode);
---- a/common/drivers/disk.s2.c
-+++ b/common/drivers/disk.s2.c
-@@ -363,9 +363,16 @@
- int disk_read_sectors(struct volume *volume, void *buf, uint64_t block, size_t count) {
-     efi_status status;
- 
--    status = volume->block_io->read_blocks(volume->block_io,
--                               volume->block_io->media->media_id,
--                               block, count * volume->sector_size, buf);
-+    // Argonix: one hiccup of a disk or stick is no reason not to start, so it is asked again after 20, 100 and 500 ms
-+    for (size_t wait = 20000; ; wait *= 5) {
-+        status = volume->block_io->read_blocks(volume->block_io,
-+                                   volume->block_io->media->media_id,
-+                                   block, count * volume->sector_size, buf);
-+        if ((status != EFI_DEVICE_ERROR && status != EFI_TIMEOUT && status != EFI_MEDIA_CHANGED) || wait > 500000) {
-+            break;
-+        }
-+        gBS->stall(wait);
-+    }
- 
-     switch (status) {
-         case EFI_SUCCESS: return DISK_SUCCESS;
---- a/common/lib/config.c
-+++ b/common/lib/config.c
+--- a/common/lib/config.c	2026-12-16 02:51:00.000000000 -0600
++++ b/common/lib/config.c	2026-12-30 01:27:38.203651372 -0600
 @@ -140,6 +140,17 @@
  }
  #endif
@@ -106,3 +93,60 @@
      ) {
          goto opened;
      }
+--- a/common/lib/uri.c	2026-12-16 02:51:00.000000000 -0600
++++ b/common/lib/uri.c	2026-12-30 01:27:38.203861314 -0600
+@@ -270,7 +270,17 @@
+     if (volume == NULL)
+         return NULL;
+ 
+-    return fopen(volume, path);
++    struct file_handle *ret = fopen(volume, path);
++
++    // Argonix: the live image holds its kernel twice, on its FAT partition and in the ISO itself, either will do
++    const char *live = path[0] == '/' ? path + 1 : path;
++    for (size_t i = 0; ret == NULL && s_part[0] == '\0' && strncmp(live, "argonix/boot/", 13) == 0 && i < volume_index_i; i++) {
++        if (volume_index[i] != volume && volume_index[i]->index == volume->index && volume_index[i]->is_optical == volume->is_optical) {
++            ret = fopen(volume_index[i], path);
++        }
++    }
++
++    return ret;
+ }
+ 
+ // Release a range of memory previously reserved with memmap_alloc_range.
+--- a/common/menu.c	2026-12-16 02:51:00.000000000 -0600
++++ b/common/menu.c	2026-12-30 01:27:38.202716636 -0600
+@@ -1677,6 +1677,10 @@
+     FOR_TERM(TERM->scroll_enabled = true);
+ }
+ 
++#if defined(UEFI)
++#include "picker.inc"
++#endif
++
+ noreturn void _menu(bool first_run) {
+     size_t data_size = (uintptr_t)data_end - (uintptr_t)data_begin;
+ #if defined(BIOS)
+@@ -2093,6 +2097,22 @@
+         }
+     }
+ 
++#if defined(UEFI)
++    // Argonix: the picker with icons. It is left for the text menu with T, or when it cannot be drawn
++    {
++        bool drawn;
++        struct menu_entry *picked = max_entries == 0 ? NULL : picker(selected_menu_entry, timeout_ms, skip_timeout, &drawn);
++        if (picked != NULL) {
++            selected_menu_entry = picked;
++            quiet = true;
++            goto autoboot;
++        }
++        if (max_entries != 0 && drawn) {
++            skip_timeout = true;
++        }
++    }
++#endif
++
+     // Without autoboot, a hidden menu would pass for a hang.
+     if (skip_timeout) {
+         quiet = false;
