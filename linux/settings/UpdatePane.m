@@ -268,6 +268,9 @@ static NSString *updateRevision(NSString *version)
 - (CGFloat)drawUpdateAt:(CGFloat)y
 {
     y = [self drawUpdateStateAt:y] + 6;
+    y = [self card:@[ [self buttonRow:NSLocalizedString(@"What's New", @"") note:[NSString stringWithFormat:NSLocalizedString(@"See what %@ brought", @""), PDSystemVersion()] action:^{
+        [[NSWorkspace sharedWorkspace] launchApplication:@"/System/Library/CoreServices/WhatsNew.app"];
+    }] ] at:y] + 6;
     y = [self title:NSLocalizedString(@"Web Browsers", @"") at:y];
     if (_message != nil)
         y = [self lead:_message at:y];

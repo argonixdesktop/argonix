@@ -47,6 +47,8 @@ for s in "$u"/Settings/Resources/symbolic/*.svg; do
 done
 r -w 256 -h 256 "$u/Settings/Resources/colour/settings.svg" -o "$d/AppIcon.png"
 r -w 256 -h 256 "$u/Screenshot/Resources/screenshot.svg" -o "$(res "$out/Applications/Utilities/Screenshot")/AppIcon.png"
+cp "$top/linux/whatsnew/whats-new.json" "$out/System/Library/CoreServices/WhatsNew.app/Contents/Resources/"; cp "$top"/linux/whatsnew/pictures/*.png "$out/System/Library/CoreServices/WhatsNew.app/Contents/Resources/"
+rsvg-convert -f pdf -o "$out/Applications/Settings.app/Contents/Resources/testpage.pdf" "$top/linux/print/testpage.svg"
 for a in TextEditor ImageViewer Disks Logs; do
     d=$tmp/app-$a; mkdir "$d"; r -w 256 -h 256 "$u/$a/Resources/${a,,}.svg" -o "$d/AppIcon.png"
     for s in "$u/$a"/Resources/*.svg; do b=$(basename "$s" .svg); r -w 128 -h 128 "$s" -o "$d/$b.png"; r -w 32 -h 32 "$s" -o "$d/$b-small.png"; done
@@ -151,7 +153,7 @@ sed "s|@argonRoot@|\$(cd \"\$(dirname \"\$(readlink -f \"\$0\")\")/..\" \&\& pwd
 sed "s|@argonRoot@|\"\$(cd \"\$(dirname \"\$(readlink -f \"\$0\")\")/..\" \&\& pwd)\"|" "$src/linux/login/argon-login" > "$out/bin/argon-login"; chmod 755 "$out/bin/argon-login"
 install -m755 "$src/linux/login/argon-display-wait" "$out/bin/"
 rm -f "$out"/bin/argonix-*.py   # some of an earlier build are Rust programs now
-install -m755 "$top"/build/rust/release/argonix-{archive,assistant,bridge,disk,disks,history,mail-notify,maild,mailview,share,update} "$out/bin/"
+install -m755 "$top"/build/rust/release/argonix-{archive,assistant,bridge,disk,disks,history,mail-notify,maild,mailview,printers,share,sharing,update} "$out/bin/"
 # the same libraries for newer processors, configure.py. All or none: one that is missing would come from the other set
 fast=$out/lib/glibc-hwcaps/x86-64-v3; rm -rf "$out/lib/glibc-hwcaps"; mkdir -p "$fast"
 for f in "$out"/lib/lib*.so*; do f=$(basename "$f"); [ $f = libobjc.so ] || install -m755 "$top/build/v3/stage/lib/$f" "$fast/"; done

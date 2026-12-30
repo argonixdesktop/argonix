@@ -117,16 +117,36 @@ static NSString *nowStamp(void)
 }
 
 // warnings and errors by the words PureDarwin's daemons and the kernel use for them
+// a word starts with W: "failed", "TypeError" and "NSError" do, but neither "default" with "fault" nor the package "libgpg-error" with "error"
+static BOOL hasWord(NSString *msg, NSString *w)
+{
+    NSUInteger n = [msg length];
+    NSRange r = NSMakeRange(0, n);
+
+    while ((r = [msg rangeOfString:w options:NSCaseInsensitiveSearch range:r]).location != NSNotFound) {
+        unichar first = [msg characterAtIndex:r.location], before = r.location > 0 ? [msg characterAtIndex:r.location - 1] : ' ';
+        unichar after = NSMaxRange(r) < n ? [msg characterAtIndex:NSMaxRange(r)] : ' ';
+        BOOL small = before >= 'a' && before <= 'z', big = before >= 'A' && before <= 'Z', digit = before >= '0' && before <= '9';
+        BOOL starts = !small && !big && !digit && before != '-' && before != '_';
+
+        // the last capital of several starts the next word, as in NSError
+        if (big && first >= 'A' && first <= 'Z')
+            starts = [msg characterAtIndex:r.location + 1] >= 'a';
+        if ((starts || (small && first >= 'A' && first <= 'Z')) && !(after >= '0' && after <= '9'))
+            return YES;
+        r = NSMakeRange(NSMaxRange(r), n - NSMaxRange(r));
+    }
+    return NO;
+}
+
 static int levelOf(NSString *msg)
 {
-    NSString *l = [msg lowercaseString];
-
-    for (NSString *w in @[ @"error", @"fail", @"panic", @"sigbus", @"sigsegv", @"fault", @"denied", @"cannot", @"can't" ]) {
-        if ([l rangeOfString:w].location != NSNotFound)
+    for (NSString *w in @[ @"error", @"fail", @"panic", @"sigbus", @"sigsegv", @"segfault", @"fault", @"denied", @"cannot", @"can't" ]) {
+        if (hasWord(msg, w))
             return LevelError;
     }
     for (NSString *w in @[ @"warn", @"timed out", @"timeout", @"busy services", @"retry", @"deprecated" ]) {
-        if ([l rangeOfString:w].location != NSNotFound)
+        if (hasWord(msg, w))
             return LevelWarn;
     }
     return LevelInfo;

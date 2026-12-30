@@ -127,7 +127,8 @@ static NSDictionary *program(NSDictionary *entry, NSString *ident, NSString *fil
               @"demanding": @(yes(entry, @"PrefersNonDefaultGPU") || yes(entry, @"X-KDE-RunOnDiscreteGpu") ||
                               [[entry[@"Categories"] componentsSeparatedByString:@";"] containsObject:@"Game"]),
               // kept in the list for its windows' icons, but not offered to open
-              @"shown": @(!yes(entry, @"NoDisplay") && ([only length] == 0 || [[only componentsSeparatedByString:@";"] containsObject:@"Argonix"])) };
+              // CUPS brings its web page as a program, Settings > Printers is there instead
+              @"shown": @(![ident isEqualToString:@"cups"] && !yes(entry, @"NoDisplay") && ([only length] == 0 || [[only componentsSeparatedByString:@";"] containsObject:@"Argonix"])) };
 }
 
 static NSArray *readApps(void)

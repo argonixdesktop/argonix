@@ -1,0 +1,24 @@
+[
+  { "version": 137, "pages": [
+    { "picture": "launchpad", "open": "launchpad",
+      "title": "Launchpad, arranged your way", "text": "Drag programs to where you want them. Drop one on another to make a folder, and click a folder to open it. Right-click for more. Press Esc to leave.",
+      "title_de": "Launchpad, wie du es willst", "text_de": "Zieh Programme dahin, wo du sie haben willst. Leg eins auf ein anderes, und es wird ein Ordner. Ein Klick öffnet ihn. Rechtsklick zeigt mehr, Esc schließt." },
+    { "picture": "printers", "open": "printers",
+      "title": "Printing is built in", "text": "Settings finds the printers around you. Click Add once, and you can print from every program, or right-click a file and choose Print.",
+      "title_de": "Drucken ist eingebaut", "text_de": "Einstellungen findet die Drucker in deiner Nähe. Einmal Hinzufügen klicken, dann druckst du aus jedem Programm, oder mit Rechtsklick auf eine Datei." },
+    { "picture": "sharing", "open": "files",
+      "title": "Share a folder on your network", "text": "Right-click a folder in Files and choose Share on Network. You decide who can open it, and whether they can change what is in it.",
+      "title_de": "Einen Ordner im Netzwerk teilen", "text_de": "Rechtsklick auf einen Ordner in Dateien, dann Im Netzwerk teilen. Du bestimmst, wer ihn öffnen und ob jemand etwas ändern darf." },
+    { "picture": "displays", "open": "displays",
+      "title": "Displays that line up", "text": "Line up two displays at the top, center or bottom with one click, or drag them until the red line shows they are centered.",
+      "title_de": "Bildschirme auf einer Höhe", "text_de": "Richte zwei Bildschirme mit einem Klick oben, mittig oder unten aus, oder zieh sie, bis die rote Linie die Mitte zeigt." },
+    { "picture": "logs", "open": "logs",
+      "title": "Fixed in this update", "text": "Logs shows real errors only. Sound no longer stops when a program changes how it records. The time zone is found on the first try after starting.",
+      "title_de": "Behoben in diesem Update", "text_de": "Protokolle zeigt nur noch echte Fehler. Der Ton bricht nicht mehr ab, wenn ein Programm die Aufnahme ändert. Die Zeitzone wird nach dem Start sofort gefunden." }
+  ] },
+  { "version": 136, "pages": [
+    { "picture": "history", "open": "snapshots",
+      "title": "Get back an earlier version", "text": "Argonix keeps earlier versions of your files. Right-click a file in Files and choose Earlier Versions. Settings decides how often and how long.",
+      "title_de": "Zurück zu einer früheren Version", "text_de": "Argonix bewahrt frühere Versionen deiner Dateien auf. Rechtsklick auf eine Datei, dann Frühere Versionen. In Einstellungen bestimmst du, wie oft und wie lange." }
+  ] }
+]

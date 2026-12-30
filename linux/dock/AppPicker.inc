@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
-// Launchpad: every program of the Applications folder over the whole display, in pages, typing finds one of them.
+// Launchpad: every program of the Applications folder over the whole display, in pages, typing finds one of them. They are
+// arranged by dragging, one dropped on another makes a folder. What was never arranged stands behind, by the alphabet.
 // The tile is no program, this stands where its path would
 #define ApplicationsTile @"argonix:applications"
 
@@ -7,22 +8,45 @@
 - (void)openApplication:(NSString *)path;
 - (BOOL)isInDock:(NSString *)path;
 - (void)keepApplication:(NSString *)path;
+// the Dock leaves while Launchpad is open and comes back after it
+- (void)launchpadOpened:(BOOL)open;
 @end
 
 // tells the menu bar, which goes away meanwhile. It has our pid, to come back if we do not
 #define LaunchpadChanged @"org.argonix.launchpad"
 enum { PadField = 250 };
+// Order is a list of paths, and of { name, apps } for a folder
+#define PadPrefs CFSTR("org.argonix.Launchpad")
+#define PadDwell .28        // seconds over an icon until it takes the dragged one into a folder
+#define PadTurn .6          // at the side of the display until the page turns, and outside an open folder until it closes
+#define PadShift .22        // icons on the way to their new places
 
 @interface AppPicker : NSView {
     NSPanel *_panel;
     NSTextField *_field;
     // name, path, words and icon (a name or a file) of each, and those that match what was typed
     NSArray *_all, *_shown;
+    // the same programs as they are arranged, folders among them, and the folder that is open. A folder has "apps", and a "path" of its own
+    NSMutableArray *_order;
+    NSMutableDictionary *_folder;
+    NSInteger _folderPage;
+    NSTextField *_title;
+    NSRect _grownFrom;
+    CGFloat _grown;
+    NSTimeInterval _grew;
+    // the one being dragged, which is in its list where it would land, and the one that would take it into a folder
+    NSDictionary *_drag, *_into, *_over;
+    NSPoint _dragAt, _dragGrab;
+    NSTimeInterval _overSince, _sideSince;
+    NSTimer *_hold;
+    // how far from its place each one still is
+    NSMutableDictionary *_shift;
+    NSTimeInterval _shifted;
     NSMutableDictionary *_icons;
     id<AppPickerOwner> _owner;
     NSInteger _picked, _down, _columns, _rows, _page;
     // the page on the display, on its way to _page, and where it set off
-    CGFloat _at, _from, _scrolled, _alpha, _alphaFrom, _dockTop;
+    CGFloat _at, _from, _scrolled, _alpha, _alphaFrom;
     NSTimeInterval _slid, _faded, _flipped;
     NSPoint _pressed;
     BOOL _open;
@@ -32,7 +56,7 @@ enum { PadField = 250 };
     NSImage *_wall;
     NSString *_wallKey;
 }
-- (void)toggleAbove:(CGFloat)top owner:(id<AppPickerOwner>)owner;
+- (void)toggleFor:(id<AppPickerOwner>)owner;
 - (void)close;
 - (BOOL)isOpen;
 // ahead of time, so the first opening has everything
@@ -160,9 +184,12 @@ static NSInteger pickScore(NSDictionary *app, NSString *query)
 {
     if (!_open)
         return;
+    [self endDrag:NO];
+    [self endTitle];
     _open = NO;
     _down = -1;
     [self tellMenuBar];
+    [_owner launchpadOpened:NO];
     if ([self still]) {
         [_timer invalidate];
         _timer = nil;
@@ -199,7 +226,20 @@ static NSInteger pickScore(NSDictionary *app, NSString *query)
         _at = s >= 1 ? _page : _page + (_from - _page) * rest;
         [self setNeedsDisplay:YES];
     }
-    if (_alpha == goal && _at == _page) {
+    if (_shift != nil) {
+        [self setNeedsDisplay:YES];
+        if (now - _shifted >= PadShift) {
+            [_shift release];
+            _shift = nil;
+        }
+    }
+    if (_folder != nil && _grown < 1) {
+        CGFloat g = MIN(1, (now - _grew) / .18);
+
+        _grown = 1 - (1 - g) * (1 - g);
+        [self setNeedsDisplayInRect:NSInsetRect(NSUnionRect([self folderBox], _grownFrom), -30, -30)];
+    }
+    if (_alpha == goal && _at == _page && _shift == nil && (_folder == nil || _grown >= 1)) {
         [_timer invalidate];
         _timer = nil;
         if (!_open)
@@ -207,11 +247,248 @@ static NSInteger pickScore(NSDictionary *app, NSString *query)
     }
 }
 
+#pragma mark the arrangement
+
+- (BOOL)isFolder:(NSDictionary *)one { return one[@"apps"] != nil; }
+
+static NSMutableDictionary *padFolder(NSString *name, NSArray *apps)
+{
+    static unsigned made;
+
+    // only while the Dock runs, what is kept is the list
+    return [NSMutableDictionary dictionaryWithDictionary:@{ @"name": name, @"path": [NSString stringWithFormat:@"argonix:folder:%u", ++made], @"apps": [NSMutableArray arrayWithArray:apps] }];
+}
+
+// what was kept, without what is gone, and the new ones behind it
+- (void)arrange
+{
+    NSMutableDictionary *left = [NSMutableDictionary dictionary];
+    NSArray *kept = [(id)CFPreferencesCopyAppValue(CFSTR("Order"), PadPrefs) autorelease];
+    NSMutableArray *order = [NSMutableArray array];
+
+    for (NSDictionary *app in _all)
+        left[app[@"path"]] = app;
+    for (id one in [kept isKindOfClass:[NSArray class]] ? kept : @[]) {
+        if ([one isKindOfClass:[NSString class]] && left[one] != nil) {
+            [order addObject:left[one]];
+            [left removeObjectForKey:one];
+        } else if ([one isKindOfClass:[NSDictionary class]] && [one[@"name"] isKindOfClass:[NSString class]] && [one[@"apps"] isKindOfClass:[NSArray class]]) {
+            NSMutableArray *apps = [NSMutableArray array];
+
+            for (NSString *path in one[@"apps"])
+                if ([path isKindOfClass:[NSString class]] && left[path] != nil) {
+                    [apps addObject:left[path]];
+                    [left removeObjectForKey:path];
+                }
+            [order addObject:padFolder(one[@"name"], apps)];
+        }
+    }
+    for (NSDictionary *app in _all)
+        if (left[app[@"path"]] != nil)
+            [order addObject:app];
+    [_order release];
+    _order = [order retain];
+}
+
+- (void)keepOrder
+{
+    NSMutableArray *kept = [NSMutableArray array];
+
+    for (NSDictionary *one in _order)
+        [kept addObject:[self isFolder:one] ? @{ @"name": one[@"name"], @"apps": [one[@"apps"] valueForKey:@"path"] } : one[@"path"]];
+    CFPreferencesSetAppValue(CFSTR("Order"), (CFArrayRef)kept, PadPrefs);
+    CFPreferencesAppSynchronize(PadPrefs);
+}
+
+- (BOOL)searching { return [[[_field stringValue] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]] length] > 0; }
+
+// what the pointer and the arrow keys are for: the open folder, or what is shown behind it
+- (NSArray *)front { return _folder != nil ? _folder[@"apps"] : _shown; }
+
+// runs CHANGE, after which every icon that has another place glides there
+- (void)gliding:(void (^)(void))change
+{
+    NSMutableDictionary *was = [NSMutableDictionary dictionary], *shift = [NSMutableDictionary dictionary];
+    NSArray *front = [self front];
+
+    for (NSUInteger i = 0; i < [front count]; i++)
+        was[front[i][@"path"]] = [NSValue valueWithPoint:[self placeOf:i]];
+    change();
+    front = [self front];
+    for (NSUInteger i = 0; i < [front count]; i++) {
+        NSValue *old = was[front[i][@"path"]];
+        NSPoint now = [self cell:i].origin;
+
+        if (old != nil && !NSEqualPoints([old pointValue], now))
+            shift[front[i][@"path"]] = [NSValue valueWithPoint:NSMakePoint([old pointValue].x - now.x, [old pointValue].y - now.y)];
+    }
+    if (![self still]) {
+        [_shift release];
+        _shift = [shift retain];
+        _shifted = [[NSProcessInfo processInfo] systemUptime];
+        [self run];
+    }
+    [self setNeedsDisplay:YES];
+}
+
+// where the cell is drawn right now, on its way too
+- (NSPoint)placeOf:(NSInteger)i
+{
+    NSPoint at = [self cell:i].origin;
+    NSValue *shift = _shift[[self front][i][@"path"]];
+
+    if (shift != nil) {
+        CGFloat rest = 1 - MIN(1, ([[NSProcessInfo processInfo] systemUptime] - _shifted) / PadShift);
+
+        rest = rest * rest;
+        at.x += round([shift pointValue].x * rest);
+        at.y += round([shift pointValue].y * rest);
+    }
+    return at;
+}
+
 - (NSInteger)pageSize { return _columns * _rows; }
 - (NSInteger)pages { return MAX(1, ((NSInteger)[_shown count] + [self pageSize] - 1) / [self pageSize]); }
 
+#pragma mark an open folder
+
+- (NSInteger)folderColumns { return MIN(MAX(3, MIN((NSInteger)[_folder[@"apps"] count], 5)), _columns); }
+- (NSInteger)folderRows
+{
+    NSInteger most = MAX(2, MIN(3, _rows)), needed = ((NSInteger)[_folder[@"apps"] count] + [self folderColumns] - 1) / [self folderColumns];
+
+    return MAX(1, MIN(most, needed));
+}
+- (NSInteger)folderPages { NSInteger size = [self folderColumns] * [self folderRows]; return MAX(1, ((NSInteger)[_folder[@"apps"] count] + size - 1) / size); }
+
+- (NSRect)folderBox
+{
+    NSRect b = [self bounds], grid = [self grid];
+    CGFloat w = round(NSWidth(grid) / _columns * [self folderColumns] + 40), h = round(NSHeight(grid) / _rows * [self folderRows] + 86 + ([self folderPages] > 1 ? 24 : 0));
+
+    return NSMakeRect(round((NSWidth(b) - w) / 2), round(MAX(NSMinY(grid) - 20, NSMidY(grid) - h / 2)), w, h);
+}
+
+- (NSRect)folderTitle { NSRect box = [self folderBox]; return NSMakeRect(NSMinX(box) + 30, NSMinY(box) + 16, NSWidth(box) - 60, 34); }
+
+- (void)openFolder:(NSMutableDictionary *)folder
+{
+    NSInteger i = [_shown indexOfObjectIdenticalTo:folder];
+
+    if (_folder != nil || i == NSNotFound)
+        return;
+    _grownFrom = NSInsetRect([self iconIn:[self cell:i].origin], 6, 6);
+    _folder = [folder retain];
+    _folderPage = 0;
+    _picked = -1;
+    _down = -1;
+    _grew = [[NSProcessInfo processInfo] systemUptime];
+    _grown = [self still] ? 1 : 0;
+    [_shift release];
+    _shift = nil;
+    if (_grown < 1)
+        [self run];
+    [self setNeedsDisplay:YES];
+}
+
+- (void)closeFolder
+{
+    if (_folder == nil)
+        return;
+    [self endTitle];
+    // changed under its picture
+    [_icons removeObjectForKey:_folder[@"path"]];
+    [_folder release];
+    _folder = nil;
+    _picked = -1;
+    _down = -1;
+    [_shift release];
+    _shift = nil;
+    [self setNeedsDisplay:YES];
+}
+
+- (void)editTitle
+{
+    if (_folder == nil || ![_title isHidden])
+        return;
+    NSRect r = [self folderTitle];
+
+    _grown = 1;
+    [_title setFrame:NSInsetRect(r, 10, 4)];
+    [_title setStringValue:_folder[@"name"]];
+    [_title setHidden:NO];
+    [_panel makeFirstResponder:_title];
+    [_title selectText:nil];
+    NSText *editor = [_title currentEditor];
+    if ([editor isKindOfClass:[NSTextView class]])
+        [(NSTextView *)editor setInsertionPointColor:[NSColor whiteColor]];
+    [self setNeedsDisplay:YES];
+}
+
+// an empty name keeps the one there was
+- (void)endTitle
+{
+    if (_title == nil || [_title isHidden])
+        return;
+    NSString *name = [[_title stringValue] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+
+    [_title setHidden:YES];
+    if (_folder != nil && [name length] > 0 && ![name isEqualToString:_folder[@"name"]]) {
+        _folder[@"name"] = [[name copy] autorelease];
+        [self keepOrder];
+    }
+    [_panel makeFirstResponder:_field];
+    [self setNeedsDisplay:YES];
+}
+
+// the first nine of it, small, on a plate of glass
+- (NSImage *)folderPicture:(NSDictionary *)folder
+{
+    NSImage *image = [[[NSImage alloc] initWithSize:NSMakeSize(256, 256)] autorelease];
+    NSArray *apps = folder[@"apps"];
+
+    [image lockFocus];
+    [[NSGraphicsContext currentContext] setImageInterpolation:NSImageInterpolationHigh];
+    NSBezierPath *plate = [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(14, 14, 228, 228) xRadius:54 yRadius:54];
+    [[NSColor colorWithCalibratedWhite:1 alpha:.24] setFill];
+    [plate fill];
+    for (NSUInteger i = 0; i < MIN([apps count], (NSUInteger)9); i++) {
+        NSRect r = NSMakeRect(36 + (i % 3) * 64, 164 - (CGFloat)(i / 3) * 64, 56, 56);
+
+        [_icons[apps[i][@"path"]] drawInRect:r fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:1];
+    }
+    [image unlockFocus];
+    return image;
+}
+
+- (NSImage *)pictureOf:(NSDictionary *)one
+{
+    NSImage *image = _icons[one[@"path"]];
+
+    if (image == nil && [self isFolder:one]) {
+        image = [self folderPicture:one];
+        _icons[one[@"path"]] = image;
+    }
+    return image;
+}
+
+- (void)forgetFolderPictures
+{
+    for (NSDictionary *one in _order)
+        if ([self isFolder:one])
+            [_icons removeObjectForKey:one[@"path"]];
+}
+
 - (void)turnTo:(NSInteger)page
 {
+    if (_folder != nil) {
+        page = MAX(0, MIN([self folderPages] - 1, page));
+        if (page != _folderPage) {
+            _folderPage = page;
+            [self setNeedsDisplay:YES];
+        }
+        return;
+    }
     page = MAX(0, MIN([self pages] - 1, page));
     if (page == _page)
         return;
@@ -241,6 +518,16 @@ static NSInteger pickScore(NSDictionary *app, NSString *query)
     [[_field cell] setPlaceholderAttributedString:[[[NSAttributedString alloc] initWithString:NSLocalizedString(@"Search", @"")
         attributes:@{ NSFontAttributeName: [NSFont systemFontOfSize:14], NSForegroundColorAttributeName: [NSColor colorWithCalibratedWhite:1 alpha:.6] }] autorelease]];
     [self addSubview:_field];
+    _title = [[NSTextField alloc] initWithFrame:NSZeroRect];
+    [_title setBordered:NO];
+    [_title setBezeled:NO];
+    [_title setDrawsBackground:NO];
+    [_title setAlignment:NSCenterTextAlignment];
+    [_title setFont:[NSFont systemFontOfSize:20]];
+    [_title setTextColor:[NSColor whiteColor]];
+    [_title setDelegate:(id)self];
+    [_title setHidden:YES];
+    [self addSubview:_title];
 }
 
 - (void)prepareWithPicture:(NSImage *)picture color:(NSColor *)color key:(NSString *)key
@@ -251,6 +538,7 @@ static NSInteger pickScore(NSDictionary *app, NSString *query)
         [self makePanel];
     if (_all == nil) {
         _all = [[self applications] retain];
+        [self arrange];
         [self loadIcons];
     }
     key = [key stringByAppendingFormat:@"|%.0fx%.0f", size.width, size.height];
@@ -279,7 +567,7 @@ static NSInteger pickScore(NSDictionary *app, NSString *query)
     [_wall addRepresentation:rep];
 }
 
-- (void)toggleAbove:(CGFloat)top owner:(id<AppPickerOwner>)owner
+- (void)toggleFor:(id<AppPickerOwner>)owner
 {
     if (_open) {
         [self close];
@@ -290,11 +578,12 @@ static NSInteger pickScore(NSDictionary *app, NSString *query)
     _owner = owner;
     [_all release];
     _all = [[self applications] retain];
+    [self closeFolder];
+    [self arrange];
 
     NSRect screen = [[NSScreen mainScreen] frame];
     _columns = NSWidth(screen) >= NSHeight(screen) ? 7 : 5;
     _rows = NSWidth(screen) >= NSHeight(screen) ? 5 : 7;
-    _dockTop = top - NSMinY(screen);
     [_panel setFrame:screen display:NO];
     [self setFrame:NSMakeRect(0, 0, NSWidth(screen), NSHeight(screen))];
     [_field setStringValue:@""];
@@ -303,8 +592,10 @@ static NSInteger pickScore(NSDictionary *app, NSString *query)
     _down = -1;
     _open = YES;
     _opened++;
+    _page = 0;
     [self find];
     [self tellMenuBar];
+    [owner launchpadOpened:YES];
 
     BOOL visible = [_panel isVisible];
     if (!visible)
@@ -344,8 +635,10 @@ static NSInteger pickScore(NSDictionary *app, NSString *query)
                         image = app[@"icon"] != nil ? pickTile(app[@"name"]) : [[NSWorkspace sharedWorkspace] iconForFile:app[@"path"]];
                     if (image != nil)
                         _icons[app[@"path"]] = image;
-                    if (turn == _opened)
+                    if (turn == _opened) {
+                        [self forgetFolderPictures];
                         [self setNeedsDisplay:YES];
+                    }
                 });
             }
         }
@@ -357,9 +650,15 @@ static NSInteger pickScore(NSDictionary *app, NSString *query)
     NSString *query = [[_field stringValue] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
     NSMutableArray *hits = [NSMutableArray array];
 
-    if ([query length] == 0)
-        [hits setArray:_all];
-    else {
+    if ([query length] == 0) {
+        [_shown release];
+        _shown = [_order retain];
+        _picked = -1;
+        _page = MIN(_page, [self pages] - 1);
+        _at = _page;
+        [self setNeedsDisplay:YES];
+        return;
+    } else {
         // equal ones stay in the order of the alphabet
         for (NSInteger score = 4; score > 0; score--)
             for (NSDictionary *app in _all)
@@ -379,7 +678,7 @@ static NSInteger pickScore(NSDictionary *app, NSString *query)
 {
     CGFloat w = NSWidth([self bounds]), h = NSHeight([self bounds]), top = round(h * .045) + 32 + round(h * .045);
 
-    return NSMakeRect(round(w * .09), top, round(w * .82), h - top - _dockTop - 52);
+    return NSMakeRect(round(w * .09), top, round(w * .82), h - top - 76);
 }
 
 - (CGFloat)iconSize
@@ -390,7 +689,7 @@ static NSInteger pickScore(NSDictionary *app, NSString *query)
 }
 
 // where it is with the page as it stands
-- (NSRect)cell:(NSInteger)i
+- (NSRect)rootCell:(NSInteger)i
 {
     NSRect grid = [self grid];
     CGFloat w = NSWidth(grid) / _columns, h = NSHeight(grid) / _rows;
@@ -399,11 +698,42 @@ static NSInteger pickScore(NSDictionary *app, NSString *query)
     return NSMakeRect(round(NSMinX(grid) + n % _columns * w + (page - _at) * NSWidth([self bounds])), round(NSMinY(grid) + n / _columns * h), floor(w), floor(h));
 }
 
+- (NSRect)cell:(NSInteger)i
+{
+    if (_folder == nil)
+        return [self rootCell:i];
+    NSRect grid = [self grid], box = [self folderBox];
+    CGFloat w = NSWidth(grid) / _columns, h = NSHeight(grid) / _rows;
+    NSInteger columns = [self folderColumns], size = columns * [self folderRows], page = i / size, n = i % size;
+
+    return NSMakeRect(round(NSMinX(box) + 20 + n % columns * w + (page - _folderPage) * NSWidth([self bounds])), round(NSMinY(box) + 66 + n / columns * h), floor(w), floor(h));
+}
+
+- (NSRect)iconIn:(NSPoint)cell
+{
+    CGFloat side = [self iconSize], w = floor(NSWidth([self grid]) / _columns);
+
+    return NSMakeRect(round(cell.x + w / 2 - side / 2), cell.y + 6, side, side);
+}
+
+// the place under P in the list in front: the nearest there is
+- (NSInteger)slotAt:(NSPoint)p
+{
+    NSInteger count = [[self front] count], columns = _folder ? [self folderColumns] : _columns, rows = _folder ? [self folderRows] : _rows;
+    NSInteger page = _folder ? _folderPage : _page, first = page * columns * rows;
+    NSRect zero = [self cell:first];
+    CGFloat w = NSWidth([self grid]) / _columns, h = NSHeight([self grid]) / _rows;
+    NSInteger x = MAX(0, MIN(columns - 1, (NSInteger)floor((p.x - NSMinX(zero)) / w))), y = MAX(0, MIN(rows - 1, (NSInteger)floor((p.y - NSMinY(zero)) / h)));
+
+    return MAX(0, MIN(count - 1, first + y * columns + x));
+}
+
 - (NSRect)dot:(NSInteger)i
 {
-    NSInteger count = [self pages];
+    NSInteger count = _folder != nil ? [self folderPages] : [self pages];
+    CGFloat y = _folder != nil ? NSMaxY([self folderBox]) - 30 : NSMaxY([self grid]) + 20;
 
-    return NSMakeRect(round(NSWidth([self bounds]) / 2 + (i - count / 2.) * 20), NSMaxY([self grid]) + 14, 20, 20);
+    return NSMakeRect(round(NSWidth([self bounds]) / 2 + (i - count / 2.) * 20), y, 20, 20);
 }
 
 - (void)drawRect:(NSRect)dirty
@@ -436,41 +766,104 @@ static NSInteger pickScore(NSDictionary *app, NSString *query)
         return;
     }
     [[NSGraphicsContext currentContext] setImageInterpolation:NSImageInterpolationHigh];
-    for (NSInteger i = 0; i < (NSInteger)[_shown count]; i++) {
-        NSRect cell = [self cell:i];
-        NSDictionary *app = _shown[i];
+    NSMutableDictionary *open = _folder;
 
-        if (!NSIntersectsRect(cell, dirty))
-            continue;
-        NSRect icon = NSMakeRect(round(NSMidX(cell) - side / 2), NSMinY(cell) + 6, side, side);
-        if (i == _picked) {
-            [[white colorWithAlphaComponent:.2] setFill];
-            [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(NSMinX(icon) - 14, NSMinY(cell) - 2, side + 28, side + 48) xRadius:18 yRadius:18] fill];
-        }
-        NSImage *image = _icons[app[@"path"]];
-        if (image != nil)
-            [image drawInRect:icon fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:i == _down ? .55 : 1 respectFlipped:YES hints:nil];
-        else {
-            [[white colorWithAlphaComponent:.1] setFill];
-            [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(icon, 5, 5) xRadius:side * .2 yRadius:side * .2] fill];
-        }
-        pickLabel(app[@"name"], NSMakeRect(NSMinX(cell) + 6, NSMaxY(icon) + 5, NSWidth(cell) - 12, 36), font, white);
-    }
+    // what is behind an open folder stands still
+    _folder = nil;
+    for (NSInteger i = 0; i < (NSInteger)[_shown count]; i++)
+        [self drawOne:_shown[i] at:open == nil ? [self placeOf:i] : [self rootCell:i].origin picked:open == nil && i == _picked down:open == nil && i == _down font:font dirty:dirty];
     if ([self pages] > 1)
-        for (NSInteger i = 0; i < [self pages]; i++) {
-            NSRect dot = [self dot:i];
+        [self drawDots:[self pages] on:_page];
+    _folder = open;
+    if (_folder != nil)
+        [self drawFolder:dirty font:font];
+    if (_drag != nil) {
+        NSRect r = [self dragRect];
 
-            [[white colorWithAlphaComponent:i == _page ? .95 : .38] setFill];
-            [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(NSMidX(dot) - 4, NSMidY(dot) - 4, 8, 8)] fill];
-        }
+        [[self pictureOf:_drag] drawInRect:NSInsetRect(r, -side * .04, -side * .04) fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:.92 respectFlipped:YES hints:nil];
+    }
 }
+
+- (NSRect)dragRect { CGFloat side = [self iconSize]; return NSMakeRect(_dragAt.x - _dragGrab.x, _dragAt.y - _dragGrab.y, side, side); }
+
+- (void)drawDots:(NSInteger)count on:(NSInteger)page
+{
+    for (NSInteger i = 0; i < count; i++) {
+        NSRect dot = [self dot:i];
+
+        [[NSColor colorWithCalibratedWhite:1 alpha:i == page ? .95 : .38] setFill];
+        [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(NSMidX(dot) - 4, NSMidY(dot) - 4, 8, 8)] fill];
+    }
+}
+
+- (void)drawOne:(NSDictionary *)one at:(NSPoint)cell picked:(BOOL)picked down:(BOOL)down font:(NSFont *)font dirty:(NSRect)dirty
+{
+    NSRect icon = [self iconIn:cell];
+    CGFloat side = NSWidth(icon), w = floor(NSWidth([self grid]) / _columns);
+    NSColor *white = [NSColor whiteColor];
+
+    // the dragged one is under the pointer, its place stays free
+    if (one == _drag || !NSIntersectsRect(NSMakeRect(cell.x, cell.y - 16, w, side + 70), dirty))
+        return;
+    if (picked || one == _into) {
+        [[white colorWithAlphaComponent:one == _into ? .34 : .2] setFill];
+        [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(NSMinX(icon) - 14, cell.y - 2 - (one == _into ? 6 : 0), side + 28, one == _into ? side + 28 : side + 48) xRadius:one == _into ? 34 : 18 yRadius:one == _into ? 34 : 18] fill];
+    }
+    NSImage *image = [self pictureOf:one];
+    if (image != nil)
+        [image drawInRect:icon fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:down ? .55 : 1 respectFlipped:YES hints:nil];
+    else {
+        [[white colorWithAlphaComponent:.1] setFill];
+        [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(icon, 5, 5) xRadius:side * .2 yRadius:side * .2] fill];
+    }
+    pickLabel(one[@"name"], NSMakeRect(cell.x + 6, NSMaxY(icon) + 5, w - 12, 36), font, white);
+}
+
+- (void)drawFolder:(NSRect)dirty font:(NSFont *)font
+{
+    NSRect box = [self folderBox], from = _grownFrom;
+    CGFloat g = _grown;
+    NSArray *apps = _folder[@"apps"];
+    NSRect now = NSMakeRect(NSMinX(from) + (NSMinX(box) - NSMinX(from)) * g, NSMinY(from) + (NSMinY(box) - NSMinY(from)) * g,
+                            NSWidth(from) + (NSWidth(box) - NSWidth(from)) * g, NSHeight(from) + (NSHeight(box) - NSHeight(from)) * g);
+    NSBezierPath *plate = [NSBezierPath bezierPathWithRoundedRect:now xRadius:20 + 16 * g yRadius:20 + 16 * g];
+
+    [[NSColor colorWithCalibratedWhite:0 alpha:.45] setFill];
+    NSRectFillUsingOperation(dirty, NSCompositeSourceOver);
+    [[NSColor colorWithCalibratedWhite:.36 alpha:.94] setFill];
+    [plate fill];
+    [[NSColor colorWithCalibratedWhite:1 alpha:.2] setStroke];
+    [plate stroke];
+    if (g < 1)
+        return;
+    if ([_title isHidden])
+        pickLine(_folder[@"name"], [self folderTitle], [NSFont systemFontOfSize:20], [NSColor whiteColor]);
+    else {
+        [[NSColor colorWithCalibratedWhite:0 alpha:.25] setFill];
+        [[NSBezierPath bezierPathWithRoundedRect:[self folderTitle] xRadius:9 yRadius:9] fill];
+    }
+    [NSGraphicsContext saveGraphicsState];
+    [plate addClip];
+    for (NSInteger i = 0; i < (NSInteger)[apps count]; i++)
+        [self drawOne:apps[i] at:[self placeOf:i] picked:i == _picked down:i == _down font:font dirty:dirty];
+    [NSGraphicsContext restoreGraphicsState];
+    if ([apps count] == 0)
+        pickLine(NSLocalizedString(@"Drag programs in here", @""), NSMakeRect(NSMinX(box) + 20, NSMidY(box), NSWidth(box) - 40, 24), [NSFont systemFontOfSize:15], [NSColor colorWithCalibratedWhite:1 alpha:.6]);
+    if ([self folderPages] > 1)
+        [self drawDots:[self folderPages] on:_folderPage];
+}
+
+- (NSPoint)pointOf:(NSEvent *)event { return [self convertPoint:[event locationInWindow] fromView:nil]; }
 
 - (NSInteger)hit:(NSEvent *)event
 {
-    NSPoint p = [self convertPoint:[event locationInWindow] fromView:nil];
+    NSPoint p = [self pointOf:event];
+    NSArray *front = [self front];
     CGFloat side = [self iconSize];
 
-    for (NSInteger i = 0; i < (NSInteger)[_shown count]; i++) {
+    if (_folder != nil && !NSPointInRect(p, [self folderBox]))
+        return -1;
+    for (NSInteger i = 0; i < (NSInteger)[front count]; i++) {
         NSRect cell = [self cell:i];
 
         // the icon and its name, between them a click closes
@@ -490,39 +883,226 @@ static NSInteger pickScore(NSDictionary *app, NSString *query)
 
 - (void)open:(NSInteger)i
 {
-    if (i < 0 || i >= (NSInteger)[_shown count])
+    NSArray *front = [self front];
+
+    if (i < 0 || i >= (NSInteger)[front count])
         return;
-    NSString *path = [[_shown[i][@"path"] retain] autorelease];
+    if ([self isFolder:front[i]]) {
+        [self openFolder:front[i]];
+        return;
+    }
+    NSString *path = [[front[i][@"path"] retain] autorelease];
 
     [self close];
     [_owner openApplication:path];
 }
 
+#pragma mark dragging
+
+- (void)startDrag:(NSInteger)i
+{
+    NSRect icon = [self iconIn:[self cell:i].origin];
+
+    [self press:-1];
+    _picked = -1;
+    _drag = [[self front][i] retain];
+    _dragGrab = NSMakePoint(_pressed.x - NSMinX(icon), _pressed.y - NSMinY(icon));
+    _dragAt = _pressed;
+    _overSince = _sideSince = 0;
+    // standing still over something counts too, so this looks while the pointer rests
+    _hold = [NSTimer timerWithTimeInterval:.05 target:self selector:@selector(dragRests:) userInfo:nil repeats:YES];
+    [[NSRunLoop currentRunLoop] addTimer:_hold forMode:NSRunLoopCommonModes];
+    [self setNeedsDisplay:YES];
+}
+
+- (void)setInto:(NSDictionary *)one
+{
+    if (one == _into)
+        return;
+    [_into release];
+    _into = [one retain];
+    [self setNeedsDisplay:YES];
+}
+
+- (void)dragRests:(NSTimer *)timer
+{
+    NSTimeInterval now = [[NSProcessInfo processInfo] systemUptime];
+    NSRect b = [self bounds];
+    NSPoint p = _dragAt;
+
+    if (_drag == nil)
+        return;
+    // out of the folder it came from
+    if (_folder != nil && !NSPointInRect(p, NSInsetRect([self folderBox], -10, -10))) {
+        if (_sideSince == 0)
+            _sideSince = now;
+        else if (now - _sideSince >= PadTurn * .5) {
+            NSMutableDictionary *folder = [[_folder retain] autorelease];
+
+            _sideSince = 0;
+            [folder[@"apps"] removeObjectIdenticalTo:_drag];
+            [self closeFolder];
+            [_order insertObject:_drag atIndex:MIN((NSUInteger)(_page * [self pageSize]), [_order count])];
+            [_order removeObjectIdenticalTo:_drag];
+            [_order insertObject:_drag atIndex:MIN((NSUInteger)[self slotAt:p], [_order count])];
+            if ([folder[@"apps"] count] == 0)
+                [_order removeObjectIdenticalTo:folder];
+            [self setNeedsDisplay:YES];
+        }
+        return;
+    }
+    // to the next page, or the one before
+    CGFloat edge = _folder != nil ? 0 : NSWidth(b) * .045;
+    NSInteger turn = p.x < edge ? -1 : p.x > NSWidth(b) - edge ? 1 : 0;
+    if (turn != 0 && _page + turn >= 0 && _page + turn < [self pages]) {
+        [self setInto:nil];
+        if (_sideSince == 0)
+            _sideSince = now;
+        else if (now - _sideSince >= PadTurn) {
+            _sideSince = now;
+            [self turnTo:_page + turn];
+        }
+        return;
+    }
+    _sideSince = 0;
+    if (_at != _page && _folder == nil)
+        return;
+
+    NSMutableArray *list = (NSMutableArray *)[self front];
+    NSInteger to = [self slotAt:p], from = [list indexOfObjectIdenticalTo:_drag];
+    if (to < 0 || from == NSNotFound)
+        return;
+    NSDictionary *there = list[to];
+    if (there == _drag) {
+        [self setInto:nil];
+        _over = nil;
+        return;
+    }
+    NSRect icon = [self iconIn:[self cell:to].origin];
+    // a folder does not go into a folder
+    BOOL middle = _folder == nil && ![self isFolder:_drag] && hypot(p.x - NSMidX(icon), p.y - NSMidY(icon)) < NSWidth(icon) * .36;
+    if (there != _over) {
+        _over = there;
+        _overSince = now;
+        [self setInto:nil];
+    }
+    if (middle) {
+        if (now - _overSince >= PadDwell)
+            [self setInto:there];
+        return;
+    }
+    [self setInto:nil];
+    // moving on over the others does not stir them
+    if (now - _overSince < .12)
+        return;
+    _over = nil;
+    [self gliding:^{
+        [list removeObjectAtIndex:from];
+        [list insertObject:_drag atIndex:to];
+    }];
+}
+
+// where it is let go it stays. Without KEEP everything goes back to how it was
+- (void)endDrag:(BOOL)keep
+{
+    if (_drag == nil)
+        return;
+    NSDictionary *drag = [_drag autorelease], *into = [_into autorelease];
+    NSRect was = [self dragRect];
+
+    [_hold invalidate];
+    _hold = nil;
+    _drag = _into = _over = nil;
+    if (!keep) {
+        [self closeFolder];
+        [self arrange];
+        [self find];
+        return;
+    }
+    if (into != nil) {
+        NSMutableDictionary *folder = (NSMutableDictionary *)into;
+
+        [_order removeObjectIdenticalTo:drag];
+        if ([self isFolder:into]) {
+            [folder[@"apps"] addObject:drag];
+            [_icons removeObjectForKey:folder[@"path"]];
+        } else {
+            folder = padFolder(NSLocalizedString(@"New Folder", @""), @[ into, drag ]);
+            [_order replaceObjectAtIndex:[_order indexOfObjectIdenticalTo:into] withObject:folder];
+            [self keepOrder];
+            [self find];
+            // it wants a name
+            [self openFolder:folder];
+            [self editTitle];
+            return;
+        }
+    } else {
+        // from under the pointer to its place
+        NSInteger i = [[self front] indexOfObjectIdenticalTo:drag];
+
+        if (i != NSNotFound && ![self still]) {
+            NSRect icon = [self iconIn:[self cell:i].origin];
+
+            [_shift release];
+            _shift = [[NSMutableDictionary dictionaryWithObject:[NSValue valueWithPoint:NSMakePoint(NSMinX(was) - NSMinX(icon), NSMinY(was) - NSMinY(icon))] forKey:drag[@"path"]] retain];
+            _shifted = [[NSProcessInfo processInfo] systemUptime];
+            [self run];
+        }
+    }
+    [self keepOrder];
+    [self setNeedsDisplay:YES];
+}
+
 - (void)mouseDown:(NSEvent *)event
 {
-    _pressed = [self convertPoint:[event locationInWindow] fromView:nil];
+    _pressed = [self pointOf:event];
+    if (![_title isHidden] && !NSPointInRect(_pressed, [self folderTitle])) {
+        [self endTitle];
+        _pressed.x = -10000;
+        return;
+    }
     [self press:[self hit:event]];
 }
 
 - (void)mouseDragged:(NSEvent *)event
 {
-    NSPoint p = [self convertPoint:[event locationInWindow] fromView:nil];
+    NSPoint p = [self pointOf:event];
 
-    if (fabs(p.x - _pressed.x) > 12)
-        [self press:-1];
+    if (!_open || _pressed.x < -5000)
+        return;
+    if (_drag != nil) {
+        NSRect was = NSInsetRect([self dragRect], -12, -12);
+
+        _dragAt = p;
+        [self setNeedsDisplayInRect:NSUnionRect(was, NSInsetRect([self dragRect], -12, -12))];
+        return;
+    }
+    if (_down >= 0 && hypot(p.x - _pressed.x, p.y - _pressed.y) > 7) {
+        // what was found is in the order of the search, that stays
+        if ([self searching])
+            [self press:-1];
+        else {
+            [self startDrag:_down];
+            _dragAt = p;
+        }
+    }
 }
 
 - (void)mouseUp:(NSEvent *)event
 {
-    NSPoint p = [self convertPoint:[event locationInWindow] fromView:nil];
+    NSPoint p = [self pointOf:event];
     CGFloat moved = p.x - _pressed.x;
-    NSInteger down = _down;
+    NSInteger down = _down, page = _folder != nil ? _folderPage : _page, pages = _folder != nil ? [self folderPages] : [self pages];
 
-    if (!_open)
+    if (!_open || _pressed.x < -5000)
         return;
+    if (_drag != nil) {
+        [self endDrag:YES];
+        return;
+    }
     [self press:-1];
     if (fabs(moved) > 60) {
-        [self turnTo:_page + (moved < 0 ? 1 : -1)];
+        [self turnTo:page + (moved < 0 ? 1 : -1)];
         return;
     }
     if (down >= 0) {
@@ -530,12 +1110,19 @@ static NSInteger pickScore(NSDictionary *app, NSString *query)
             [self open:down];
         return;
     }
-    if ([self pages] > 1)
-        for (NSInteger i = 0; i < [self pages]; i++)
+    if (pages > 1)
+        for (NSInteger i = 0; i < pages; i++)
             if (NSPointInRect(p, [self dot:i])) {
                 [self turnTo:i];
                 return;
             }
+    if (_folder != nil) {
+        if (NSPointInRect(p, [self folderTitle]))
+            [self editTitle];
+        else if (!NSPointInRect(p, [self folderBox]))
+            [self closeFolder];
+        return;
+    }
     if (fabs(moved) <= 12 && !NSPointInRect(p, NSInsetRect([self searchBox], -10, -10)))
         [self close];
 }
@@ -553,7 +1140,7 @@ static NSInteger pickScore(NSDictionary *app, NSString *query)
     _scrolled += d;
     if (fabs(_scrolled) < 1)
         return;
-    [self turnTo:_page + (_scrolled < 0 ? 1 : -1)];
+    [self turnTo:(_folder != nil ? _folderPage : _page) + (_scrolled < 0 ? 1 : -1)];
     _scrolled = 0;
     _flipped = now;
 }
@@ -569,42 +1156,176 @@ static NSInteger pickScore(NSDictionary *app, NSString *query)
     [_owner openApplication:[sender representedObject]];
 }
 
+static void padItem(NSMenu *menu, NSString *title, SEL action, id target, id what)
+{
+    NSMenuItem *item = [menu addItemWithTitle:title action:action keyEquivalent:@""];
+
+    [item setTarget:target];
+    [item setRepresentedObject:what];
+}
+
+- (void)rename:(NSMenuItem *)sender
+{
+    [self openFolder:[sender representedObject]];
+    [self editTitle];
+}
+- (void)openOne:(NSMenuItem *)sender { [self openFolder:[sender representedObject]]; }
+
+// a folder with the program in it where that one stood, or an empty one on this page
+- (void)newFolder:(NSMenuItem *)sender
+{
+    NSDictionary *app = [sender representedObject];
+    NSMutableDictionary *folder = padFolder(NSLocalizedString(@"New Folder", @""), app != nil ? @[ app ] : @[]);
+    NSUInteger at = app != nil ? [_order indexOfObjectIdenticalTo:app] : MIN([_order count], (NSUInteger)((_page + 1) * [self pageSize] - 1));
+
+    if (at == NSNotFound)
+        return;
+    if (app != nil)
+        [_order replaceObjectAtIndex:at withObject:folder];
+    else
+        [_order insertObject:folder atIndex:at];
+    [self keepOrder];
+    [self find];
+    [self openFolder:folder];
+    [self editTitle];
+}
+
+- (void)moveToFolder:(NSMenuItem *)sender
+{
+    NSArray *both = [sender representedObject];
+    NSMutableDictionary *folder = both[1];
+
+    [self gliding:^{ [_order removeObjectIdenticalTo:both[0]]; }];
+    [folder[@"apps"] addObject:both[0]];
+    [_icons removeObjectForKey:folder[@"path"]];
+    [self keepOrder];
+}
+
+- (void)takeOut:(NSMenuItem *)sender
+{
+    NSDictionary *app = [sender representedObject];
+    NSMutableDictionary *folder = [[_folder retain] autorelease];
+    NSUInteger at = [_order indexOfObjectIdenticalTo:folder];
+
+    if (folder == nil || at == NSNotFound)
+        return;
+    [folder[@"apps"] removeObjectIdenticalTo:app];
+    [_order insertObject:app atIndex:at + 1];
+    [self closeFolder];
+    if ([folder[@"apps"] count] == 0)
+        [_order removeObjectIdenticalTo:folder];
+    [self keepOrder];
+    [self find];
+}
+
+// the programs of it stand where it was
+- (void)removeFolder:(NSMenuItem *)sender
+{
+    NSDictionary *folder = [sender representedObject];
+    NSUInteger at = [_order indexOfObjectIdenticalTo:folder];
+
+    if (at == NSNotFound)
+        return;
+    [self gliding:^{ [_order replaceObjectsInRange:NSMakeRange(at, 1) withObjectsFromArray:folder[@"apps"]]; }];
+    [self keepOrder];
+}
+
+// folders stay as they are, first
+- (void)sortByName:(NSMenuItem *)sender
+{
+    [self gliding:^{
+        [_order sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+            if ([self isFolder:a] != [self isFolder:b])
+                return [self isFolder:a] ? NSOrderedAscending : NSOrderedDescending;
+            return [a[@"name"] localizedStandardCompare:b[@"name"]];
+        }];
+    }];
+    [self keepOrder];
+}
+
 - (void)rightMouseDown:(NSEvent *)event
 {
     NSInteger i = [self hit:event];
+    NSMenu *menu = [[[NSMenu alloc] initWithTitle:@""] autorelease];
+    BOOL searching = [self searching];
 
-    if (i < 0)
+    if (_drag != nil)
         return;
+    [self endTitle];
+    [menu setAutoenablesItems:NO];
+    if (i < 0) {
+        if (_folder != nil || searching)
+            return;
+        padItem(menu, NSLocalizedString(@"New Folder", @""), @selector(newFolder:), self, nil);
+        padItem(menu, NSLocalizedString(@"Sort by Name", @""), @selector(sortByName:), self, nil);
+        [NSMenu popUpContextMenu:menu withEvent:event forView:self];
+        return;
+    }
     _picked = i;
     [self setNeedsDisplay:YES];
-    NSString *path = _shown[i][@"path"];
-    NSMenu *menu = [[[NSMenu alloc] initWithTitle:@""] autorelease];
-    [menu setAutoenablesItems:NO];
-    NSMenuItem *open = [menu addItemWithTitle:NSLocalizedString(@"Open", @"") action:@selector(openPicked:) keyEquivalent:@""];
-    [open setTarget:self];
-    [open setRepresentedObject:path];
-    if (![_owner isInDock:path]) {
-        NSMenuItem *keep = [menu addItemWithTitle:NSLocalizedString(@"Keep in Dock", @"") action:@selector(keep:) keyEquivalent:@""];
-        [keep setTarget:self];
-        [keep setRepresentedObject:path];
+    NSDictionary *one = [self front][i];
+    NSString *path = one[@"path"];
+    if ([self isFolder:one]) {
+        padItem(menu, NSLocalizedString(@"Open", @""), @selector(openOne:), self, one);
+        padItem(menu, NSLocalizedString(@"Rename", @""), @selector(rename:), self, one);
+        [menu addItem:[NSMenuItem separatorItem]];
+        padItem(menu, NSLocalizedString(@"Remove Folder", @""), @selector(removeFolder:), self, one);
+        [NSMenu popUpContextMenu:menu withEvent:event forView:self];
+        return;
+    }
+    padItem(menu, NSLocalizedString(@"Open", @""), @selector(openPicked:), self, path);
+    if (![_owner isInDock:path])
+        padItem(menu, NSLocalizedString(@"Keep in Dock", @""), @selector(keep:), self, path);
+    if (!searching) {
+        [menu addItem:[NSMenuItem separatorItem]];
+        if (_folder != nil)
+            padItem(menu, NSLocalizedString(@"Take Out of Folder", @""), @selector(takeOut:), self, one);
+        else {
+            NSMenu *folders = [[[NSMenu alloc] initWithTitle:@""] autorelease];
+
+            [folders setAutoenablesItems:NO];
+            for (NSDictionary *folder in _order)
+                if ([self isFolder:folder])
+                    padItem(folders, folder[@"name"], @selector(moveToFolder:), self, @[ one, folder ]);
+            padItem(menu, NSLocalizedString(@"New Folder with This", @""), @selector(newFolder:), self, one);
+            if ([folders numberOfItems] > 0)
+                [[menu addItemWithTitle:NSLocalizedString(@"Move to Folder", @"") action:NULL keyEquivalent:@""] setSubmenu:folders];
+        }
     }
     [NSMenu popUpContextMenu:menu withEvent:event forView:self];
 }
 
-- (void)controlTextDidChange:(NSNotification *)note { [self find]; }
+- (void)controlTextDidChange:(NSNotification *)note
+{
+    if ([note object] == _title)
+        return;
+    [self closeFolder];
+    _page = 0;
+    [self find];
+}
+
 
 - (BOOL)control:(NSControl *)control textView:(NSTextView *)editor doCommandBySelector:(SEL)selector
 {
-    NSInteger count = [_shown count], step = 0;
+    NSInteger count = [[self front] count], step = 0, columns = _folder != nil ? [self folderColumns] : _columns;
+    NSInteger size = _folder != nil ? columns * [self folderRows] : [self pageSize], page = _folder != nil ? _folderPage : _page;
 
+    if (control == _title) {
+        if (sel_isEqual(selector, @selector(cancelOperation:)))
+            [_title setStringValue:@""];
+        else if (!sel_isEqual(selector, @selector(insertNewline:)))
+            return NO;
+        [self endTitle];
+        return YES;
+    }
     if (sel_isEqual(selector, @selector(cancelOperation:))) {
-        // as in Lookout: the first Escape takes the text back, the next one closes
-        if ([[_field stringValue] length] == 0)
+        // a drag is taken back and an open folder closes, otherwise Launchpad does, whatever was typed
+        if (_drag != nil)
+            [self endDrag:NO];
+        else if (_folder != nil)
+            [self closeFolder];
+        else
             [self close];
-        else {
-            [_field setStringValue:@""];
-            [self find];
-        }
         return YES;
     }
     if (sel_isEqual(selector, @selector(insertNewline:))) {
@@ -612,13 +1333,13 @@ static NSInteger pickScore(NSDictionary *app, NSString *query)
         return YES;
     }
     if (sel_isEqual(selector, @selector(scrollPageDown:)) || sel_isEqual(selector, @selector(pageDown:)))
-        return [self turnTo:_page + 1], YES;
+        return [self turnTo:page + 1], YES;
     if (sel_isEqual(selector, @selector(scrollPageUp:)) || sel_isEqual(selector, @selector(pageUp:)))
-        return [self turnTo:_page - 1], YES;
+        return [self turnTo:page - 1], YES;
     if (sel_isEqual(selector, @selector(moveDown:)))
-        step = _columns;
+        step = columns;
     else if (sel_isEqual(selector, @selector(moveUp:)))
-        step = -_columns;
+        step = -columns;
     else if (sel_isEqual(selector, @selector(moveRight:)))
         step = 1;
     else if (sel_isEqual(selector, @selector(moveLeft:)))
@@ -627,13 +1348,13 @@ static NSInteger pickScore(NSDictionary *app, NSString *query)
         return NO;
     if (count == 0)
         return YES;
-    NSInteger next = _picked < 0 ? _page * [self pageSize] : _picked + step;
-    if (next >= count && step == _columns && _picked / _columns < (count - 1) / _columns)
+    NSInteger next = _picked < 0 ? page * size : _picked + step;
+    if (next >= count && step == columns && _picked / columns < (count - 1) / columns)
         next = count - 1;
     if (next < 0 || next >= count)
         return YES;
     _picked = next;
-    [self turnTo:next / [self pageSize]];
+    [self turnTo:next / size];
     [self setNeedsDisplay:YES];
     return YES;
 }

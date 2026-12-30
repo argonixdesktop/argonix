@@ -6,6 +6,8 @@ top=$(cd "$(dirname "$0")/.." && pwd); cd "$top"; from=$top/build/packages
 stop() { echo "publish.sh: $*" >&2; exit 1; }
 [ -z "$(git status --porcelain)" ] || stop "there are changes that are not committed"
 head=$(git rev-parse --short HEAD); p=$(ls "$from"/argonix-[0-9]*.pkg.tar.zst); [[ $p == *".g$head-"* ]] || stop "the packages are not of $head, run scripts/package.sh"
+# every update shows people around in it
+n=${p##*.r}; n=${n%%.*}; grep -q "\"version\": $n," linux/whatsnew/whats-new.json || stop "linux/whatsnew/whats-new.json says nothing about r$n"
 git fetch -q origin main; [ "$(git rev-parse HEAD)" = "$(git rev-parse FETCH_HEAD)" ] || stop "main on GitHub is not $head"
 # only what Argonix's own key signed, not a key made for this folder
 ring=$(mktemp -d); index=$(mktemp -u); trap 'rm -rf "$ring" "$index"' EXIT

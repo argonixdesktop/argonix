@@ -241,14 +241,15 @@ CS, UT = 'System/Library/CoreServices', 'Applications/Utilities'
 da, gc = S/'linux/desktop-apps/ArgonDesktopApps.m', S/'linux/gpu/argon_gpu.c'
 nm = [S/'linux/pdwifi-nm.c', wifi/'PDWiFiUI.m']
 app('Calculator', 'Applications')
-app('Finder', CS, [S/'linux/pdai-linux.c', S/'linux/finder/filewalk.c', S/'linux/finder/FinderOpen.m', S/'linux/finder/FinderHistory.m', S/'linux/finder/FinderNetwork.m', da, gc], libs='-lsystemd',
-    cflags=f'-DARGON_FINDER_SERVICES -I{U}/Finder -I{S}/linux/desktop-apps -I{S}/linux/gpu -I{S}/linux/finder -I{U}/Dock -I{U}/AppInstall')
+app('Finder', CS, [S/'linux/pdai-linux.c', S/'linux/finder/filewalk.c', S/'linux/finder/FinderOpen.m', S/'linux/finder/FinderHistory.m', S/'linux/finder/FinderNetwork.m', S/'linux/finder/FinderShare.m', S/'linux/print/PrintFiles.m', da, gc], libs='-lsystemd',
+    cflags=f'-DARGON_FINDER_SERVICES -I{U}/Finder -I{S}/linux/desktop-apps -I{S}/linux/gpu -I{S}/linux/finder -I{S}/linux/print -I{U}/Dock -I{U}/AppInstall')
 app('Dock', CS, [da, gc, U/'loginwindow/LoginStyle.m'], cflags=f'-I{S}/linux/gpu -I{S}/linux/desktop-apps -I{U}/loginwindow -I{U}/MenuBar -I{S}/linux/controlcenter'); app('SystemInformation', UT)
 app('Terminal', UT, libs='-lvterm')
 app('Screenshot', UT, [U/'UtilityKit/PDUtility.m'], cflags=f'-I{U}/UtilityKit')
 PDU = [U/'UtilityKit/PDUtility.m']
-app('TextEditor', 'Applications', PDU, cflags=f'-I{U}/UtilityKit', called='Text Editor')
-app('ImageViewer', 'Applications', PDU, cflags=f'-I{U}/UtilityKit', called='Image Viewer')
+pf = S/'linux/print/PrintFiles.m'
+app('TextEditor', 'Applications', PDU + [pf], cflags=f'-I{U}/UtilityKit -I{S}/linux/print', called='Text Editor')
+app('ImageViewer', 'Applications', PDU + [pf], cflags=f'-I{U}/UtilityKit -I{S}/linux/print', called='Image Viewer')
 app('Disks', UT, PDU, cflags=f'-I{U}/UtilityKit -I{S}/linux/disks')
 app('Logs', UT, PDU, cflags=f'-I{U}/UtilityKit -I{S}/linux/logs', libs='-lsystemd')
 mo = S/'linux/monitor'
@@ -272,6 +273,8 @@ aa = S/'linux/assistant/app'
 app('Assistant', CS, [], '', f'-I{aa} -I{cc} -I{S}/linux/gpu -I{S}/linux/desktop-apps', sources=[*sorted(aa.glob('*.m')), da, gc], plist=aa/'Info.plist')
 app('Settings', 'Applications', nm + [U/'Finder/FinderView.m', S/'linux/finder/filewalk.c', S/'linux/pdai-linux.c', S/'linux/pdsys-linux.c', U/'Settings/amdgpu_ids.c', S/'linux/accounts/pdaccounts-linux.c', S/'linux/bluetooth/bt.c', S/'linux/rfkill/rfkill.c', S/'linux/fans/fans.c', da, gc], f'-lCoreAudio -lCarbon -lsystemd -lcrypt {pc("--libs", "gio-2.0")}',
     f'{pc("--cflags", "gio-2.0")} -DARGONIX_SOURCE=@\\"{SOURCE}\\" -I{S}/linux/settings -I{S}/linux/bluetooth -I{S}/linux/rfkill -I{S}/linux/fans -I{S}/linux/input -DARGON_PICTURE_PICKER -I{S}/linux/finder -I{U}/AppInstall -I{cc} -I{U}/Settings -I{U}/MenuBar -I{U}/loginwindow -I{U}/Dock -I{nc} -I{S}/linux/lock -I{S}/linux/displays -I{S}/linux/desktop-apps -I{S}/linux/gpu')
+wn = S/'linux/whatsnew'
+app('WhatsNew', CS, [], '', f'-I{U}/UtilityKit', sources=[wn/'main.m', U/'UtilityKit/PDUtility.m'], plist=wn/'Info.plist')
 fq = S/'linux/forcequit'
 app('ForceQuit', CS, [], '', f'-I{fq}', sources=[fq/'main.m', fq/'ForceQuit.m'], plist=fq/'Info.plist')
 app('SecurityAgent', CS, sources=[U/'loginwindow/SecurityAgent.m', U/'loginwindow/LoginStyle.m'], plist=U/'loginwindow/SecurityAgent-Info.plist', cflags=f'-I{U}/loginwindow')

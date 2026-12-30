@@ -203,11 +203,17 @@ static void run(void *m, unsigned long n)
 	}
 }
 
+// PipeWire calls this without asking whether there is one, at every change of the sound. The one there is stays, see make()
+static void cleanup(void *m)
+{
+	(void)m;
+}
+
 static const int kinds[] = { 1 | 8, 1 | 8, 2 | 8 };       // sound in, sound in, sound out
 static const char *const names[] = { "Left", "Right", "Out" };
 static const struct { int kind; float low, high; } hints[3];
 static const ladspa self = { .id = 0x41524d, .label = "mic", .properties = 0, .name = "Argonix microphone", .maker = "Argonix", .copyright = "MPL-2.0 OR BSD-2-Clause",
-	.ports = 3, .port_kinds = kinds, .port_names = names, .port_hints = (const void *)hints, .make = make, .connect = connect, .run = run };
+	.ports = 3, .port_kinds = kinds, .port_names = names, .port_hints = (const void *)hints, .make = make, .connect = connect, .run = run, .cleanup = cleanup };
 
 __attribute__((visibility("default"))) const ladspa *ladspa_descriptor(unsigned long i)
 {

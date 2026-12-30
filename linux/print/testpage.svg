@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="210mm" height="297mm" viewBox="0 0 210 297" font-family="Inter, Noto Sans, sans-serif">
+<!-- Copyright (c) 2026 The Argonix contributors, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause -->
+<rect width="210" height="297" fill="#fff"/><rect x="12" y="12" width="186" height="273" fill="none" stroke="#000" stroke-width=".4"/>
+<text x="105" y="50" font-size="16" font-weight="bold" text-anchor="middle">Argonix</text><text x="105" y="62" font-size="6" text-anchor="middle">Your printer works. / Dein Drucker funktioniert.</text>
+<g transform="translate(25 85)"><rect width="40" height="30" fill="#0ff"/><rect x="40" width="40" height="30" fill="#f0f"/><rect x="80" width="40" height="30" fill="#ff0"/><rect x="120" width="40" height="30" fill="#000"/>
+<rect y="30" width="40" height="30" fill="#f00"/><rect x="40" y="30" width="40" height="30" fill="#0f0"/><rect x="80" y="30" width="40" height="30" fill="#00f"/><rect x="120" y="30" width="40" height="30" fill="#888"/></g>
+<defs><linearGradient id="g"><stop stop-color="#000"/><stop offset="1" stop-color="#fff"/></linearGradient></defs><rect x="25" y="155" width="160" height="16" fill="url(#g)" stroke="#000" stroke-width=".2"/>
+<g stroke="#000"><path d="M25 185h160" stroke-width=".1"/><path d="M25 190h160" stroke-width=".25"/><path d="M25 195h160" stroke-width=".5"/><path d="M25 200h160" stroke-width="1"/></g>
+<text x="25" y="215" font-size="3">The quick brown fox jumps over the lazy dog. 0123456789</text><text x="25" y="223" font-size="4.500">The quick brown fox jumps over the lazy dog. 0123456789</text><text x="25" y="233" font-size="6">The quick brown fox jumps over the lazy dog.</text></svg>

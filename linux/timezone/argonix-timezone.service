@@ -4,6 +4,8 @@ After=dbus.service
 
 [Service]
 Type=oneshot
+# right after the start the network is still coming up
+ExecStartPre=-/usr/bin/nm-online -q -t 60
 ExecStart=/usr/lib/argonix/bin/argonix-timezone update
 # without internet yet
 Restart=on-failure

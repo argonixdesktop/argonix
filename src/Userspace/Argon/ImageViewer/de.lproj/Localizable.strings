@@ -70,3 +70,29 @@
 /* No comment provided by engineer. */
 "Zoom to Fit" = "In Fenster einpassen";
 
+
+"Print…" = "Drucken …";
+
+"No printer found" = "Kein Drucker gefunden";
+
+"Switch it on and connect it to the same network, or plug it in. Then add it in Settings." = "Schalte ihn ein und verbinde ihn mit demselben Netzwerk, oder steck ihn an. Füge ihn dann in Einstellungen hinzu.";
+
+"Open Settings" = "Einstellungen öffnen";
+
+"Print on both sides" = "Beidseitig drucken";
+
+"Printer" = "Drucker";
+
+"Copies" = "Kopien";
+
+"%lu files" = "%lu Dateien";
+
+"Print “%@”" = "„%@“ drucken";
+
+"Print" = "Drucken";
+
+"It could not be printed" = "Es konnte nicht gedruckt werden";
+
+"Settings, Printers shows whether the printer is ready." = "Einstellungen, Drucker zeigt, ob der Drucker bereit ist.";
+
+"Cancel" = "Abbrechen";

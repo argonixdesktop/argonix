@@ -250,3 +250,79 @@
 "Nothing that was kept here is missing." = "Von dem, was hier behalten wurde, fehlt nichts.";
 "There is no other version of this yet." = "Es gibt noch keine andere Version.";
 "This is left out of the file history. Settings can change that." = "Das ist vom Dateiverlauf ausgenommen. In den Einstellungen lässt sich das ändern.";
+
+"Print…" = "Drucken …";
+
+"No printer found" = "Kein Drucker gefunden";
+
+"Switch it on and connect it to the same network, or plug it in. Then add it in Settings." = "Schalte ihn ein und verbinde ihn mit demselben Netzwerk, oder steck ihn an. Füge ihn dann in Einstellungen hinzu.";
+
+"Open Settings" = "Einstellungen öffnen";
+
+"Print on both sides" = "Beidseitig drucken";
+
+"Printer" = "Drucker";
+
+"Copies" = "Kopien";
+
+"%lu files" = "%lu Dateien";
+
+"Print “%@”" = "„%@“ drucken";
+
+"Print" = "Drucken";
+
+"It could not be printed" = "Es konnte nicht gedruckt werden";
+
+"Settings, Printers shows whether the printer is ready." = "Einstellungen, Drucker zeigt, ob der Drucker bereit ist.";
+
+"Shared on Network…" = "Im Netzwerk geteilt …";
+
+"Share on Network…" = "Im Netzwerk teilen …";
+
+"Mac or Linux: smb://%@.local/%@\nWindows: \\\\%@.local\\%@" = "Mac oder Linux: smb://%@.local/%@\nWindows: \\\\%@.local\\%@";
+
+"Name: %@, and the password you chose." = "Name: %@, und das Passwort, das du gewählt hast.";
+
+"On another Argonix, Files shows this computer under Network." = "Auf einem anderen Argonix zeigt Dateien diesen Computer unter Netzwerk.";
+
+"There is already a shared folder with this name." = "Es gibt schon einen geteilten Ordner mit diesem Namen.";
+
+"This name has characters in it that other computers do not understand." = "Der Name enthält Zeichen, die andere Computer nicht verstehen.";
+
+"Another file server is already running on this computer." = "Auf diesem Computer läuft schon ein anderer Dateiserver.";
+
+"Nothing was shared." = "Es wurde nichts geteilt.";
+
+"“%@” is shared" = "„%@“ ist geteilt";
+
+"Done" = "Fertig";
+
+"Stop Sharing" = "Nicht mehr teilen";
+
+"The folder is still shared" = "Der Ordner ist noch geteilt";
+
+"The change could not be made." = "Die Änderung war nicht möglich.";
+
+"With a password" = "Mit Passwort";
+
+"Everyone here" = "Alle hier";
+
+"Only open files" = "Nur öffnen";
+
+"Open and change" = "Öffnen und ändern";
+
+"Who" = "Wer";
+
+"They can" = "Erlaubt";
+
+"Password" = "Passwort";
+
+"Share “%@”" = "„%@“ teilen";
+
+"Computers and phones on your local network can open this folder, nobody on the internet can. Choose a new password for it, or let in everyone who is on your network." = "Computer und Telefone in deinem lokalen Netzwerk können diesen Ordner öffnen, niemand aus dem Internet. Wähle dafür ein neues Passwort, oder lass alle in deinem Netzwerk hinein.";
+
+"Share" = "Teilen";
+
+"The password needs at least four characters." = "Das Passwort braucht mindestens vier Zeichen.";
+
+"The folder is not shared" = "Der Ordner ist nicht geteilt";

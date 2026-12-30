@@ -157,11 +157,14 @@ static NSPoint placeMonitor(int moved, NSPoint wanted, const BOOL *placed, CGFlo
             BOOL covers = NO;
 
             along = MIN(MAX(along, from - length + touch), to - touch);
-            for (int a = 0; a < 3; a++)
-                if (fabs(along - aligned[a]) < snap) {
-                    along = aligned[a];
-                    break;
-                }
+            // to the nearest of the three. With displays of nearly one size they are close together: each keeps a part of the way
+            // for itself, and between them it can still be put anywhere
+            int near = 0;
+            for (int a = 1; a < 3; a++)
+                if (fabs(along - aligned[a]) < fabs(along - aligned[near]))
+                    near = a;
+            if (fabs(along - aligned[near]) < MIN(snap, fabs(aligned[1] - aligned[0]) / 6))
+                along = aligned[near];
             at = side == 0 ? NSMakePoint(NSMaxX(o), along) : side == 1 ? NSMakePoint(NSMinX(o) - size.width, along) :
                  side == 2 ? NSMakePoint(along, NSMaxY(o)) : NSMakePoint(along, NSMinY(o) - size.height);
             at = NSMakePoint(round(at.x), round(at.y));
@@ -460,6 +463,19 @@ static void resizeMonitor(int changed, void (^change)(struct WSDisplay *d))
             [self hit:t block:^(NSPoint p, BOOL dragging) {
                 [self dragMonitor:i to:NSMakePoint((p.x - o.x) / k, (p.y - o.y) / k) held:dragging];
             }];
+        }
+        // it is in the middle of its neighbour: a line through both says so
+        for (int j = 0; monitorDragged >= 0 && j < monitorCount; j++) {
+            int touches = monitorTouches(monitorDragged, j);
+            NSRect one = monitorRect(&monitors[monitorDragged]), other = monitorRect(&monitors[j]), both = NSUnionRect(one, other);
+
+            if (touches == 0 || fabs(touches == 1 ? NSMidY(one) - NSMidY(other) : NSMidX(one) - NSMidX(other)) > 1)
+                continue;
+            [rgb(0xff, 0x3b, 0x30) setFill];
+            if (touches == 1)
+                NSRectFill(NSMakeRect(o.x + NSMinX(both) * k, round(o.y + NSMidY(other) * k), NSWidth(both) * k, 1.5));
+            else
+                NSRectFill(NSMakeRect(round(o.x + NSMidX(other) * k), o.y + NSMinY(both) * k, 1.5, NSHeight(both) * k));
         }
         [NSGraphicsContext restoreGraphicsState];
         // displays that are off wait in the corner
@@ -785,7 +801,7 @@ static void makeMonitorMain(int i)
 
     return [self sliderRow:label value:MIN(MAX((monitors[i].scale - 0.5) / (most - 0.5), 0), 1) change:^(CGFloat v, BOOL dragging) {
         static double from;
-        double scale = round((0.5 + v * (most - 0.5)) * 20) / 20;
+        double scale = round((0.5 + v * (most - 0.5)) * 100) / 100;
 
         if (dragging) {
             if ([[NSApp currentEvent] type] == NSLeftMouseDown || from == 0)
@@ -798,6 +814,51 @@ static void makeMonitorMain(int i)
             monitors[i].scale = from;
         from = 0;
         [self changeMonitors:NO with:^{ resizeMonitor(i, ^(struct WSDisplay *m) { m->scale = scale; }); }];
+    }];
+}
+
+// which side of I the display J touches: 0 neither, 1 beside it, 2 above or below
+static int monitorTouches(int i, int j)
+{
+    NSRect a = monitorRect(&monitors[i]), b = monitorRect(&monitors[j]);
+
+    if (i == j || !monitors[j].on || sameMonitorPlace(&monitors[i], &monitors[j]))
+        return 0;
+    if ((NSMaxX(a) == NSMinX(b) || NSMaxX(b) == NSMinX(a)) && NSMinY(a) < NSMaxY(b) && NSMinY(b) < NSMaxY(a))
+        return 1;
+    if ((NSMaxY(a) == NSMinY(b) || NSMaxY(b) == NSMinY(a)) && NSMinX(a) < NSMaxX(b) && NSMinX(b) < NSMaxX(a))
+        return 2;
+    return 0;
+}
+
+// one click for what the hand hardly hits: the edges or the middles of two neighbours in one line
+- (NSDictionary *)monitorLineUp:(int)i with:(int)j
+{
+    BOOL beside = monitorTouches(i, j) == 1;
+    NSString *label = [NSString stringWithFormat:NSLocalizedString(@"Line up with %@", @""), monitorName(&monitors[j])];
+
+    return [self row:ROW_MIN draw:^(NSRect r) {
+        NSString *titles[3] = { beside ? NSLocalizedString(@"Bottom", @"") : NSLocalizedString(@"Right", @"line up"), NSLocalizedString(@"Center", @"line up"),
+                                beside ? NSLocalizedString(@"Top", @"") : NSLocalizedString(@"Left", @"line up") };
+        CGFloat right = NSMaxX(r) - 12;
+
+        for (int t = 0; t < 3; t++) {
+            double room = beside ? monitors[j].height - monitors[i].height : monitors[j].width - monitors[i].width;
+            double to = round((beside ? monitors[j].y : monitors[j].x) + (t == 0 ? room : t == 1 ? room / 2 : 0));
+            BOOL is = fabs((beside ? monitors[i].y : monitors[i].x) - to) < 1;
+
+            right = [self wifiControl:is ? [@"✓ " stringByAppendingString:titles[t]] : titles[t] button:YES right:right mid:NSMidY(r) action:^{
+                if (is)
+                    return;
+                [self changeMonitors:NO with:^{
+                    if (beside)
+                        monitors[i].y = to;
+                    else
+                        monitors[i].x = to;
+                }];
+            }];
+        }
+        [self drawLabel:label sub:nil in:NSMakeRect(NSMinX(r) + 12, NSMinY(r), right - NSMinX(r) - 24, NSHeight(r)) code:NO];
     }];
 }
 
@@ -872,6 +933,9 @@ static void makeMonitorMain(int i)
                 [self changeMonitors:YES with:^{ resizeMonitor(i, ^(struct WSDisplay *m) { m->turned = (int)pick; }); }];
         }]];
         [rows addObject:[self monitorRates:i]];
+        for (int j = 0; j < monitorCount; j++)
+            if (monitorTouches(i, j) != 0)
+                [rows addObject:[self monitorLineUp:i with:j]];
     }
     y = [self card:rows at:y];
     if (d->on) {

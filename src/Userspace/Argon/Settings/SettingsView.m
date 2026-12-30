@@ -277,7 +277,11 @@ static NSArray *sections(void)
 #endif
            @[ @"sound", NSLocalizedString(@"Sound", @""), @"volume", @"f2456f" ] ],
         @[ @[ @"keyboard", NSLocalizedString(@"Keyboard", @""), @"keyboard", @"7c7c82" ],
-           @[ @"mouse", NSLocalizedString(@"Mouse & Touchpad", @""), @"mouse", @"7c7c82" ] ],
+           @[ @"mouse", NSLocalizedString(@"Mouse & Touchpad", @""), @"mouse", @"7c7c82" ],
+#ifdef __linux__
+           @[ @"printers", NSLocalizedString(@"Printers", @""), @"printer", @"7c7c82" ],
+#endif
+        ],
         @[
 #ifndef __linux__
            // boot arguments, launchd and kernel extensions are PureDarwin's
@@ -348,6 +352,9 @@ static NSArray *paneInfo(NSString *pane)
 - (CGFloat)drawLicencesAt:(CGFloat)y;
 - (CGFloat)drawSnapshotsAt:(CGFloat)y;
 - (CGFloat)drawUpdateAt:(CGFloat)y;
+- (CGFloat)drawPrintersAt:(CGFloat)y;
+- (CGFloat)drawSharedAt:(CGFloat)y;
+- (void)printersOpened;
 - (CGFloat)drawAssistantAt:(CGFloat)y;
 - (CGFloat)drawSecurityAt:(CGFloat)y;
 - (NSDictionary *)airplaneRow;
@@ -2795,7 +2802,11 @@ static NSDictionary *compositorMode(CGDisplayModeRef m)
     y = [self title:NSLocalizedString(@"Ethernet", @"") at:y];
     y = [self card:er at:y];
     y = [self title:@"DNS" at:y];
-    return [self card:@[ [self valueRow:NSLocalizedString(@"Name servers", @"") value:[dns count] > 0 ? [dns componentsJoinedByString:@", "] : NSLocalizedString(@"None", @"")] ] at:y];
+    y = [self card:@[ [self valueRow:NSLocalizedString(@"Name servers", @"") value:[dns count] > 0 ? [dns componentsJoinedByString:@", "] : NSLocalizedString(@"None", @"")] ] at:y];
+#ifdef __linux__
+    y = [self drawSharedAt:y];
+#endif
+    return y;
 }
 
 - (CGFloat)drawSoundAt:(CGFloat)y
@@ -3456,6 +3467,8 @@ static NSString *timeName(int minutes)
         return [self drawSecurityAt:y];
     if ([_pane isEqualToString:@"assistant"])
         return [self drawAssistantAt:y];
+    if ([_pane isEqualToString:@"printers"])
+        return [self drawPrintersAt:y];
     if ([_pane isEqualToString:@"update"])
         return [self drawUpdateAt:y];
     if ([_pane isEqualToString:@"snapshots"])
@@ -3511,6 +3524,7 @@ static NSString *timeName(int minutes)
 #include "DevicePanes.m"
 #include "SnapshotPane.m"
 #include "UpdatePane.m"
+#include "PrinterPane.m"
 #include "SecurityPane.m"
 #include "AssistantPane.m"
 #endif

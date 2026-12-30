@@ -4,6 +4,7 @@
 #import <objc/runtime.h>
 #import <AppKit/AppKit.h>
 #import "PDUtility.h"
+#import "PrintFiles.h"
 
 #define FIND_H 34
 
@@ -251,6 +252,22 @@ static NSFont *editorFont(void)
         [self writeTo:_path];
 }
 
+// as it is on the screen, saved or not
+- (IBAction)printDocument:(id)sender
+{
+    NSString *title = [[self window] title];
+    char name[] = "/tmp/argonix-print-XXXXXX.txt";
+    int fd = mkstemps(name, 4);
+    NSData *text = [[_text string] dataUsingEncoding:NSUTF8StringEncoding];
+
+    if (fd < 0)
+        return;
+    NSFileHandle *h = [[[NSFileHandle alloc] initWithFileDescriptor:fd closeOnDealloc:YES] autorelease];
+    [h writeData:text];
+    // it is of no use to anybody after it was given to the printer, /tmp is emptied at the next start
+    PrintFiles(@[ [NSString stringWithUTF8String:name] ], title);
+}
+
 // a name in the document's folder, or in Documents for a new one
 - (IBAction)saveDocumentAs:(id)sender
 {
@@ -393,6 +410,8 @@ static NSFont *editorFont(void)
     PDAddItem(file, NSLocalizedString(@"Save", @""), @selector(saveDocument:), @"s", 0);
     PDAddItem(file, NSLocalizedString(@"Save As…", @""), @selector(saveDocumentAs:), @"s", shift);
     PDAddItem(file, NSLocalizedString(@"Revert to Saved", @""), @selector(revertDocumentToSaved:), @"", 0);
+    [file addItem:[NSMenuItem separatorItem]];
+    PDAddItem(file, NSLocalizedString(@"Print…", @""), @selector(printDocument:), @"p", 0);
 
     PDAddItem(edit, NSLocalizedString(@"Undo", @""), @selector(undo:), @"z", 0);
     PDAddItem(edit, NSLocalizedString(@"Redo", @""), @selector(redo:), @"z", shift);

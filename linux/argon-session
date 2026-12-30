@@ -178,6 +178,11 @@ start_compositor() {
 
 : > "$log"
 crashes=0
+# the number of this Argonix, and of the one whose news this person saw last. Before 137 nobody wrote that down
+seenfile=${XDG_CONFIG_HOME:-$HOME/.config}/argonix/whats-new
+new=$(sed -n '/ProductUserVisibleVersion/s/.* r\([0-9]*\)<.*/\1/p' "$ARGON_ROOT/System/Library/CoreServices/SystemVersion.plist" 2> /dev/null); new=${new:-0}
+seen=$(cat "$seenfile" 2> /dev/null)
+case $seen in ''|*[!0-9]*) if [ -e "${XDG_CONFIG_HOME:-$HOME/.config}/org.puredarwin.Dock.plist" ]; then seen=136; else seen=$new; mkdir -p "${seenfile%/*}"; echo "$new" > "$seenfile"; fi ;; esac
 # the opening apps as paths under the root, Terminal alone by default as on PureDarwin
 opening=${ARGON_APPS:-Applications/Utilities/Terminal}
 while :; do
@@ -191,6 +196,12 @@ while :; do
         done
         # after a crash the open programs come back themselves or are gone, these are not opened again
         opening=
+        # what an update brought, once. Where nobody ever logged in before there is nothing new
+        if [ "$new" -gt "$seen" ] && [ ! -d /run/archiso ]; then
+            # after what opens by itself, so it is in front
+            (sleep 3; exec "$ARGON_ROOT/System/Library/CoreServices/WhatsNew.app/Contents/MacOS/WhatsNew" "$seen") > "$logs/WhatsNew.log" 2>&1 &
+            mkdir -p "${seenfile%/*}"; echo "$new" > "$seenfile"; seen=$new
+        fi
         # a trapped signal ends the first wait early
         while kill -0 "$compositor" 2> /dev/null; do wait "$compositor"; status=$?; done
     else

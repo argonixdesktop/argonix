@@ -1331,3 +1331,133 @@
 "Leave Out a Folder…" = "Ordner ausnehmen …";
 "Games and other big things that you can download again" = "Spiele und anderes Großes, das du wieder laden kannst";
 "Folders without a file history" = "Ordner ohne Dateiverlauf";
+
+"Printers" = "Drucker";
+
+"Add a printer" = "Drucker hinzufügen";
+
+"Shared Folders" = "Geteilte Ordner";
+
+"Line up displays" = "Bildschirme ausrichten";
+
+"The change could not be made." = "Die Änderung war nicht möglich.";
+
+"What's New" = "Neuigkeiten";
+
+"See what %@ brought" = "Was %@ gebracht hat";
+
+"Test Page" = "Testseite";
+
+"A test page is on its way to the printer." = "Eine Testseite ist unterwegs zum Drucker.";
+
+"The test page could not be printed." = "Die Testseite konnte nicht gedruckt werden.";
+
+"Out of paper" = "Kein Papier";
+
+"Needs paper" = "Braucht Papier";
+
+"Paper jam" = "Papierstau";
+
+"Out of toner" = "Kein Toner";
+
+"Toner is low" = "Wenig Toner";
+
+"Out of ink" = "Keine Tinte";
+
+"Ink is low" = "Wenig Tinte";
+
+"A door is open" = "Eine Klappe ist offen";
+
+"A cover is open" = "Eine Abdeckung ist offen";
+
+"Not reachable" = "Nicht erreichbar";
+
+"Connecting…" = "Verbinden …";
+
+"Paused" = "Angehalten";
+
+"Printing…" = "Druckt …";
+
+"Ready" = "Bereit";
+
+"The printer could not be changed." = "Der Drucker konnte nicht geändert werden.";
+
+"%d document waiting" = "%d Dokument wartet";
+
+"%d documents waiting" = "%d Dokumente warten";
+
+"Used unless you choose another" = "Wird benutzt, wenn du keinen anderen wählst";
+
+"Remove “%@”?" = "„%@“ entfernen?";
+
+"You can add it again at any time." = "Du kannst ihn jederzeit wieder hinzufügen.";
+
+"Use as Default" = "Als Standard";
+
+"Cancel All" = "Alle abbrechen";
+
+"Resume" = "Fortsetzen";
+
+"Print Test Page" = "Testseite drucken";
+
+"Add" = "Hinzufügen";
+
+"Getting the drivers for %@. This can take a few minutes…" = "Die Treiber für %@ werden geholt. Das kann einige Minuten dauern …";
+
+"Adding %@…" = "%@ wird hinzugefügt …";
+
+"There is no driver for this printer, or it does not answer." = "Für diesen Drucker gibt es keinen Treiber, oder er antwortet nicht.";
+
+"The printer did not answer. Make sure it is switched on, then try again." = "Der Drucker hat nicht geantwortet. Sieh nach, ob er eingeschaltet ist, und versuch es noch einmal.";
+
+"On USB, needs a driver that is downloaded" = "An USB, braucht einen Treiber, der geladen wird";
+
+"On USB" = "An USB";
+
+"On your network" = "In deinem Netzwerk";
+
+"Add a printer by its address" = "Drucker mit seiner Adresse hinzufügen";
+
+"The printer's own menu shows it, under Network. It looks like 192.168.1.20." = "Das Menü des Druckers zeigt sie unter Netzwerk. Sie sieht aus wie 192.168.1.20.";
+
+"Printer at %@" = "Drucker bei %@";
+
+"Your Printers" = "Deine Drucker";
+
+"Look Again" = "Noch einmal suchen";
+
+"By Address…" = "Mit Adresse …";
+
+"Looking for printers…" = "Drucker werden gesucht …";
+
+"Not the one you want?" = "Nicht der richtige dabei?";
+
+"No other printers found" = "Keine weiteren Drucker gefunden";
+
+"Nearby" = "In der Nähe";
+
+"Switch the printer on and connect it to the same Wi-Fi, or plug it in." = "Schalte den Drucker ein und verbinde ihn mit demselben WLAN, oder steck ihn an.";
+
+"To print, choose Print in a program, or right-click a file." = "Zum Drucken wähle Drucken in einem Programm, oder klick mit rechts auf eine Datei.";
+
+"Everyone on the network can open and change it" = "Alle im Netzwerk können ihn öffnen und ändern";
+
+"Everyone on the network can open it" = "Alle im Netzwerk können ihn öffnen";
+
+"With a password: open and change" = "Mit Passwort: öffnen und ändern";
+
+"With a password: open" = "Mit Passwort: öffnen";
+
+"Stop Sharing" = "Nicht mehr teilen";
+
+"Line up with %@" = "Ausrichten an %@";
+
+"Bottom" = "Unten";
+
+"Right" = "Rechts";
+
+"Center" = "Mitte";
+
+"Top" = "Oben";
+
+"Left" = "Links";

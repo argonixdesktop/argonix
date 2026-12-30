@@ -1056,7 +1056,7 @@ static void restoreTileOrder(NSMutableArray *items)
     DockEdgeView *_edgeView;
     CGFloat _out, _outGoal;
     NSTimeInterval _slid, _unused;
-    NSTimer *_slide, *_watch;
+    NSTimer *_slide, *_watch, *_dockFade;
 #else
 @interface DockController : NSObject <DockBarDelegate> {
 #endif
@@ -1076,9 +1076,11 @@ static void restoreTileOrder(NSMutableArray *items)
 }
 #ifdef __linux__
 - (void)readHiding;
+- (void)showLaunchpad;
 - (void)bringDock;
 - (CGFloat)dockSunk;
 - (void)placeEdge;
+- (void)fadeDock:(NSTimer *)timer;
 #endif
 - (void)reopenProcess:(pid_t)pid;
 @end
@@ -1540,6 +1542,13 @@ static BOOL notByItself(NSString *path)
     [_dock setAcceptsMouseMovedEvents:YES];
     [_dock setContentView:_bar];
 #ifdef __linux__
+    // made anew behind Launchpad, by a program that ended
+    if ([_picker isOpen]) {
+        [_dock setAlphaValue:0];
+        [_dock setIgnoresMouseEvents:YES];
+    }
+#endif
+#ifdef __linux__
     [_bar showPane];
     [_bar continueFrom:oldBar];
     [oldBar end];
@@ -1617,7 +1626,7 @@ static BOOL notByItself(NSString *path)
     int token;
 
 #ifdef __linux__
-    int glass, sizes, hide;
+    int glass, sizes, hide, pad;
     // a program that was kept or suggested before it was there shows when it comes, and goes when it is taken off
     int watch = inotify_init1(IN_CLOEXEC | IN_NONBLOCK);
     if (watch >= 0 && inotify_add_watch(watch, "/usr/share/applications", IN_MOVED_TO | IN_CREATE | IN_DELETE | IN_CLOSE_WRITE) >= 0) {
@@ -1638,6 +1647,7 @@ static BOOL notByItself(NSString *path)
         [self readMagnification];
         [self readHiding];
     });
+    notify_register_dispatch("org.argonix.launchpad.open", &pad, dispatch_get_main_queue(), ^(int t) { [self showLaunchpad]; });
     // Option-Command-D
     notify_register_dispatch("org.puredarwin.Dock.hiding", &hide, dispatch_get_main_queue(), ^(int t) {
         CFPreferencesAppSynchronize(CFSTR("org.puredarwin.Dock"));
@@ -1866,13 +1876,13 @@ static BOOL processesChanged(void)
         [bar setHover:nil];
         if (_picker == nil)
             _picker = [[AppPicker alloc] initWithFrame:NSMakeRect(0, 0, 300, 180)];
-        [_picker toggleAbove:[_dock convertBaseToScreen:NSMakePoint(0, NSMaxY([bar restRect]))].y owner:self];
+        [_picker toggleFor:self];
         return;
     }
     [_picker close];
     // on the live image until there is one: Settings has them
-    if ([item->path hasSuffix:@"/argonix-get-browser.desktop"]) {
-        CFPreferencesSetAppValue(CFSTR("OpenPane"), CFSTR("update"), CFSTR("org.puredarwin.Settings"));
+    if ([item->path hasSuffix:@"/argonix-get-browser.desktop"] || [item->path hasSuffix:@"/argonix-printers.desktop"]) {
+        CFPreferencesSetAppValue(CFSTR("OpenPane"), [item->path hasSuffix:@"/argonix-printers.desktop"] ? CFSTR("printers") : CFSTR("update"), CFSTR("org.puredarwin.Settings"));
         CFPreferencesAppSynchronize(CFSTR("org.puredarwin.Settings"));
         [[NSWorkspace sharedWorkspace] launchApplication:@"/Applications/Settings.app"];
         return;
@@ -1970,6 +1980,15 @@ static BOOL processesChanged(void)
 }
 
 #ifdef __linux__
+// asked for by What's New
+- (void)showLaunchpad
+{
+    if (_picker == nil)
+        _picker = [[AppPicker alloc] initWithFrame:NSMakeRect(0, 0, 300, 180)];
+    if (![_picker isOpen])
+        [_picker toggleFor:self];
+}
+
 - (void)openApplication:(NSString *)path
 {
     DockItem *item = nil;

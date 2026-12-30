@@ -11,6 +11,7 @@ uint32_t notify_post(const char *name);
 #import <objc/runtime.h>
 #import <AppKit/AppKit.h>
 #import "PDUtility.h"
+#import "PrintFiles.h"
 
 #define STRIP_H 66
 #define THUMB_W 72
@@ -368,6 +369,12 @@ static BOOL isImage(NSString *name)
     notify_post("org.puredarwin.Dock.prefs");
 }
 
+- (IBAction)printDocument:(id)sender
+{
+    if (_index < [_files count])
+        PrintFiles(@[ _files[_index] ], nil);
+}
+
 - (IBAction)showInFiles:(id)sender
 {
     [[NSWorkspace sharedWorkspace] launchApplication:@"/System/Library/CoreServices/Finder.app"];
@@ -404,6 +411,7 @@ static BOOL isImage(NSString *name)
 
     PDAddItem(file, NSLocalizedString(@"Show in Files", @""), @selector(showInFiles:), @"", 0);
     PDAddItem(file, NSLocalizedString(@"Set as Wallpaper", @""), @selector(setAsWallpaper:), @"", 0);
+    PDAddItem(file, NSLocalizedString(@"Print…", @""), @selector(printDocument:), @"p", 0);
     [file addItem:[NSMenuItem separatorItem]];
     PDAddItem(file, NSLocalizedString(@"Close", @""), @selector(performClose:), @"w", 0);
     PDAddItem(view, NSLocalizedString(@"Zoom to Fit", @""), @selector(zoomToFit:), @"9", 0);

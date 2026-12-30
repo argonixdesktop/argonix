@@ -1141,3 +1141,135 @@
 "Leave Out a Folder…" = "Leave Out a Folder…";
 "Games and other big things that you can download again" = "Games and other big things that you can download again";
 "Folders without a file history" = "Folders without a file history";
+
+"Printers" = "Printers";
+
+"Add a printer" = "Add a printer";
+
+"Shared Folders" = "Shared Folders";
+
+"Line up displays" = "Line up displays";
+
+"The change could not be made." = "The change could not be made.";
+
+"What's New" = "What's New";
+
+"See what %@ brought" = "See what %@ brought";
+
+"Test Page" = "Test Page";
+
+"A test page is on its way to the printer." = "A test page is on its way to the printer.";
+
+"The test page could not be printed." = "The test page could not be printed.";
+
+"Out of paper" = "Out of paper";
+
+"Needs paper" = "Needs paper";
+
+"Paper jam" = "Paper jam";
+
+"Out of toner" = "Out of toner";
+
+"Toner is low" = "Toner is low";
+
+"Out of ink" = "Out of ink";
+
+"Ink is low" = "Ink is low";
+
+"A door is open" = "A door is open";
+
+"A cover is open" = "A cover is open";
+
+"Not reachable" = "Not reachable";
+
+"Connecting…" = "Connecting…";
+
+"Paused" = "Paused";
+
+"Printing…" = "Printing…";
+
+"Ready" = "Ready";
+
+"The printer could not be changed." = "The printer could not be changed.";
+
+"%d document waiting" = "%d document waiting";
+
+"%d documents waiting" = "%d documents waiting";
+
+"Used unless you choose another" = "Used unless you choose another";
+
+"Remove" = "Remove";
+
+"Remove “%@”?" = "Remove “%@”?";
+
+"You can add it again at any time." = "You can add it again at any time.";
+
+"Use as Default" = "Use as Default";
+
+"Cancel All" = "Cancel All";
+
+"Resume" = "Resume";
+
+"Print Test Page" = "Print Test Page";
+
+"Add" = "Add";
+
+"Getting the drivers for %@. This can take a few minutes…" = "Getting the drivers for %@. This can take a few minutes…";
+
+"Adding %@…" = "Adding %@…";
+
+"There is no driver for this printer, or it does not answer." = "There is no driver for this printer, or it does not answer.";
+
+"The printer did not answer. Make sure it is switched on, then try again." = "The printer did not answer. Make sure it is switched on, then try again.";
+
+"On USB, needs a driver that is downloaded" = "On USB, needs a driver that is downloaded";
+
+"On USB" = "On USB";
+
+"On your network" = "On your network";
+
+"Add a printer by its address" = "Add a printer by its address";
+
+"The printer's own menu shows it, under Network. It looks like 192.168.1.20." = "The printer's own menu shows it, under Network. It looks like 192.168.1.20.";
+
+"Printer at %@" = "Printer at %@";
+
+"Your Printers" = "Your Printers";
+
+"Look Again" = "Look Again";
+
+"By Address…" = "By Address…";
+
+"Looking for printers…" = "Looking for printers…";
+
+"Not the one you want?" = "Not the one you want?";
+
+"No other printers found" = "No other printers found";
+
+"Nearby" = "Nearby";
+
+"Switch the printer on and connect it to the same Wi-Fi, or plug it in." = "Switch the printer on and connect it to the same Wi-Fi, or plug it in.";
+
+"To print, choose Print in a program, or right-click a file." = "To print, choose Print in a program, or right-click a file.";
+
+"Everyone on the network can open and change it" = "Everyone on the network can open and change it";
+
+"Everyone on the network can open it" = "Everyone on the network can open it";
+
+"With a password: open and change" = "With a password: open and change";
+
+"With a password: open" = "With a password: open";
+
+"Stop Sharing" = "Stop Sharing";
+
+"Line up with %@" = "Line up with %@";
+
+"Bottom" = "Bottom";
+
+"Right" = "Right";
+
+"Center" = "Center";
+
+"Top" = "Top";
+
+"Left" = "Left";

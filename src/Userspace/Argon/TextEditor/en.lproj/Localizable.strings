@@ -139,3 +139,27 @@
 /* No comment provided by engineer. */
 "Zoom" = "Zoom";
 
+
+"Print…" = "Print…";
+
+"No printer found" = "No printer found";
+
+"Switch it on and connect it to the same network, or plug it in. Then add it in Settings." = "Switch it on and connect it to the same network, or plug it in. Then add it in Settings.";
+
+"Open Settings" = "Open Settings";
+
+"Print on both sides" = "Print on both sides";
+
+"Printer" = "Printer";
+
+"Copies" = "Copies";
+
+"%lu files" = "%lu files";
+
+"Print “%@”" = "Print “%@”";
+
+"Print" = "Print";
+
+"It could not be printed" = "It could not be printed";
+
+"Settings, Printers shows whether the printer is ready." = "Settings, Printers shows whether the printer is ready.";

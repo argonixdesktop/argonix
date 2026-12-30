@@ -17,7 +17,7 @@
 
 - (BOOL)dockInUse
 {
-    return [_bar inUse] || [_edgeView isTouched] || [_picker isOpen] || [_fan isOpen] || [_stack isOpen];
+    return [_bar inUse] || [_edgeView isTouched] || [_fan isOpen] || [_stack isOpen];
 }
 
 - (void)slideDock:(NSTimer *)timer
@@ -48,6 +48,34 @@
     }
 }
 
+// the compositor fades it. Moved or ordered out it would give its space to the windows, which would jump
+- (void)fadeDock:(NSTimer *)timer
+{
+    CGFloat goal = [_picker isOpen] && !hiding ? 0 : 1, alpha = [_dock alphaValue], by = [[NSWorkspace sharedWorkspace] accessibilityDisplayShouldReduceMotion] ? 1 : .1;
+
+    alpha = alpha < goal ? MIN(goal, alpha + by) : MAX(goal, alpha - by);
+    [_dock setAlphaValue:alpha];
+    if (alpha == goal) {
+        [_dockFade invalidate];
+        _dockFade = nil;
+    }
+}
+
+- (void)launchpadOpened:(BOOL)open
+{
+    [_tip orderOut:nil];
+    if (hiding) {
+        [_watch invalidate];
+        _watch = nil;
+        [self moveDock:0];
+    }
+    [_dock setIgnoresMouseEvents:open];
+    if (_dockFade == nil) {
+        _dockFade = [NSTimer timerWithTimeInterval:1. / 60 target:self selector:@selector(fadeDock:) userInfo:nil repeats:YES];
+        [[NSRunLoop currentRunLoop] addTimer:_dockFade forMode:NSRunLoopCommonModes];
+    }
+}
+
 // only while the Dock is out and may go
 - (void)watchDock:(NSTimer *)timer
 {
@@ -64,7 +92,7 @@
 
 - (void)bringDock
 {
-    if (!hiding)
+    if (!hiding || [_picker isOpen])
         return;
     _unused = [NSDate timeIntervalSinceReferenceDate];
     if (_watch == nil) {

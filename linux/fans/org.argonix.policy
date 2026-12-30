@@ -32,6 +32,18 @@
     <defaults><allow_any>auth_admin</allow_any><allow_inactive>auth_admin</allow_inactive><allow_active>auth_admin_keep</allow_active></defaults>
     <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/argonix/bin/argonix-history</annotate>
   </action>
+  <action id="org.argonix.printers">
+    <description>Add or remove a printer</description>
+    <message>An administrator's password is needed to change the printers</message>
+    <defaults><allow_any>auth_admin</allow_any><allow_inactive>auth_admin</allow_inactive><allow_active>auth_admin_keep</allow_active></defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/argonix/bin/argonix-printers</annotate>
+  </action>
+  <action id="org.argonix.sharing">
+    <description>Share a folder with the local network</description>
+    <message>An administrator's password is needed to change what is shared</message>
+    <defaults><allow_any>auth_admin</allow_any><allow_inactive>auth_admin</allow_inactive><allow_active>auth_admin_keep</allow_active></defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/argonix/bin/argonix-sharing</annotate>
+  </action>
   <action id="org.argonix.update">
     <description>Install updates</description>
     <message>An administrator's password is needed to install the update</message>

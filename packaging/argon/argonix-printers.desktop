@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Printers
+Name[de]=Drucker
+Comment=Add a printer and see what is printing
+Comment[de]=Einen Drucker hinzufügen und sehen, was gedruckt wird
+Keywords=print;printer;scanner;
+Keywords[de]=drucken;drucker;
+Exec=/usr/lib/argonix/Applications/Settings.app/Contents/MacOS/Settings
+Icon=argonix-printers
+Categories=System;Settings;

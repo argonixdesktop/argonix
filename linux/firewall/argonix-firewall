@@ -4,6 +4,7 @@
 #        argonix-firewall lan on | off whether computers of the local network may
 #        argonix-firewall ssh on | off whether remote login may be reached, from the local network and over Tailscale only.
 #                                      Others are kept from it while the firewall is off too
+#        argonix-firewall share on | off whether folders shared here may be reached from the local network. argonix-sharing does this
 #        argonix-firewall apply        puts into effect what was chosen. The start of the computer does this
 #        argonix-firewall state        three lines, on or off: the firewall, the local network, remote login
 # What this computer starts itself always works, answers included. Chosen is kept in /etc/argonix/firewall, on without it.
@@ -13,8 +14,8 @@ set -uo pipefail
 export PATH=/usr/bin LC_ALL=C
 file=/etc/argonix/firewall
 value() { local v; v=$(sed -n "s/^$1=//p" "$file" 2> /dev/null | tail -1); case $v in on|off) echo "$v" ;; *) echo "$2" ;; esac; }
-all=$(value firewall on) lan=$(value lan off) ssh=$(value ssh off)
-keep() { install -d /etc/argonix && printf 'firewall=%s\nlan=%s\nssh=%s\n' "$all" "$lan" "$ssh" > "$file.new" && chmod 644 "$file.new" && mv "$file.new" "$file"; }
+all=$(value firewall on) lan=$(value lan off) ssh=$(value ssh off) share=$(value share off)
+keep() { install -d /etc/argonix && printf 'firewall=%s\nlan=%s\nssh=%s\nshare=%s\n' "$all" "$lan" "$ssh" "$share" > "$file.new" && chmod 644 "$file.new" && mv "$file.new" "$file"; }
 rules() {
     # one change for the kernel: either all of it is there or what was before
     echo 'table inet argonix; delete table inet argonix'
@@ -34,6 +35,7 @@ N
         tcp dport 22 drop
 N
     [ "$all" = on ] || { printf '    }\n}\n'; return 0; }
+    [ "$share" != on ] || printf '        iifname { "tailscale0", "wg*", "tun*", "tap*", "ppp*" } tcp dport 445 drop\n        ip saddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } tcp dport 445 accept\n        ip6 saddr { fe80::/10, fc00::/7 } tcp dport 445 accept\n'
     cat << 'N'
         # a private network of the person's own, and what runs in containers and virtual machines here
         iifname { "tailscale0", "wg*", "virbr*", "docker*", "br-*", "podman*", "waydroid*" } accept
@@ -59,5 +61,6 @@ case "${1:-} ${2:-}" in
 'on '|'off ') all=$1; apply && keep ;;
 'lan on'|'lan off') lan=$2; apply && keep ;;
 'ssh on'|'ssh off') ssh=$2; apply && keep ;;
-*) sed -n '2,10s/^# //p' "$0" >&2; exit 2 ;;
+'share on'|'share off') share=$2; apply && keep ;;
+*) sed -n '2,11s/^# //p' "$0" >&2; exit 2 ;;
 esac

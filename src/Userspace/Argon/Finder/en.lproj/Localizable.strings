@@ -220,3 +220,79 @@
 "Nothing that was kept here is missing." = "Nothing that was kept here is missing.";
 "There is no other version of this yet." = "There is no other version of this yet.";
 "This is left out of the file history. Settings can change that." = "This is left out of the file history. Settings can change that.";
+
+"Print…" = "Print…";
+
+"No printer found" = "No printer found";
+
+"Switch it on and connect it to the same network, or plug it in. Then add it in Settings." = "Switch it on and connect it to the same network, or plug it in. Then add it in Settings.";
+
+"Open Settings" = "Open Settings";
+
+"Print on both sides" = "Print on both sides";
+
+"Printer" = "Printer";
+
+"Copies" = "Copies";
+
+"%lu files" = "%lu files";
+
+"Print “%@”" = "Print “%@”";
+
+"Print" = "Print";
+
+"It could not be printed" = "It could not be printed";
+
+"Settings, Printers shows whether the printer is ready." = "Settings, Printers shows whether the printer is ready.";
+
+"Shared on Network…" = "Shared on Network…";
+
+"Share on Network…" = "Share on Network…";
+
+"Mac or Linux: smb://%@.local/%@\nWindows: \\\\%@.local\\%@" = "Mac or Linux: smb://%@.local/%@\nWindows: \\\\%@.local\\%@";
+
+"Name: %@, and the password you chose." = "Name: %@, and the password you chose.";
+
+"On another Argonix, Files shows this computer under Network." = "On another Argonix, Files shows this computer under Network.";
+
+"There is already a shared folder with this name." = "There is already a shared folder with this name.";
+
+"This name has characters in it that other computers do not understand." = "This name has characters in it that other computers do not understand.";
+
+"Another file server is already running on this computer." = "Another file server is already running on this computer.";
+
+"Nothing was shared." = "Nothing was shared.";
+
+"“%@” is shared" = "“%@” is shared";
+
+"Done" = "Done";
+
+"Stop Sharing" = "Stop Sharing";
+
+"The folder is still shared" = "The folder is still shared";
+
+"The change could not be made." = "The change could not be made.";
+
+"With a password" = "With a password";
+
+"Everyone here" = "Everyone here";
+
+"Only open files" = "Only open files";
+
+"Open and change" = "Open and change";
+
+"Who" = "Who";
+
+"They can" = "They can";
+
+"Password" = "Password";
+
+"Share “%@”" = "Share “%@”";
+
+"Computers and phones on your local network can open this folder, nobody on the internet can. Choose a new password for it, or let in everyone who is on your network." = "Computers and phones on your local network can open this folder, nobody on the internet can. Choose a new password for it, or let in everyone who is on your network.";
+
+"Share" = "Share";
+
+"The password needs at least four characters." = "The password needs at least four characters.";
+
+"The folder is not shared" = "The folder is not shared";

@@ -20,6 +20,10 @@
 #ifdef ARGON_FINDER_SERVICES
 #import "FinderHistory.h"
 #import "FinderOpen.h"
+#ifdef ARGON_FINDER_SERVICES
+#import "FinderShare.h"
+#import "PrintFiles.h"
+#endif
 #import "ArgonDesktopApps.h"
 #endif
 #import <AppKit/NSInterfaceTheme.h>
@@ -2766,6 +2770,25 @@ static unsigned long long sizeOfPath(NSString *path)
 }
 
 #ifdef ARGON_FINDER_SERVICES
+- (void)shareFolder:(NSMenuItem *)sender { FinderShareFolder([sender representedObject], [self window]); }
+
+// the chosen files, when every one of them can be printed
+- (NSArray *)printable
+{
+    NSMutableArray *paths = [NSMutableArray array];
+
+    for (NSUInteger i = [_selection firstIndex]; i != NSNotFound; i = [_selection indexGreaterThanIndex:i]) {
+        FinderEntry *e = [_entries objectAtIndex:i];
+
+        if (e->kind != KindFile || !PrintCan(e->full))
+            return @[];
+        [paths addObject:e->full];
+    }
+    return paths;
+}
+
+- (void)printSelection:(id)sender { PrintFiles([self printable], nil); }
+
 - (void)showVersions:(id)sender
 {
     NSString *path = [[self selectedPaths] firstObject];
@@ -3063,6 +3086,10 @@ static void archivesChanged(NSInteger by)
 #ifdef ARGON_FINDER_SERVICES
         if ([_selection count] == 1 && ![self inTrash] && FinderHistoryCovers(((FinderEntry *)[_entries objectAtIndex:i])->full))
             contextItem(menu, NSLocalizedString(@"Earlier Versions…", @""), @selector(showVersions:), self, nil);
+        if ([_selection count] == 1 && ![self inTrash] && FinderCanShare(((FinderEntry *)[_entries objectAtIndex:i])->full))
+            contextItem(menu, FinderShared(((FinderEntry *)[_entries objectAtIndex:i])->full) ? NSLocalizedString(@"Shared on Network…", @"") : NSLocalizedString(@"Share on Network…", @""), @selector(shareFolder:), self, ((FinderEntry *)[_entries objectAtIndex:i])->full);
+        if ([[self printable] count] > 0)
+            contextItem(menu, NSLocalizedString(@"Print…", @""), @selector(printSelection:), self, nil);
 #endif
         contextItem(menu, NSLocalizedString(@"Rename…", @""), @selector(renameSelection:), self, nil);
         contextItem(menu, NSLocalizedString(@"Duplicate", @""), @selector(duplicate:), self, nil);
@@ -3080,6 +3107,8 @@ static void archivesChanged(NSInteger by)
 #ifdef ARGON_FINDER_SERVICES
         if (![self inTrash] && FinderHistoryCovers(_path))
             contextItem(menu, NSLocalizedString(@"Deleted Files…", @""), @selector(showDeleted:), self, nil);
+        if (![self inTrash] && FinderCanShare(_path))
+            contextItem(menu, FinderShared(_path) ? NSLocalizedString(@"Shared on Network…", @"") : NSLocalizedString(@"Share on Network…", @""), @selector(shareFolder:), self, _path);
 #endif
         [menu addItem:[NSMenuItem separatorItem]];
         contextItem(menu, NSLocalizedString(@"Paste", @""), @selector(paste:), self, nil);
@@ -3975,6 +4004,10 @@ static id dockPref(CFStringRef key)
 #ifdef ARGON_FINDER_SERVICES
         if ([_selection count] == 1 && ![self inTrash] && FinderHistoryCovers(((FinderEntry *)[_entries objectAtIndex:i])->full))
             contextItem(menu, NSLocalizedString(@"Earlier Versions…", @""), @selector(showVersions:), self, nil);
+        if ([_selection count] == 1 && ![self inTrash] && FinderCanShare(((FinderEntry *)[_entries objectAtIndex:i])->full))
+            contextItem(menu, FinderShared(((FinderEntry *)[_entries objectAtIndex:i])->full) ? NSLocalizedString(@"Shared on Network…", @"") : NSLocalizedString(@"Share on Network…", @""), @selector(shareFolder:), self, ((FinderEntry *)[_entries objectAtIndex:i])->full);
+        if ([[self printable] count] > 0)
+            contextItem(menu, NSLocalizedString(@"Print…", @""), @selector(printSelection:), self, nil);
 #endif
         if (!disk) {
             contextItem(menu, NSLocalizedString(@"Rename…", @""), @selector(renameSelection:), self, nil);

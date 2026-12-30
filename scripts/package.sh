@@ -9,7 +9,7 @@ export ARGON_VERSION=$version.r$((100 + $(git -C "$ARGON_TOP" rev-list --count H
 "$ARGON_TOP/scripts/stage.sh"
 "$ARGON_TOP/scripts/old-processors.sh"
 rm -rf "$out" "$ARGON_TOP/build/makepkg"; mkdir -p "$out" "$ARGON_TOP/build/makepkg"
-cp "$ARGON_TOP"/packaging/argon/{PKGBUILD,argonix-keyring.install} "$ARGON_TOP/build/makepkg/"
+cp "$ARGON_TOP"/packaging/argon/{PKGBUILD,argonix.install,argonix-keyring.install} "$ARGON_TOP/build/makepkg/"
 "$ARGON_TOP/scripts/sign.sh" keyring
 cd "$ARGON_TOP/build/makepkg"
 # what the packages need is checked when they are installed, the build is over by now

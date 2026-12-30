@@ -293,6 +293,16 @@ static NSString *profileTitle(NSString *name)
 // the helper runs as root through polkit, which lets the person at the computer do it
 - (void)runHelper:(NSString *)program arguments:(NSArray *)arguments waiting:(NSString *)waiting
 {
+    [self runHelper:program arguments:arguments waiting:waiting then:^(int status) {
+        // 126: the password window was closed
+        [self setMessage:status == 0 || status == 126 ? nil : NSLocalizedString(@"The change could not be made.", @"")];
+        FansRead(&fanState);
+        [self setNeedsDisplay:YES];
+    }];
+}
+
+- (void)runHelper:(NSString *)program arguments:(NSArray *)arguments waiting:(NSString *)waiting then:(void (^)(int status))then
+{
     NSString *path = [[[[NSProcessInfo processInfo] environment][@"ARGON_ROOT"] ?: @"/usr/lib/argonix" stringByAppendingPathComponent:@"bin"] stringByAppendingPathComponent:program];
     NSTask *task = [[[NSTask alloc] init] autorelease];
     NSPipe *errors = [NSPipe pipe];
@@ -317,12 +327,7 @@ static NSString *profileTitle(NSString *name)
         NSString *why = [[[NSString alloc] initWithData:said encoding:NSUTF8StringEncoding] autorelease];
         if (status != 0)
             NSLog(@"Settings: %@ ended with %d: %@", program, status, why);
-        dispatch_async(dispatch_get_main_queue(), ^{
-            // 126: the password window was closed
-            [self setMessage:status == 0 || status == 126 ? nil : NSLocalizedString(@"The change could not be made.", @"")];
-            FansRead(&fanState);
-            [self setNeedsDisplay:YES];
-        });
+        dispatch_async(dispatch_get_main_queue(), ^{ then(status); });
         [pool release];
     });
 }
@@ -799,6 +804,8 @@ static NSString *zoneRegion;
     }
     if (bt != NULL)
         BTScan(blue);
+    if ([pane isEqualToString:@"printers"])
+        [self printersOpened];
     if ([pane isEqualToString:@"fans"])
         FansRead(&fanState);
     if ([pane isEqualToString:@"fans"])

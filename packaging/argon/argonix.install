@@ -1,0 +1,8 @@
+# names that end in .local, those of printers among them, are asked for on the local network. Otherwise the router is asked, and some answer with themselves
+names() {
+    local f=etc/nsswitch.conf
+    [ -f $f ] && ! grep -q '^hosts:.*mdns' $f || return 0
+    if grep -q '^hosts:.* resolve' $f; then sed -i '/^hosts:/s/ resolve/ mdns_minimal [NOTFOUND=return] resolve/' $f; else sed -i '/^hosts:/s/ dns/ mdns_minimal [NOTFOUND=return] dns/' $f; fi
+}
+post_install() { names; }
+post_upgrade() { names; }

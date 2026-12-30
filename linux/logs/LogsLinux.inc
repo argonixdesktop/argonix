@@ -42,7 +42,63 @@ static BOOL journalWhole(void)
     return whole;
 }
 
+// what the system writes as an error or a warning at every start or under a normal use, and nobody can or has to do anything about. The
+// program that writes it and a part of what it says, seen on computers of ours: only add what was looked into
+static BOOL isNoise(NSString *who, NSString *msg)
+{
+    static const struct { NSString *who, *part; } known[] = {
+        // a feature of processors this one does not have
+        { @"kernel", @"TDX not supported" }, { @"kernel", @"SEV-SNP" }, { @"kernel", @"SGX disabled" },
+        { @"kernel", @"supports DRM functions and may not be fully accessible" }, { @"kernel", @"taints kernel" }, { @"kernel", @"Tainted: " }, { @"kernel", @"NVRM: loading NVIDIA UNIX" },
+        // written while the computer goes down, which it does anyway
+        { @"kernel", @"watchdog did not stop!" },
+        // a virtual machine asks for something processors do not have, and goes on without
+        { @"kernel", @"Unhandled WRMSR" }, { @"kernel", @"Unhandled RDMSR" }, { @"kernel", @"ignored rdmsr" }, { @"kernel", @"ignored wrmsr" },
+        // the login screen looks whether an account has a password before anybody typed one. A wrong one says "authentication failure"
+        { @"greetd", @"conversation failed" }, { @"greetd", @"could not identify password for" }, { @"greetd", @"i/o error: Connection refused" },
+        // services that are not part of Argonix, asked for in case they are there
+        { @"dbus-broker-launch", @"Activation request for" }, { @"accounts-daemon", @"homed users" }, { @"accounts-daemon", @"/etc/tcb" },
+        { @"wireplumber", @"percentage from UPower" }, { @"(bluetoothd)", @"ConfigurationDirectory" }, { @"avahi-daemon", @"No NSS support for mDNS" }, { @"avahi-daemon", @"Missed message org.freedesktop.DBus.Properties::GetAll" },
+        // a program that asked them for something ended before the answer
+        { @"rtkit-daemon", @"dbus_message_get_unix_user() failed" }, { @"rtkit-daemon", @"PolicyKit call failed: Unix process subject" }, { @"polkitd", @"Error converting subject to JS object: Process" },
+    };
+
+    // the kernel puts empty lines around some of its messages
+    if ([[msg stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]] length] == 0)
+        return YES;
+    for (size_t i = 0; i < sizeof(known) / sizeof(*known); i++)
+        if ([who isEqualToString:known[i].who] && [msg rangeOfString:known[i].part].location != NSNotFound)
+            return YES;
+    return NO;
+}
+
 @implementation LogsView (Journal)
+
+// "Failed to start X." is over when "Started X." or "Finished X." comes later: it was tried again
+- (void)settled:(NSString *)msg
+{
+    NSString *what = nil;
+
+    for (NSString *word in @[ @"Started ", @"Finished " ])
+        if ([msg hasPrefix:word])
+            what = [msg substringFromIndex:[word length]];
+    NSRange over = [msg rangeOfString:@": Deactivated successfully."];
+    NSString *unit = over.location != NSNotFound ? [[msg substringToIndex:over.location] stringByAppendingString:@": Failed with result"] : nil;
+    if (what == nil && unit == nil)
+        return;
+    // "x.service - What it is." and "What it is." are one
+    what = what ?: @"";
+    NSRange dash = [what rangeOfString:@" - "];
+    NSString *failed = [@"Failed to start " stringByAppendingString:what], *shorter = dash.location != NSNotFound ? [@"Failed to start " stringByAppendingString:[what substringFromIndex:NSMaxRange(dash)]] : failed;
+    for (LogLine *l in _lines) {
+        if (l->level == LevelInfo || !([l->msg isEqualToString:failed] || [l->msg isEqualToString:shorter] || (unit != nil && [l->msg hasPrefix:unit])))
+            continue;
+        [_counts removeObject:@"problems"];
+        l->level = LevelInfo;
+        if ([_selected isEqualToString:@"problems"] || _problemsOnly)
+            [_shown removeObjectIdenticalTo:l];
+    }
+}
 
 // this startup's messages, from the newest JOURNAL_FIRST on
 - (sd_journal *)journal
@@ -101,6 +157,7 @@ static BOOL journalWhole(void)
             strftime(b, sizeof(b), "%H:%M:%S", &t);
             when = [NSString stringWithFormat:@"%s.%03d", b, (int)(usec / 1000 % 1000)];
         }
+        NSString *name = who;
         if (pid != nil && ![source isEqualToString:@"kernel"])
             who = [NSString stringWithFormat:@"%@[%@]", who, pid];
         for (NSString *part in [msg componentsSeparatedByString:@"\n"]) {
@@ -115,7 +172,9 @@ static BOOL journalWhole(void)
             l->msg = [line copy];
             l->source = [source copy];
             // the one who wrote it says how bad it is, no guessing from words
-            l->level = p <= 3 || [source isEqualToString:@"crash"] ? LevelError : p == 4 ? LevelWarn : LevelInfo;
+            l->level = [source isEqualToString:@"crash"] ? LevelError : p > 4 || isNoise(name, line) ? LevelInfo : p <= 3 ? LevelError : LevelWarn;
+            if (p > 4 && pid != nil && [name isEqualToString:@"systemd"])
+                [self settled:line];
             l->added = now;
             [_lines addObject:l];
             [self count:l by:1];

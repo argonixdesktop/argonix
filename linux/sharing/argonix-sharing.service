@@ -1,0 +1,33 @@
+[Unit]
+Description=Folders shared with the local network
+After=network.target
+ConditionPathExists=/etc/argonix/smb.conf
+
+[Service]
+Type=notify
+ExecStart=/usr/bin/smbd --foreground --no-process-group --debug-stdout --configfile=/etc/argonix/smb.conf
+ExecReload=/usr/bin/kill -HUP $MAINPID
+RuntimeDirectory=argonix-sharing
+Restart=on-failure
+LimitNOFILE=16384
+# it reads and writes as the people whose folders these are, and has no business in the rest
+ProtectSystem=strict
+ReadWritePaths=/var/lib/argonix/samba
+ReadWritePaths=-/home -/run/media
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+PrivateDevices=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+
+[Install]
+WantedBy=multi-user.target
