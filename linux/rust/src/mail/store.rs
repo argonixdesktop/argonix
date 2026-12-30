@@ -72,9 +72,9 @@ impl Store {
     }
     pub fn with(db: Connection) -> Res<Store> {
         db.busy_timeout(std::time::Duration::from_secs(20))?;
-        db.execute_batch(&format!("pragma journal_mode=wal; pragma synchronous=normal; pragma secure_delete=on;{SCHEMA}"))?;
-        // 0 for an account that has only calendars
-        if !db.all("pragma table_info(accounts)", &[])?.iter().any(|c| text(c, "name") == "mail") { db.execute("alter table accounts add column mail int default 1", [])?; }
+        db.execute_batch(&format!("pragma journal_mode=wal; pragma synchronous=normal; pragma secure_delete=on;{SCHEMA}{}", super::rules::SCHEMA))?;
+        // mail is 0 for an account that has only calendars. fresh is 1 until the rules looked at a message, came is when it was first seen, 0 when it was there from the beginning
+        for (t, c, usual) in [("accounts", "mail", 1), ("messages", "fresh", 0), ("messages", "came", 0)] { if !db.all(&format!("pragma table_info({t})"), &[])?.iter().any(|r| text(r, "name") == c) { db.execute(&format!("alter table {t} add column {c} int default {usual}"), [])?; } }
         Ok(Store { db: Mutex::new(db) })
     }
     /// The store for several steps in a row. Nothing else of it may be called meanwhile.
@@ -84,6 +84,8 @@ impl Store {
     pub fn run(&self, q: &str, a: &[&dyn ToSql]) -> Res<i64> { self.db().run(q, a) }
     /// All of it or nothing.
     pub fn together<T>(&self, f: impl FnOnce(&Connection) -> Res<T>) -> Res<T> { let mut d = self.db(); let t = d.transaction()?; let r = f(&t)?; t.commit()?; Ok(r) }
+    pub fn setting(&self, k: &str) -> Option<Value> { let r = noted("settings", self.one("select value from settings where key=?", &[&k]))??; serde_json::from_str(text(&r, "value")).ok() }
+    pub fn set(&self, k: &str, v: &Value) -> Res<()> { self.run("insert or replace into settings values(?,?)", &[&k, &v.to_string()])?; Ok(()) }
     pub fn forget(&self, ids: &[i64]) -> Res<()> { self.together(|d| d.forget(ids)) }
 
     pub fn raw(&self, id: i64) -> Res<Option<Vec<u8>>> {

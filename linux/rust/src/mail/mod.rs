@@ -16,6 +16,7 @@ pub mod html;
 pub mod imap;
 pub mod message;
 pub mod post;
+pub mod rules;
 pub mod service;
 pub mod smtp;
 pub mod store;

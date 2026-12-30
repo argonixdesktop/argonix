@@ -1,0 +1,2290 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Argonix <argonix@localhost>
+Date: Tue, 29 Dec 2026 21:26:31 -0600
+Subject: [PATCH 18/18] Mail's service is a Rust program now
+
+It is in linux/rust with the others. This was the last Python that ran on the desktop.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ linux/calendar/argonix-calendar.py |  825 -----------------------
+ linux/calendar/argonix-ical.py     |  418 ------------
+ linux/mail/argonix-maild           | 1012 ----------------------------
+ 3 files changed, 2255 deletions(-)
+ delete mode 100644 linux/calendar/argonix-calendar.py
+ delete mode 100644 linux/calendar/argonix-ical.py
+ delete mode 100755 linux/mail/argonix-maild
+
+diff --git a/linux/calendar/argonix-calendar.py b/linux/calendar/argonix-calendar.py
+deleted file mode 100644
+index 0a6ee1ae..00000000
+--- a/linux/calendar/argonix-calendar.py
++++ /dev/null
+@@ -1,825 +0,0 @@
+-# argonix-calendar.py - the calendars of one person: kept in step with their servers, changed, searched and announced
+-# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+-#
+-# A part of argonix-maild, so that Mail and Calendar share the accounts and their passwords. Its methods are do_cal_*.
+-import base64, collections, contextlib, datetime as dt, functools, http.client, json, os, re, socket, ssl, subprocess, threading, time, urllib.parse, uuid
+-import xml.etree.ElementTree as ET
+-from xml.sax.saxutils import escape
+-
+-ical = maild = None             # set by argonix-maild, which loads both
+-D, C, S, A = '{DAV:}', '{urn:ietf:params:xml:ns:caldav}', '{http://calendarserver.org/ns/}', '{http://apple.com/ns/ical/}'
+-SPACES = 'xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:s="http://calendarserver.org/ns/" xmlns:a="http://apple.com/ns/ical/"'
+-COLOURS = ['#1badf8', '#63da38', '#ff9500', '#cc73e1', '#ff2968', '#a2845e', '#5856d6', '#00c7be']
+-OFTEN, SELDOM = 120, 900        # seconds between two looks at a server, with Calendar open and without
+-SCHEMA = '''
+-create table if not exists cal_servers(account integer primary key, home text, inbox int default 0, mine text default '', url text default '');
+-create table if not exists calendars(id integer primary key, account int, url text, name text, colour text, ctag text default '', token text default '', readonly int default 0,
+-  shown int default 1, place int default 0, synced int default 0, feed text default '', etag text default '', renamed int default 0);
+-create table if not exists items(id integer primary key, calendar int, href text, etag text default '', uid text, data text, first int, last int, ahead int, words text,
+-  dirty int default 0, gone int default 0, rev int default 0);
+-create unique index if not exists by_href on items(calendar, href);
+-create index if not exists by_time on items(calendar, first);
+-create table if not exists settings(key text primary key, value text);
+-'''
+-
+-class Refusal(Exception):
+-    def __init__(self, status): super().__init__(f'status {status}'); self.status = status
+-
+-# --- talking to a server
+-
+-class Dav:
+-    """Basic login over TLS only. The password goes to the server that was meant and to others of the same provider."""
+-    def __init__(self, base, login, password):
+-        self.base, self.lines, self.lock = base, {}, threading.Lock(); self.login = 'Basic ' + base64.b64encode(f'{login}:{password}'.encode()).decode(); self.password = password
+-        self.site = self.site_of(urllib.parse.urlsplit(base).hostname or ''); self.context = ssl.create_default_context()
+-    @staticmethod
+-    def site_of(host): p = host.lower().split('.'); return host if host.replace('.', '').isdigit() or ':' in host else '.'.join(p[-3 if len(p) > 2 and len(p[-1]) == 2 and len(p[-2]) <= 3 else -2:])
+-    def close(self):
+-        for c in self.lines.values(): c.close()
+-        self.lines = {}
+-    def once(self, method, url, body, headers):
+-        u = urllib.parse.urlsplit(url)
+-        if u.scheme != 'https' or self.site_of(u.hostname) != self.site: raise maild.Refused(f'The server sends this computer on to {u.scheme}://{u.hostname}. Your password was not sent there.')
+-        for again in (False, True):
+-            c = self.lines.get(u.netloc); fresh = c is None
+-            if fresh: c = self.lines[u.netloc] = http.client.HTTPSConnection(u.hostname, u.port or 443, timeout=60, context=self.context)
+-            try:
+-                c.request(method, urllib.parse.quote(u.path or '/', safe="/%:@!$&'()*+,;=~-._") + ('?' + u.query if u.query else ''), body=body.encode() if isinstance(body, str) else body,
+-                          headers={'Authorization': self.login, 'User-Agent': 'Argonix-Calendar/1', 'Accept': '*/*', **headers})
+-                r = c.getresponse(); data = r.read(64 << 20); return r.status, r.headers, data
+-            except (http.client.HTTPException, OSError) as e:
+-                c.close(); self.lines.pop(u.netloc, None)
+-                # a line left open too long is closed by the other side, that says nothing about the server
+-                if fresh or isinstance(e, ssl.SSLError) or (method not in ('PROPFIND', 'REPORT', 'GET') and not isinstance(e, (http.client.RemoteDisconnected, BrokenPipeError))): raise
+-    def ask(self, method, url, body=None, depth=None, **headers):
+-        h = {k.replace('_', '-'): v for k, v in headers.items()}
+-        if depth is not None: h['Depth'] = str(depth)
+-        if body is not None and method in ('PROPFIND', 'REPORT', 'PROPPATCH', 'MKCALENDAR'): h.setdefault('Content-Type', 'application/xml; charset=utf-8')
+-        url = urllib.parse.urljoin(self.base, url)
+-        for _ in range(6):
+-            status, got, data = self.once(method, url, body, h)
+-            if status in (301, 302, 303, 307, 308) and got.get('Location'): url = urllib.parse.urljoin(url, got['Location']); continue
+-            if status == 401: raise PermissionError('not accepted')
+-            if status == 429 or status >= 500: raise ConnectionError(f'busy, {status}')
+-            if status >= 300: raise Refusal(status)
+-            return url, got, data
+-        raise Refusal(310)
+-    def props(self, method, url, body, depth=0):
+-        """[(address, status, {name: element})] of an answer with many parts."""
+-        url, headers, data = self.ask(method, url, body, depth)
+-        if b'<!DOCTYPE' in data[:2000] or b'<!ENTITY' in data: raise Refusal(500)
+-        try: tree = ET.fromstring(data)
+-        except ET.ParseError: raise Refusal(500)
+-        out = []; code = lambda e: int(m[1]) if e is not None and (m := re.search(r'\s(\d{3})\b', e.text or '')) else 200
+-        for r in tree.iter(D + 'response'):
+-            found = {}
+-            for s in r.findall(D + 'propstat'):
+-                if code(s.find(D + 'status')) < 300: found.update({p.tag: p for p in (s.find(D + 'prop') if s.find(D + 'prop') is not None else ())})
+-            out.append((urllib.parse.urljoin(url, (r.findtext(D + 'href') or '').strip()), code(r.find(D + 'status')), found))
+-        return out, tree, headers
+-    def find(self, url, *names, depth=0): return self.props('PROPFIND', url, f'<?xml version="1.0" encoding="utf-8"?><d:propfind {SPACES}><d:prop>{"".join(f"<{n}/>" for n in names)}</d:prop></d:propfind>', depth)
+-
+-path_of = lambda url: urllib.parse.unquote(urllib.parse.urlsplit(url).path)
+-inner = lambda e: (e.findtext(D + 'href') or '').strip() if e is not None else ''
+-
+-def starts(a, own=''):
+-    """Where to begin looking for somebody's calendars."""
+-    me, domain = urllib.parse.quote(a['login'] or a['address'], safe='@'), (a['address'] or '').rpartition('@')[2].lower()
+-    if own: return [own]
+-    match a['provider']:
+-        # the older address, the newer one of Google takes no app passwords
+-        case 'Gmail': return [f'https://www.google.com/calendar/dav/{urllib.parse.quote(a["address"], safe="")}/user']
+-        case 'iCloud': return ['https://caldav.icloud.com/']
+-        case 'Fastmail': return [f'https://caldav.fastmail.com/dav/principals/user/{me}/']
+-        case 'Yahoo': return ['https://caldav.calendar.yahoo.com/.well-known/caldav']
+-        case 'AOL': return ['https://caldav.aol.com/.well-known/caldav']
+-    hosts = [h for h in dict.fromkeys([domain, a['imap_host'], f'caldav.{domain}', f'calendar.{domain}', f'dav.{domain}']) if h]
+-    return [f'https://{h}/.well-known/caldav' for h in hosts]
+-
+-def offers(url):
+-    """Whether there is a calendar server at all, asked without a word about who asks."""
+-    try:
+-        for _ in range(4):
+-            u = urllib.parse.urlsplit(url)
+-            if u.scheme != 'https': return None
+-            c = http.client.HTTPSConnection(u.hostname, u.port or 443, timeout=8, context=ssl.create_default_context())
+-            try:
+-                c.request('PROPFIND', u.path or '/', body='<?xml version="1.0"?><propfind xmlns="DAV:"><prop><current-user-principal/></prop></propfind>', headers={'Depth': '0', 'Content-Type': 'application/xml', 'User-Agent': 'Argonix-Calendar/1'})
+-                r = c.getresponse(); r.read(1 << 20)
+-            finally: c.close()
+-            if r.status in (301, 302, 303, 307, 308) and r.headers.get('Location'): url = urllib.parse.urljoin(url, r.headers['Location']); continue
+-            return url if r.status == 401 and any('basic' in v.lower() for v in r.headers.get_all('WWW-Authenticate') or []) or r.status == 207 else None
+-    except (OSError, http.client.HTTPException): return None
+-
+-class Tie(threading.Thread):
+-    """Keeps the calendars of one account and its server the same."""
+-    def __init__(self, book, account):
+-        super().__init__(daemon=True, name=f"calendar {account['id']}"); self.book, self.s, self.account = book, book.store, account
+-        self.stop, self.wake, self.state, self.error, self.dav = False, threading.Event(), 'connecting', '', None
+-    def set_state(self, state, error=''):
+-        if (state, error) != (self.state, self.error): self.state, self.error = state, error; self.book.tell({'event': 'calendars'})
+-    def calendars(self): return self.s.all('select * from calendars where account=? order by place,id', self.account['id'])
+-    def run(self):
+-        wait = 0
+-        while not self.stop:
+-            self.wake.clear()
+-            try:
+-                if not self.dav:
+-                    password = maild.password_of(self.account['id']); self.server(password)
+-                if self.state != 'ready': self.set_state('checking')
+-                self.errands(); self.list(); self.errands()
+-                for c in self.calendars():
+-                    if self.stop: return
+-                    self.sync(c)
+-                self.set_state('ready'); wait = OFTEN if self.book.open() else SELDOM
+-            except PermissionError: self.close(); self.set_state('password', 'The calendar server does not accept the password.'); wait = 900
+-            except LookupError: self.close(); self.set_state('none'); wait = 6 * 3600
+-            except maild.Refused as e: self.close(); self.set_state('refused', str(e)); wait = 3600
+-            except Refusal as e: maild.log('calendar', self.account['id'], e); self.close(); self.set_state('refused', f'The calendar server did not answer as expected ({e.status}).'); wait = 900
+-            except (OSError, http.client.HTTPException, subprocess.TimeoutExpired) as e: maild.log('calendar', self.account['id'], type(e).__name__, str(e)[:120]); self.close(); self.set_state('offline'); wait = min(600, max(30, wait * 2 if wait < 600 else 30))
+-            except Exception as e: maild.log('calendar', self.account['id'], type(e).__name__, e); self.close(); self.set_state('offline'); wait = 300
+-            # the clock stands still while the computer sleeps, so the wall clock counts
+-            end = time.time() + wait
+-            while not self.wake.is_set() and time.time() < end and not self.stop: self.wake.wait(min(15, max(.1, end - time.time())))
+-    def close(self):
+-        if self.dav: self.dav.close()
+-        self.dav = None
+-    def server(self, password):
+-        known = self.s.one('select * from cal_servers where account=?', self.account['id']) or {'home': None, 'url': ''}
+-        if known['home']: self.dav = Dav(known['home'], self.account['login'], password); self.home = known['home']; return
+-        begin = starts(self.account, known['url'])
+-        if not known['url'] and self.account['provider'] not in ('Gmail', 'iCloud', 'Fastmail', 'Yahoo', 'AOL'):
+-            begin = [u for u in map(offers, begin) if u][:1]
+-            if not begin: raise LookupError
+-        self.dav = Dav(begin[0], self.account['login'], password); self.home, mine = self.look(self.dav, begin[0], self.account)
+-        # Google answers from the address it was asked at
+-        self.s.run('insert or replace into cal_servers(account,home,mine,url) values(?,?,?,?)', self.account['id'], self.home, json.dumps(mine), known['url'])
+-    @staticmethod
+-    def look(dav, url, account):
+-        """The address of the calendars, and the names the person has there."""
+-        names = ('d:current-user-principal', 'c:calendar-home-set', 'c:calendar-user-address-set', 'd:resourcetype', 'd:principal-URL')
+-        for _ in range(3):
+-            found, _, _ = dav.find(url, *names)
+-            p = found[0][2] if found else {}
+-            if home := inner(p.get(C + 'calendar-home-set')):
+-                e = p.get(C + 'calendar-user-address-set'); mine = [h.text.strip().lower() for h in (e.findall(D + 'href') if e is not None else ()) if h.text]
+-                return urllib.parse.urljoin(url, home), [m.removeprefix('mailto:') for m in mine if m.startswith('mailto:')]
+-            here = inner(p.get(D + 'current-user-principal')) or inner(p.get(D + 'principal-URL'))
+-            if here and path_of(urllib.parse.urljoin(url, here)) != path_of(url): url = urllib.parse.urljoin(url, here); continue
+-            kind = p.get(D + 'resourcetype')
+-            if kind is not None and (kind.find(C + 'calendar') is not None or kind.find(D + 'collection') is not None): return url, []
+-            break
+-        if account['provider'] == 'Gmail': return re.sub(r'/user/?$', '/', url), []
+-        raise LookupError
+-    def list(self):
+-        names = ('d:resourcetype', 'd:displayname', 'a:calendar-color', 's:getctag', 'd:sync-token', 'c:supported-calendar-component-set', 'd:current-user-privilege-set', 'a:calendar-order')
+-        try: found, _, headers = self.dav.find(self.home, *names, depth=1)
+-        except Refusal:
+-            if self.account['provider'] != 'Gmail': raise
+-            found = []
+-        rows = []
+-        for url, status, p in found:
+-            kind, parts, may = p.get(D + 'resourcetype'), p.get(C + 'supported-calendar-component-set'), p.get(D + 'current-user-privilege-set')
+-            if kind is None or kind.find(C + 'calendar') is None: continue
+-            if parts is not None and len(parts) and not any((x.get('name') or '').upper() == 'VEVENT' for x in parts): continue
+-            can = {x.tag for v in may for x in v} if may is not None else None
+-            text = lambda n: ((p[n].text or '') if n in p else '').strip()
+-            rows.append((url, text(D + 'displayname') or path_of(url).rstrip('/').rpartition('/')[2], text(A + 'calendar-color')[:7], text(S + 'getctag'), text(D + 'sync-token'),
+-                         int(can is not None and not can & {D + 'write', D + 'write-content', D + 'all', D + 'bind'}), int(text(A + 'calendar-order')) if text(A + 'calendar-order').isdigit() else 0))
+-        if not rows and self.account['provider'] == 'Gmail':
+-            url = self.home.rstrip('/') + '/events/'; self.dav.find(url, 'd:resourcetype'); rows = [(url, self.account['address'], '', '', '', 0, 0)]
+-        if not rows and found == []: raise LookupError
+-        there = {path_of(c['url']): c for c in self.calendars()}; changed = False; self.now = {}
+-        for url, name, colour, ctag, token, readonly, place in rows:
+-            c = there.pop(path_of(url), None); colour = colour if re.fullmatch(r'#[0-9a-fA-F]{6}', colour) else ''
+-            if not c:
+-                n = self.s.one('select count(*) as n from calendars')['n']
+-                i = self.s.run('insert into calendars(account,url,name,colour,readonly,place) values(?,?,?,?,?,?)', self.account['id'], url, name, colour or COLOURS[n % len(COLOURS)], readonly, place); changed = True
+-            else:
+-                i = c['id']; new = (url, c['name'] if c['renamed'] else name, c['colour'] if c['renamed'] or not colour else colour, readonly, place)
+-                if new != (c['url'], c['name'], c['colour'], c['readonly'], c['place']): self.s.run('update calendars set url=?,name=?,colour=?,readonly=?,place=? where id=?', *new, i); changed = True
+-            self.now[i] = (ctag, token)
+-        # an empty answer is more often a hiccup than somebody without calendars
+-        for c in there.values() if rows else (): self.book.forget_calendar(c['id']); changed = True
+-        if changed: self.book.tell({'event': 'calendars'})
+-    def sync(self, c):
+-        ctag, token = self.now.get(c['id'], ('', ''))
+-        if c['synced'] and ((ctag and ctag == c['ctag']) or (not ctag and token and token == c['token'])): return
+-        first, gone, tags = not c['synced'], [], None
+-        have = {path_of(i['href']): i for i in self.s.all('select id,href,etag,dirty,gone from items where calendar=?', c['id'])}
+-        if token and c['token'] and not first:
+-            try:
+-                tags = {}; at = c['token']
+-                for _ in range(50):
+-                    found, tree, _ = self.dav.props('REPORT', c['url'], f'<?xml version="1.0" encoding="utf-8"?><d:sync-collection {SPACES}><d:sync-token>{escape(at)}</d:sync-token><d:sync-level>1</d:sync-level><d:prop><d:getetag/></d:prop></d:sync-collection>')
+-                    more = False
+-                    for url, status, p in found:
+-                        if status == 507: more = True
+-                        elif status == 404: gone.append(path_of(url)); tags.pop(url, None)
+-                        elif D + 'getetag' in p: tags[url] = (p[D + 'getetag'].text or '').strip()
+-                    at = tree.findtext(D + 'sync-token') or token
+-                    if not more: break
+-                token = at
+-            except Refusal: tags, gone = None, []
+-        if tags is None:
+-            found, _, _ = self.dav.find(c['url'], 'd:getetag', 'd:resourcetype', 'd:getcontenttype', depth=1)
+-            tags = {u: (p[D + 'getetag'].text or '').strip() for u, _, p in found if D + 'getetag' in p and path_of(u).rstrip('/') != path_of(c['url']).rstrip('/') and (D + 'resourcetype' not in p or p[D + 'resourcetype'].find(D + 'collection') is None)}
+-            here = {path_of(u) for u in tags}; gone = [h for h in have if h not in here]
+-        # what was changed here and is not on the server yet waits for its own turn
+-        want = [u for u, e in tags.items() if not (i := have.get(path_of(u))) or (i['etag'] != e and not i['dirty'] and not i['gone'])]
+-        lost = [have[h]['id'] for h in gone if h in have and not have[h]['dirty'] and have[h]['etag']]
+-        for i in lost: self.s.run('delete from items where id=?', i)
+-        news = []
+-        for n in range(0, len(want), 40):
+-            if self.stop: return
+-            news += self.fetch(c, want[n:n + 40]); self.book.changed()
+-        if lost: self.book.changed()
+-        self.s.run('update calendars set ctag=?,token=?,synced=? where id=?', ctag, token, int(time.time()), c['id'])
+-        if not first: self.book.invited(news, self)
+-    def fetch(self, c, urls):
+-        hrefs = ''.join(f'<d:href>{escape(urllib.parse.urlsplit(u).path)}</d:href>' for u in urls); out = []
+-        try: found, _, _ = self.dav.props('REPORT', c['url'], f'<?xml version="1.0" encoding="utf-8"?><c:calendar-multiget {SPACES}><d:prop><d:getetag/><c:calendar-data/></d:prop>{hrefs}</c:calendar-multiget>', 1)
+-        except Refusal: found = []
+-        got = [(u, (p[D + 'getetag'].text or '').strip() if D + 'getetag' in p else '', p[C + 'calendar-data'].text or '') for u, _, p in found if C + 'calendar-data' in p]
+-        if not got:
+-            for u in urls:
+-                try: _, h, data = self.dav.ask('GET', u); got.append((u, (h.get('ETag') or '').strip(), data.decode('utf-8', 'replace')))
+-                except Refusal: pass
+-        for u, etag, data in got:
+-            i = self.book.take(c['id'], u, data, etag)
+-            if i: out.append(i)
+-        return out
+-    def errands(self):
+-        """What the person changed here, brought to the server. When both sides changed something, the server's stays and the person hears of it."""
+-        for i in self.s.all('select i.*,c.url from items i join calendars c on c.id=i.calendar where c.account=? and (i.dirty=1 or i.gone=1) order by i.gone desc,i.id', self.account['id']):
+-            c = {'id': i['calendar'], 'url': i['url']}; title = self.book.title(i)
+-            try:
+-                if i['gone']:
+-                    if i['etag']: self.dav.ask('DELETE', i['href'], **({'If_Match': i['etag']} if not i['etag'].startswith('W/') else {}))
+-                    self.s.run('delete from items where id=?', i['id']); continue
+-                now = {'If_None_Match': '*'} if not i['etag'] else {'If_Match': i['etag']} if not i['etag'].startswith('W/') else {}
+-                _, h, _ = self.dav.ask('PUT', i['href'], i['data'], Content_Type='text/calendar; charset=utf-8', **now); tag = (h.get('ETag') or '').strip()
+-                with self.s.lock:
+-                    same = self.s.one('select rev from items where id=?', i['id'])
+-                    if same: self.s.run('update items set etag=?,dirty=? where id=?', tag or 'W/?', int(same['rev'] != i['rev']), i['id'])
+-                # servers add to what they get, and invited people appear only then
+-                if same and same['rev'] == i['rev']: self.fetch(c, [i['href']]); self.book.changed()
+-            except Refusal as e:
+-                if i['gone'] and e.status in (404, 410): self.s.run('delete from items where id=?', i['id']); continue
+-                maild.log('calendar: refused', e.status)
+-                if not i['etag'] and not i['gone'] and e.status != 412:
+-                    # what was written is not thrown away, changing it tries again
+-                    self.s.run('update items set dirty=2 where id=?', i['id']); self.book.herald(f'“{title}” is only on this computer', 'The calendar server did not accept it.', 'open', {'item': i['id'], 'key': ''}); continue
+-                self.s.run('delete from items where id=?', i['id']); back = self.fetch(c, [i['href']]); self.book.changed()
+-                why = 'It was changed elsewhere at the same time, that version was kept.' if e.status in (409, 412) and back else 'The calendar server did not accept it.'
+-                self.book.herald(f'“{title}” was not saved', why, 'open')
+-
+-class Feed(threading.Thread):
+-    """Calendars somebody publishes at an address, read only."""
+-    def __init__(self, book): super().__init__(daemon=True, name='feeds'); self.book, self.s, self.wake = book, book.store, threading.Event()
+-    def run(self):
+-        while True:
+-            self.wake.clear()
+-            for c in self.s.all("select * from calendars where feed!='' and synced<?", int(time.time()) - 3600):
+-                try: self.load(c)
+-                except Exception as e: maild.log('subscribed calendar', c['id'], type(e).__name__); self.s.run('update calendars set synced=? where id=?', int(time.time()) - 3000, c['id'])
+-            self.wake.wait(120)
+-    @staticmethod
+-    def get(url, etag=''):
+-        url = re.sub(r'^webcals?://', 'https://', url.strip(), flags=re.I)
+-        for _ in range(6):
+-            u = urllib.parse.urlsplit(url)
+-            if u.scheme not in ('https', 'http') or not u.hostname: raise maild.Refused('That is not the address of a calendar.')
+-            c = (http.client.HTTPSConnection(u.hostname, u.port or 443, timeout=30, context=ssl.create_default_context()) if u.scheme == 'https' else http.client.HTTPConnection(u.hostname, u.port or 80, timeout=30))
+-            try:
+-                c.request('GET', (u.path or '/') + ('?' + u.query if u.query else ''), headers={'User-Agent': 'Argonix-Calendar/1', 'Accept': 'text/calendar, */*', **({'If-None-Match': etag} if etag else {})}); r = c.getresponse()
+-                if r.status in (301, 302, 303, 307, 308) and r.headers.get('Location'): url = urllib.parse.urljoin(url, r.headers['Location']); continue
+-                if r.status == 304: return None, etag
+-                if r.status != 200: raise maild.Refused(f'There is no calendar at this address ({r.status}).')
+-                return r.read(32 << 20).decode('utf-8', 'replace'), r.headers.get('ETag') or ''
+-            finally: c.close()
+-        raise maild.Refused('This address leads in circles.')
+-    def load(self, c):
+-        text, etag = self.get(c['feed'], c['etag'])
+-        if text is not None:
+-            seen = set()
+-            for uid, data in split(text):
+-                seen.add(uid); old = self.s.one('select data from items where calendar=? and href=?', c['id'], uid)
+-                if not old or old['data'] != data: self.book.take(c['id'], uid, data, 'feed')
+-            for i in self.s.all('select id,uid from items where calendar=?', c['id']):
+-                if i['uid'] not in seen: self.s.run('delete from items where id=?', i['id'])
+-            self.book.changed()
+-        self.s.run('update calendars set synced=?,etag=? where id=?', int(time.time()), etag, c['id'])
+-
+-def split(text):
+-    """(uid, file) for every event in a file with many."""
+-    top = ical.read(text); zones = {z.value('TZID'): z for z in top.inside('VTIMEZONE')}; by = collections.OrderedDict()
+-    for e in top.inside('VEVENT'):
+-        if not e.get('UID'): e.put('UID', str(uuid.uuid5(uuid.NAMESPACE_URL, e.value('DTSTART') + e.value('SUMMARY'))))
+-        by.setdefault(e.value('UID'), []).append(e)
+-    for uid, events in by.items():
+-        c = ical.new_calendar(); used = {l.params['TZID'].strip('"') for e in events for l in e.lines if 'TZID' in l.params}
+-        c.parts = [z for n, z in zones.items() if n in used] + events; yield uid, ical.write(c)
+-
+-@functools.lru_cache(6000)
+-def parsed(data): return ical.Event(data)
+-
+-REPEAT = {'DAILY': ('day', 'days'), 'WEEKLY': ('week', 'weeks'), 'MONTHLY': ('month', 'months'), 'YEARLY': ('year', 'years')}
+-NAMES = ('Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday')
+-
+-def repeat_of(e, start):
+-    """How it repeats, for the editor. "other" says that there is more to it than the editor knows."""
+-    l = e.main.get('RRULE') if e.main else None
+-    if not l: return None
+-    r = ical.rule_of(l.value); wd = ical.weekdays(r); days = [w for n, w in wd if n == 0]; freq = r.get('FREQ', '')
+-    out = {'freq': freq.lower(), 'interval': int(r.get('INTERVAL', 1)), 'days': days, 'count': int(r['COUNT']) if 'COUNT' in r else None, 'until': None, 'rule': l.value}
+-    if 'UNTIL' in r:
+-        with contextlib.suppress(ValueError): out['until'] = ical.stamp(ical.moment(ical.Line('UNTIL', r['UNTIL'])))
+-    extra = set(r) - {'FREQ', 'INTERVAL', 'BYDAY', 'COUNT', 'UNTIL', 'WKST'}; day, month = ical.numbers(r, 'BYMONTHDAY'), ical.numbers(r, 'BYMONTH')
+-    if day == [start.day]: extra.discard('BYMONTHDAY')
+-    if month == [start.month]: extra.discard('BYMONTH')
+-    out['other'] = freq not in REPEAT or bool(extra) or bool(wd) and freq != 'WEEKLY'
+-    one, many = REPEAT.get(freq, ('time', 'times')); n = out['interval']; t = f'Every {one}' if n == 1 else f'Every {n} {many}'
+-    if freq == 'WEEKLY' and days: t = 'Every weekday' if n == 1 and sorted(days) == [0, 1, 2, 3, 4] else t + ' on ' + ' and '.join(filter(None, [', '.join(NAMES[d] for d in sorted(days)[:-1]), NAMES[sorted(days)[-1]]]))
+-    elif wd and len(wd) == 1 and freq in ('MONTHLY', 'YEARLY'): t += ' on the ' + {1: 'first', 2: 'second', 3: 'third', 4: 'fourth', 5: 'fifth', -1: 'last'}.get(wd[0][0], 'every') + ' ' + NAMES[wd[0][1]]
+-    out['text'] = t; return out
+-
+-def rule_from(r, start):
+-    if not r: return None
+-    if r.get('other') and r.get('rule'): text = re.sub(r';?(COUNT|UNTIL)=[^;]*', '', r['rule'])
+-    else:
+-        text = 'FREQ=' + {'daily': 'DAILY', 'weekly': 'WEEKLY', 'monthly': 'MONTHLY', 'yearly': 'YEARLY'}[r['freq']]
+-        if int(r.get('interval') or 1) > 1: text += f";INTERVAL={int(r['interval'])}"
+-        if r['freq'] == 'weekly' and r.get('days'): text += ';BYDAY=' + ','.join(ical.DAYS[int(d)] for d in sorted(set(r['days'])))
+-    if r.get('count'): text += f";COUNT={max(1, int(r['count']))}"
+-    elif r.get('until'): text += until_text(int(r['until']), start)
+-    return text
+-
+-def until_text(t, start):
+-    """To the end of the day that was chosen."""
+-    d = dt.datetime.fromtimestamp(t, ical.local_zone()).date()
+-    if ical.whole(start): return ';UNTIL=' + d.strftime('%Y%m%d')
+-    return ';UNTIL=' + dt.datetime.combine(d, dt.time(23, 59, 59), start.tzinfo).astimezone(ical.UTC).strftime('%Y%m%dT%H%M%SZ')
+-
+-def alarms_of(e, start, duration):
+-    """Minutes before the beginning, for those that show something."""
+-    out = []
+-    for a in e.inside('VALARM'):
+-        t = a.get('TRIGGER')
+-        if not t or a.value('ACTION').upper() not in ('DISPLAY', 'AUDIO'): continue
+-        try:
+-            if t.params.get('VALUE') == 'DATE-TIME' or re.match(r'\d{8}T', t.value): when = (ical.stamp(start) - ical.stamp(ical.moment(t))) / 60
+-            else: when = -(ical.length(t.value) + (duration if t.params.get('RELATED') == 'END' else dt.timedelta())).total_seconds() / 60
+-            # Apple marks the ones that are off this way
+-            if t.value.startswith('1976'): continue
+-            out.append(int(when))
+-        except ValueError: pass
+-    return sorted(set(out))
+-
+-people = lambda e: [{'name': (l.params.get('CN') or '').strip('"'), 'address': re.sub(r'^mailto:', '', l.value.strip(), flags=re.I), 'status': l.params.get('PARTSTAT', 'NEEDS-ACTION').upper(),
+-                     'room': l.params.get('CUTYPE', '').upper() in ('ROOM', 'RESOURCE'), 'optional': l.params.get('ROLE') == 'OPT-PARTICIPANT'} for l in e.every('ATTENDEE')]
+-
+-class Book:
+-    def __init__(self, service):
+-        self.service, self.store, self.ties, self.done, self.undone = service, service.store, {}, [], []
+-        self.store.db.executescript(SCHEMA)
+-        self.fresh, self.shown, self.count = threading.Event(), {}, 0
+-        for a in self.store.all('select * from accounts where enabled=1'): self.start(a)
+-        self.feed = Feed(self); self.feed.start(); threading.Thread(target=self.alarms, daemon=True, name='alarms').start()
+-    def start(self, a): t = self.ties[a['id']] = Tie(self, a); t.start()
+-    def account_changed(self, i):
+-        old = self.ties.pop(i, None)
+-        if old: old.stop = True; old.wake.set()
+-        a = self.store.one('select * from accounts where id=? and enabled=1', i)
+-        if a: self.start(a)
+-        elif old: old.join(5)
+-    def account_gone(self, i):
+-        for c in self.store.all('select id from calendars where account=?', i): self.forget_calendar(c['id'])
+-        self.store.run('delete from cal_servers where account=?', i); self.tell({'event': 'calendars'})
+-    def forget_calendar(self, i): self.store.run('delete from items where calendar=?', i); self.store.run('delete from calendars where id=?', i)
+-    def open(self): return any(c.app == 'calendar' for c in list(self.service.clients))
+-    def tell(self, event): self.service.tell(event, 'calendar')
+-    def changed(self): self.fresh.set(); self.tell({'event': 'events'})
+-    def setting(self, key, usual=None): r = self.store.one('select value from settings where key=?', key); return json.loads(r['value']) if r else usual
+-    def set(self, key, value): self.store.run('insert or replace into settings values(?,?)', key, json.dumps(value))
+-    def mine(self, account):
+-        a = self.store.one('select address,login from accounts where id=?', account) or {'address': '', 'login': ''}; s = self.store.one('select mine from cal_servers where account=?', account)
+-        return {x.lower() for x in (a['address'], a['login'], *(json.loads(s['mine'] or '[]') if s else [])) if x}
+-    # -- keeping
+-    def facts(self, data):
+-        time.tzset(); e = ical.Event(data); first, last = e.reach(); ahead = None
+-        for v in [e.main, *e.others.values()]:
+-            if v:
+-                s, d = ical.span(v, e.top); al = alarms_of(v, s, d)
+-                if al: ahead = max(ahead if ahead is not None else -10 ** 9, max(al) * 60)
+-        words = '\n'.join(filter(None, [t for v in [e.main, *e.others.values()] if v for t in (v.text('SUMMARY'), v.text('LOCATION'), v.text('DESCRIPTION')[:4000], ', '.join(f"{p['name']} {p['address']}" for p in people(v)))]))
+-        return e.any.value('UID'), first, last, ahead, words
+-    def take(self, calendar, href, data, etag='', dirty=0):
+-        """Keeps an event as it came. None when it is none."""
+-        try: uid, first, last, ahead, words = self.facts(data)
+-        except Exception as e: maild.log('an event that cannot be read:', type(e).__name__, str(e)[:80]); return None
+-        with self.store.lock:
+-            old = self.store.one('select id,dirty,gone from items where calendar=? and href=?', calendar, href)
+-            if old:
+-                if (old['dirty'] or old['gone']) and not dirty: return None
+-                self.store.run('update items set etag=?,uid=?,data=?,first=?,last=?,ahead=?,words=?,dirty=?,rev=rev+1 where id=?', etag, uid, data, first, last, ahead, words, dirty, old['id']); return old['id']
+-            return self.store.run('insert into items(calendar,href,etag,uid,data,first,last,ahead,words,dirty) values(?,?,?,?,?,?,?,?,?,?)', calendar, href, etag, uid, data, first, last, ahead, words, dirty)
+-    def item(self, i):
+-        r = self.store.one('select i.*,c.account,c.readonly,c.feed,c.url,c.name as calendar_name from items i join calendars c on c.id=i.calendar where i.id=? and i.gone=0', int(i))
+-        if not r: raise maild.Refused('That event is gone.')
+-        return r
+-    def title(self, i):
+-        try: return ical.Event(i['data']).any.text('SUMMARY') or 'New Event'
+-        except Exception: return 'An event'
+-    def writable(self, calendar):
+-        c = self.store.one('select * from calendars where id=?', int(calendar or 0))
+-        if not c: raise maild.Refused('That calendar is gone.')
+-        if c['readonly'] or c['feed']: raise maild.Refused(f"“{c['name']}” can only be read.")
+-        return c
+-    def keep(self, calendar, event, item=None):
+-        """Stores what was changed and has it brought to the server. Returns the id."""
+-        data, c = event.text(), self.writable(calendar); local = not c['account']
+-        if item: i = self.take(calendar, item['href'], data, item['etag'], 0 if local else 1)
+-        else:
+-            uid = event.any.value('UID'); name = urllib.parse.quote(uid if re.fullmatch(r'[\w.@-]{1,120}', uid) else str(uuid.uuid4()), safe='')
+-            href = name if local else c['url'].rstrip('/') + f'/{name}.ics'; i = self.take(calendar, href, data, '', 0 if local else 1)
+-        if not i: raise maild.Refused('The event could not be kept.')
+-        self.push(c['account']); return i
+-    def remove(self, item):
+-        if item['account'] and item['etag']: self.store.run('update items set gone=1,dirty=0,rev=rev+1 where id=?', item['id'])
+-        else: self.store.run('delete from items where id=?', item['id'])
+-        self.push(item['account'])
+-    def push(self, account):
+-        self.changed()
+-        if t := self.ties.get(account): t.wake.set()
+-    # -- undo: what every event of an action was before
+-    def before(self, *items): return [{'id': i['id'], 'calendar': i['calendar'], 'data': i['data'], 'uid': i['uid']} for i in items]
+-    def noted(self, name, was, new): self.done.append({'name': name, 'was': was, 'new': list(dict.fromkeys(new))}); del self.done[:-50]; self.undone.clear()
+-    def turn(self, one, other):
+-        if not one: raise maild.Refused('There is nothing to undo.')
+-        step = one.pop(); was, new = step['was'], step['new']; now = []; made = []
+-        for i in new:
+-            r = self.store.one('select i.*,c.account from items i join calendars c on c.id=i.calendar where i.id=? and gone=0', i)
+-            if r: now.append(r)
+-        back = self.before(*now); left = {(w['calendar'], w['uid']): w for w in was}
+-        for r in now:
+-            w = left.pop((r['calendar'], r['uid']), None)
+-            if w: made.append(self.keep(r['calendar'], ical.Event(w['data']), r))
+-            else: self.remove(r)
+-        for w in left.values():
+-            # it may still wait to be deleted
+-            old = self.store.one('select * from items where calendar=? and uid=?', w['calendar'], w['uid'])
+-            if old: self.store.run('update items set gone=0 where id=?', old['id']); made.append(self.keep(w['calendar'], ical.Event(w['data']), old))
+-            else: made.append(self.keep(w['calendar'], ical.Event(w['data'])))
+-        other.append({'name': step['name'], 'was': back, 'new': made}); return {'name': step['name'], 'items': made}
+-    # -- notices
+-    def herald(self, title, body, kind, about=None):
+-        self.count += 1; self.shown[self.count] = about; self.shown = dict(list(self.shown.items())[-300:]); self.service.herald.say(f'c{self.count}', title, body, kind)
+-    def answered(self, i, action):
+-        about = self.shown.get(i)
+-        if action == 'snooze' and about:
+-            z = self.setting('snoozed', []); z.append([about['item'], about['key'], int(time.time()) + 600]); self.set('snoozed', z[-50:]); self.fresh.set()
+-        elif action in ('accept', 'decline') and about: self.do_reply(about['item'], about['key'], 'ACCEPTED' if action == 'accept' else 'DECLINED')
+-        elif action == 'default': self.do_show(**(about or {}))
+-    def invited(self, ids, tie):
+-        me = self.mine(tie.account['id'])
+-        for i in ids:
+-            r = self.store.one('select id,data,last from items where id=?', i)
+-            if not r or (r['last'] or 2 ** 40) < time.time(): continue
+-            e = parsed(r['data']); a = e.any; p = next((p for p in people(a) if p['address'].lower() in me), None); who = a.get('ORGANIZER')
+-            if not p or p['status'] != 'NEEDS-ACTION' or not who or a.value('STATUS') == 'CANCELLED' or a.value('SEQUENCE', '0') + a.value('DTSTART') == self.setting(f'told {i}'): continue
+-            self.set(f'told {i}', a.value('SEQUENCE', '0') + a.value('DTSTART')); k = next(iter(e.others)) if not e.main else ''; _, s, d = e.at(k); name = (who.params.get('CN') or '').strip('"') or re.sub('^mailto:', '', who.value, flags=re.I)
+-            self.herald(a.text('SUMMARY') or 'Invitation', f'Invitation from {name} · {when_text(s, d)}', 'invite', {'item': i, 'key': k})
+-    def alarms(self):
+-        """Says it in time, also when Calendar is closed. What came due while the computer slept is said when it wakes up."""
+-        last = self.setting('alarmed', int(time.time())); last = max(last, int(time.time()) - 12 * 3600); plan, until = [], 0
+-        while True:
+-            try:
+-                now = int(time.time())
+-                if self.fresh.is_set() or now >= until - 60:
+-                    self.fresh.clear(); until = now + 6 * 3600; plan = self.plan(last, until)
+-                snoozed = self.setting('snoozed', []); due = [p for p in plan if last < p[0] <= now] + [(t, i, k) for i, k, t in snoozed if t <= now]
+-                if any(t <= now for *_, t in snoozed): self.set('snoozed', [z for z in snoozed if z[2] > now])
+-                if now != last: last = now; self.set('alarmed', now) if due or now % 60 < 6 else None
+-                for _, i, k in due[-6:]: self.remind(i, k, now)
+-                nxt = min([p[0] for p in plan if p[0] > now] + [now + 5]); time.sleep(max(.2, min(5, nxt - time.time())))
+-            except Exception as e: maild.log('alarms:', type(e).__name__, e); time.sleep(30); last = int(time.time()) - 30
+-    def plan(self, lo, hi):
+-        out = set(); time.tzset()
+-        for i in self.store.all("select i.id,i.data,i.ahead from items i join calendars c on c.id=i.calendar where c.shown=1 and i.gone=0 and i.ahead is not null and i.first-i.ahead<=? and (i.last is null or i.last>?)", hi, lo - 30 * 86400):
+-            e = parsed(i['data'])
+-            for k, s, d, v in e.times(lo - 30 * 86400 if i['ahead'] < 0 else lo, hi + max(0, i['ahead'])):
+-                if v.value('STATUS') == 'CANCELLED': continue
+-                for m in alarms_of(v, s, d):
+-                    if lo < ical.stamp(s) - m * 60 <= hi: out.add((ical.stamp(s) - m * 60, i['id'], k))
+-        return sorted(out)
+-    def remind(self, i, k, now):
+-        r = self.store.one('select data from items where id=? and gone=0', i)
+-        if not r: return
+-        v, s, d = parsed(r['data']).at(k); a, b = ical.stamp(s), ical.stamp(s + d); place = v.text('LOCATION').split('\n')[0]
+-        # nobody needs to hear of what is long over
+-        if b < now - 3600 and a < now - 3600: return
+-        m = round((a - now) / 60)
+-        soon = '' if ical.whole(s) or not 0 <= m < 180 else 'Now' if m == 0 else f'In {m} minute{"s" * (m != 1)}' if m < 60 else f'In {m // 60} hour{"s" * (m // 60 != 1)}' + (f' {m % 60} min' if m % 60 else '')
+-        self.herald(v.text('SUMMARY') or 'New Event', ' · '.join(filter(None, [soon, when_text(s, d), place])), 'event', {'item': i, 'key': k})
+-    # -- what is shown
+-    def do_calendars(self):
+-        """Every account with its calendars, those on this computer first."""
+-        out = []
+-        if not self.store.one('select id from calendars') and not self.store.one('select id from accounts where enabled=1'):
+-            for n, c in (('Home', COLOURS[0]), ('Work', COLOURS[1])): self.store.run("insert into calendars(account,url,name,colour,synced) values(0,'',?,?,1)", n, c)
+-        every = self.store.all('select id,account,name,colour,readonly,shown,feed,url from calendars order by account,place,id'); usual = self.usual(every)
+-        for c in every: c['usual'] = c['id'] == usual; c['readonly'] = int(bool(c['readonly'] or c['feed'])); c['invites'] = c['account'] > 0
+-        for i, name in ((0, 'On This Computer'), (-1, 'Subscribed')):
+-            these = [c for c in every if c['account'] == i]
+-            if these: out.append({'id': i, 'name': name, 'state': 'ready', 'error': '', 'calendars': these})
+-        for a in self.store.all('select id,address,provider,imap_host from accounts where enabled=1 order by id'):
+-            t = self.ties.get(a['id']); out.append({'id': a['id'], 'name': a['provider'] if a['provider'] in ('Gmail', 'iCloud') and self.store.one('select count(*) as n from accounts where provider=?', a['provider'])['n'] == 1 else a['address'],
+-                                                   'address': a['address'], 'provider': a['provider'], 'state': t.state if t else 'off', 'error': t.error if t else '', 'calendars': [c for c in every if c['account'] == a['id']]})
+-        return {'accounts': out, 'alert': self.setting('alert', 15), 'dayalert': self.setting('dayalert', None), 'undo': self.done[-1]['name'] if self.done else None, 'redo': self.undone[-1]['name'] if self.undone else None}
+-    def usual(self, every):
+-        can = [c for c in every if not c['readonly'] and not c['feed']]; chosen = self.setting('usual')
+-        if any(c['id'] == chosen for c in can): return chosen
+-        first = [c for c in can if c['account'] > 0] or can
+-        return next((c['id'] for c in first if c['name'].lower() in ('home', 'calendar', 'personal') or path_of(c['url']).rstrip('/').endswith('/events')), first[0]['id'] if first else 0)
+-    def do_events(self, start, end, all=False):
+-        """Everything between two moments, in seconds since 1970."""
+-        time.tzset(); out = []; own = {}
+-        if end - start > 800 * 86400: raise maild.Refused('That is too long a time.')
+-        for i in self.store.all(f"select i.id,i.data,i.calendar,i.dirty,c.account,c.colour,c.readonly,c.feed from items i join calendars c on c.id=i.calendar where {'1' if all else 'c.shown=1'} and i.gone=0 and i.first<? and (i.last is null or i.last>?)", end, start):
+-            if i['account'] not in own: own[i['account']] = self.mine(i['account']) if i['account'] > 0 else set()
+-            try: e = parsed(i['data']); found = e.times(start, end)
+-            except Exception as x: maild.log('event', i['id'], type(x).__name__, x); continue
+-            for k, s, d, v in found:
+-                me = next((p for p in people(v) if p['address'].lower() in own[i['account']]), None) if v.get('ATTENDEE') else None; status = me['status'] if me else ''
+-                if status == 'DECLINED' and not self.setting('declined', False): continue
+-                out.append({'item': i['id'], 'key': k if e.repeats() or not e.main else '', 'calendar': i['calendar'], 'colour': i['colour'], 'title': v.text('SUMMARY') or 'New Event', 'place': v.text('LOCATION').split('\n')[0], 'start': ical.stamp(s), 'end': ical.stamp(s + d),
+-                            'allday': ical.whole(s), 'repeats': e.repeats(), 'status': status, 'off': v.value('STATUS') == 'CANCELLED', 'readonly': bool(i['readonly'] or i['feed']), 'free': v.value('TRANSP') == 'TRANSPARENT'})
+-        return sorted(out, key=lambda x: (x['start'], not x['allday'], -(x['end'] - x['start']), x['title']))
+-    def do_get(self, item, key=''):
+-        """All about one event."""
+-        time.tzset(); i = self.item(item); e = ical.Event(i['data']); v, s, d = e.at(key); me = self.mine(i['account']) if i['account'] > 0 else set(); who = people(v); o = v.get('ORGANIZER')
+-        boss = re.sub('^mailto:', '', o.value, flags=re.I) if o else ''; z = None if ical.whole(s) else getattr(s.tzinfo, 'key', None)
+-        return {'item': i['id'], 'key': key, 'calendar': i['calendar'], 'title': v.text('SUMMARY'), 'place': v.text('LOCATION'), 'notes': re.sub(r'<br\s*/?>', '\n', v.text('DESCRIPTION'), flags=re.I) if '<' in v.value('DESCRIPTION') else v.text('DESCRIPTION'), 'url': v.value('URL'),
+-                'start': ical.stamp(s), 'end': ical.stamp(s + d), 'allday': ical.whole(s), 'zone': z if z and z != getattr(ical.local_zone(), 'key', None) else '', 'repeat': repeat_of(e, s), 'repeats': e.repeats(), 'alarms': alarms_of(v, s, d), 'people': who,
+-                'organiser': {'name': (o.params.get('CN') or '').strip('"'), 'address': boss} if o else None, 'mine': next((p['status'] for p in who if p['address'].lower() in me), ''), 'guest': bool(o and boss.lower() not in me), 'readonly': bool(i['readonly'] or i['feed']), 'first': key_of_first(e) == key}
+-    def do_search(self, query, limit=50):
+-        """Events with all these words, each at its next time or its last one."""
+-        time.tzset(); words = [w for w in query.lower().split() if w]; now = int(time.time()); out = []
+-        if not words: return []
+-        for i in self.store.all('select i.id,i.data,i.words,i.calendar,i.first,i.last,c.colour,c.readonly,c.feed from items i join calendars c on c.id=i.calendar where c.shown=1 and i.gone=0'):
+-            text = i['words'].lower()
+-            if not all(w in text for w in words): continue
+-            e = parsed(i['data']); near = e.times(now, now + 400 * 86400) or e.times((i['last'] or now) - 400 * 86400, (i['last'] or now) + 1)
+-            near = [t for t in near if all(w in ' '.join([t[3].text('SUMMARY'), t[3].text('LOCATION'), t[3].text('DESCRIPTION'), t[3].value('ATTENDEE')]).lower() for w in words)] or near
+-            if not near: continue
+-            k, s, d, v = near[0] if ical.stamp(near[0][1] + near[0][2]) > now else near[-1]
+-            out.append({'item': i['id'], 'key': k if e.repeats() or not e.main else '', 'calendar': i['calendar'], 'colour': i['colour'], 'title': v.text('SUMMARY') or 'New Event', 'place': v.text('LOCATION').split('\n')[0], 'start': ical.stamp(s), 'end': ical.stamp(s + d),
+-                        'allday': ical.whole(s), 'repeats': e.repeats(), 'when': when_text(s, d)})
+-        return sorted(out, key=lambda x: (x['end'] <= now, abs(x['start'] - now)))[:limit]
+-    # -- changes
+-    def fill(self, e, v, s, d, f, whole_series):
+-        """Writes the fields that were given into an event. Returns how far its beginning moved."""
+-        for k, n in (('title', 'SUMMARY'), ('place', 'LOCATION'), ('notes', 'DESCRIPTION')):
+-            if k in f and f[k] != v.text(n): v.put(n, ical.quote(str(f[k])) or None)
+-        if 'place' in f and v.get('X-APPLE-STRUCTURED-LOCATION') and v.text('LOCATION') != f.get('was_place', v.text('LOCATION')): v.drop('X-APPLE-STRUCTURED-LOCATION')
+-        if 'url' in f: v.put('URL', re.sub(r'[\x00-\x20]', '', str(f['url'])) or None)
+-        moved = dt.timedelta()
+-        if 'start' in f:
+-            here = ical.local_zone(); day = bool(f.get('allday', ical.whole(s))); a, b = int(f['start']), max(int(f['start']), int(f['end']))
+-            if day: s2 = dt.datetime.fromtimestamp(a, here).date(); e2 = max(dt.datetime.fromtimestamp(b - 1 if b > a else b, here).date(), s2) + ical.DAY
+-            else:
+-                z = here if ical.whole(s) or not getattr(s.tzinfo, 'key', None) or s.tzinfo.key == 'UTC' and e.repeats() else s.tzinfo; s2, e2 = dt.datetime.fromtimestamp(a, z), dt.datetime.fromtimestamp(b, z)
+-            plain = lambda m: dt.datetime.combine(m, dt.time()) if ical.whole(m) else m.replace(tzinfo=None)
+-            moved = plain(s2) - plain(s); kind = ical.whole(s) != ical.whole(s2); changed = moved or kind or ical.stamp(e2) != ical.stamp(s + d)
+-            if changed:
+-                if whole_series and e.main is v and e.repeats():
+-                    s0, _ = ical.span(v, e.top); base = plain(s0) + moved; first = base.date() if day else base.replace(tzinfo=s2.tzinfo); long = (e2 - s2) if day else (plain(e2) - plain(s2))
+-                    self.shift(e, v, moved, kind, s0, first); ical.put_moment(v, 'DTSTART', first); ical.put_moment(v, 'DTEND', first + long)
+-                else: ical.put_moment(v, 'DTSTART', s2); ical.put_moment(v, 'DTEND', e2)
+-                v.drop('DURATION')
+-        if 'alarms' in f:
+-            v.parts = [p for p in v.parts if p.name != 'VALARM' or p.value('ACTION').upper() not in ('DISPLAY', 'AUDIO')]
+-            for m in dict.fromkeys(int(x) for x in f['alarms'] or []):
+-                q = ical.Part('VALARM'); q.put('ACTION', 'DISPLAY'); q.put('DESCRIPTION', 'Reminder'); q.put('TRIGGER', ('-' if m > 0 else '') + ('PT0S' if m == 0 else f'PT{abs(m)}M')); v.parts.append(q)
+-        if 'free' in f: v.put('TRANSP', 'TRANSPARENT' if f['free'] else 'OPAQUE')
+-        if 'people' in f:
+-            old = {re.sub('^mailto:', '', l.value, flags=re.I).lower(): l for l in v.every('ATTENDEE')}; v.drop('ATTENDEE'); me = f['me']
+-            guests = [p for p in f['people'] if '@' in p.get('address', '') and p['address'].lower() != me['address'].lower()]
+-            if guests:
+-                if not v.get('ORGANIZER'): v.put('ORGANIZER', 'mailto:' + me['address'], CN=ical.safe_param(me['name']) if me['name'] else None)
+-                boss = re.sub('^mailto:', '', v.value('ORGANIZER'), flags=re.I)
+-                v.lines.append(old.get(boss.lower()) or ical.Line('ATTENDEE', 'mailto:' + boss, CN=ical.safe_param(me['name']) if me['name'] else None, PARTSTAT='ACCEPTED', ROLE='CHAIR'))
+-                for p in guests:
+-                    if p['address'].lower() == boss.lower(): continue
+-                    v.lines.append(old.get(p['address'].lower()) or ical.Line('ATTENDEE', 'mailto:' + re.sub(r'[\x00-\x20]', '', p['address']), CN=ical.safe_param(p['name']) if p.get('name') else None, CUTYPE='INDIVIDUAL', ROLE='REQ-PARTICIPANT', PARTSTAT='NEEDS-ACTION', RSVP='TRUE'))
+-            else: v.drop('ORGANIZER')
+-        if 'repeat' in f and e.main is v:
+-            s0, _ = ical.span(v, e.top); new = rule_from(f['repeat'], s0); old = v.value('RRULE') or None
+-            if new != old:
+-                v.put('RRULE', new)
+-                if not new: v.drop('EXDATE', 'RDATE'); e.top.parts = [p for p in e.top.parts if not (p.name == 'VEVENT' and p.get('RECURRENCE-ID'))]
+-        now = dt.datetime.now(ical.UTC).strftime('%Y%m%dT%H%M%SZ'); v.put('DTSTAMP', now); v.put('LAST-MODIFIED', now); v.put('SEQUENCE', str(int(v.value('SEQUENCE', '0') or 0) + 1)); e.sort(); return moved
+-    def shift(self, e, v, moved, kind, was, first):
+-        """The rule and the exceptions of a series go along when its beginning moves."""
+-        r = v.get('RRULE'); days = (first if ical.whole(first) else first.date()) - (was if ical.whole(was) else was.date()); n = days.days
+-        if r and n:
+-            rule = ical.rule_of(r.value)
+-            if 'BYDAY' in rule and rule['FREQ'] == 'WEEKLY': rule['BYDAY'] = ','.join(ical.DAYS[(w + n) % 7] for _, w in ical.weekdays(rule))
+-            if rule.get('BYMONTHDAY') == str(was.day): rule['BYMONTHDAY'] = str(first.day)
+-            if rule.get('BYMONTH') == str(was.month): rule['BYMONTH'] = str(first.month)
+-            r.value = ';'.join(f'{k}={x}' for k, x in rule.items())
+-        if r and kind: r.value = re.sub(r'UNTIL=(\d{8})(T\d{6}Z?)?', lambda m: 'UNTIL=' + m[1] + ('' if ical.whole(first) else 'T235959Z'), r.value)
+-        def go(l):
+-            out = []
+-            for x in l.value.split(','):
+-                with contextlib.suppress(ValueError):
+-                    m = ical.moment(ical.Line(l.name, x, **l.params), e.top); q = (dt.datetime.combine(m, dt.time()) if ical.whole(m) else (m.astimezone(was.tzinfo) if not ical.whole(was) else m).replace(tzinfo=None)) + moved
+-                    out.append(q.date() if ical.whole(first) else (dt.datetime.combine(q.date(), first.timetz()) if ical.whole(was) else q.replace(tzinfo=first.tzinfo)))
+-            return out
+-        off = [m for l in v.every('EXDATE') for m in go(l)]; v.drop('EXDATE')
+-        for m in off: p = ical.Part('x'); ical.put_moment(p, 'EXDATE', m); v.lines += p.lines
+-        for o in e.others.values():
+-            if m := go(o.get('RECURRENCE-ID')): ical.put_moment(o, 'RECURRENCE-ID', m[0])
+-    def me(self, account): a = self.store.one('select address,name from accounts where id=?', account); return a or {'address': '', 'name': ''}
+-    def do_save(self, fields, item=None, key='', scope='all'):
+-        """A new event, or changes to one: scope "this", "future" or "all" for one that repeats. Returns its id and key."""
+-        time.tzset(); f = dict(fields); f.pop('me', None)
+-        if not item:
+-            c = self.writable(f.get('calendar') or self.usual(self.store.all('select * from calendars order by account,place,id'))); f['me'] = self.me(c['account'])
+-            top = ical.new_calendar(); v = ical.Part('VEVENT'); v.put('UID', str(uuid.uuid4()).upper()); v.put('CREATED', dt.datetime.now(ical.UTC).strftime('%Y%m%dT%H%M%SZ')); s = dt.datetime.fromtimestamp(int(f['start']), ical.local_zone())
+-            ical.put_moment(v, 'DTSTART', s.date() if f.get('allday') else s); ical.put_moment(v, 'DTEND', s.date() + ical.DAY if f.get('allday') else s); top.parts.append(v); e = ical.Event(ical.write(top)); v = e.main
+-            if 'alarms' not in f: a = self.setting('dayalert') if f.get('allday') else self.setting('alert', 15); f['alarms'] = [] if a is None else [a]
+-            f.setdefault('title', 'New Event'); s, d = ical.span(v, e.top); self.fill(e, v, s, d, f, True); v.put('SEQUENCE', '0'); i = self.keep(c['id'], e); self.noted('New Event', [], [i]); return {'item': i, 'key': self.key_at(i, int(f['start']))}
+-        old = self.item(item); self.writable(old['calendar']); f['me'] = self.me(old['account']); was = self.before(old); e = ical.Event(old['data']); v, s, d = e.at(key); goal = f.pop('calendar', None) or old['calendar']; new = []
+-        name = 'Move Event' if set(f) <= {'start', 'end', 'allday', 'me'} else 'Edit Event'
+-        if e.repeats() and scope == 'future' and key and key != key_of_first(e): rest = self.cut(e, key, s); v2, s2, d2 = rest.at(key); self.fill(rest, rest.main, s2, d2, f, True); new.append(self.keep(goal, rest)); goal = old['calendar']
+-        elif e.repeats() and scope == 'this' and key:
+-            f.pop('repeat', None)
+-            if v is e.main:
+-                v = v.copy(); v.drop('RRULE', 'EXDATE', 'RDATE', 'RECURRENCE-ID'); ical.put_moment(v, 'RECURRENCE-ID', s); ical.put_moment(v, 'DTSTART', s); ical.put_moment(v, 'DTEND', s + d); v.drop('DURATION'); e.top.parts.append(v); e.sort()
+-            self.fill(e, v, s, d, f, False)
+-        else:
+-            if e.main and v is not e.main:
+-                # the whole series changes as this one of its times was changed
+-                f = {k: x for k, x in f.items() if k not in ('start', 'end') or True}; _, s, d = e.main, *ical.span(e.main, e.top); m = dt.datetime.strptime(key, '%Y%m%d').date() if ical.whole(s) else dt.datetime.strptime(key, '%Y%m%dT%H%M%SZ').replace(tzinfo=ical.UTC).astimezone(s.tzinfo); s = m; v = e.main
+-            self.fill(e, v, s, d, f, True)
+-        if goal != old['calendar']:
+-            self.writable(goal); i = self.keep(goal, e); self.remove(old)
+-        else: i = self.keep(old['calendar'], e, old)
+-        ids = [i, *new]; self.noted(name, was, [old['id'], *ids]); i = new[0] if new else i
+-        return {'item': i, 'key': self.key_at(i, int(f['start'])) if 'start' in f else key if not new else self.key_at(i, ical.stamp(s))}
+-    def key_at(self, i, start):
+-        r = self.store.one('select data from items where id=?', i); e = parsed(r['data'])
+-        return next((k for k, s, _, _ in e.times(start, start + 1) if ical.stamp(s) == start), '') if e.repeats() else ''
+-    def cut(self, e, key, at):
+-        """Ends a series before one of its times and returns the rest as a series of its own."""
+-        rest = ical.Event(e.text()); v = rest.main; rule = ical.rule_of(e.main.value('RRULE')); before = lambda k: k < key
+-        if 'COUNT' in rule: n = sum(before(k) for k, *_ in e.times(0, ical.stamp(at) + 1)) + sum(before(x) for x in e.left_out()); left = int(rule['COUNT']) - n; v.put('RRULE', re.sub(r'COUNT=\d+', f'COUNT={max(1, left)}', v.value('RRULE')))
+-        _, d = ical.span(v, rest.top); v.put('UID', str(uuid.uuid4()).upper()); ical.put_moment(v, 'DTSTART', at); ical.put_moment(v, 'DTEND', at + d); v.drop('DURATION')
+-        for o in list(rest.others.items()):
+-            if before(o[0]): rest.top.parts.remove(o[1])
+-            else: o[1].put('UID', v.value('UID'))
+-        for k, o in list(e.others.items()):
+-            if not before(k): e.top.parts.remove(o)
+-        text = re.sub(r';?(COUNT|UNTIL)=[^;]*', '', e.main.value('RRULE')); end = at - ical.DAY if ical.whole(at) else (at.astimezone(ical.UTC) - dt.timedelta(seconds=1))
+-        e.main.put('RRULE', text + ';UNTIL=' + end.strftime('%Y%m%d' if ical.whole(at) else '%Y%m%dT%H%M%SZ')); e.sort(); rest.sort(); return rest
+-    def do_delete(self, item, key='', scope='all'):
+-        """Takes an event away, or for one that repeats "this" time, "future" ones or "all"."""
+-        time.tzset(); old = self.item(item); self.writable(old['calendar']); was = self.before(old); e = ical.Event(old['data'])
+-        if e.repeats() and key and scope == 'future' and key != key_of_first(e): _, s, _ = e.at(key); self.cut(e, key, s)
+-        elif e.repeats() and key and scope == 'this':
+-            if key in e.others: e.top.parts.remove(e.others.pop(key))
+-            e.sort(); _, s, _ = e.at(key); p = ical.Part('x'); ical.put_moment(p, 'EXDATE', s); e.main.lines += p.lines; e.main.put('SEQUENCE', str(int(e.main.value('SEQUENCE', '0') or 0) + 1))
+-            if not e.times(0, 2 ** 33 if e.reach()[1] else ical.stamp(s) + 40 * 366 * 86400): e = None
+-        else: e = None
+-        if e: self.keep(old['calendar'], e, old)
+-        else: self.remove(old)
+-        self.noted('Delete Event', was, [old['id']])
+-    def do_reply(self, item, key='', status='ACCEPTED', scope='all'):
+-        """Answers an invitation: ACCEPTED, TENTATIVE or DECLINED. The server tells the one who invited."""
+-        if status not in ('ACCEPTED', 'TENTATIVE', 'DECLINED'): raise maild.Refused('That is no answer.')
+-        time.tzset(); old = self.item(item); e = ical.Event(old['data']); me = self.mine(old['account']); v, s, d = e.at(key); those = [v] if scope == 'this' or not e.main else [e.main, *e.others.values()]
+-        if scope == 'this' and e.repeats() and v is e.main:
+-            v = v.copy(); v.drop('RRULE', 'EXDATE', 'RDATE'); ical.put_moment(v, 'RECURRENCE-ID', s); ical.put_moment(v, 'DTSTART', s); ical.put_moment(v, 'DTEND', s + d); v.drop('DURATION'); e.top.parts.append(v); those = [v]
+-        found = False
+-        for v in those:
+-            for l in v.every('ATTENDEE'):
+-                if re.sub('^mailto:', '', l.value, flags=re.I).lower() in me: l.params['PARTSTAT'] = status; l.params.pop('RSVP', None); found = True
+-        if not found: raise maild.Refused('You are not among the invited people.')
+-        self.keep(old['calendar'], e, old)
+-    def do_undo(self): return self.turn(self.done, self.undone)
+-    def do_redo(self): return self.turn(self.undone, self.done)
+-    def do_quick(self, text, day=None):
+-        """Makes an event of a sentence such as "Lunch with Anna tomorrow 12-1pm"."""
+-        time.tzset(); f = ical.understand(text)
+-        return self.do_save({'title': f['title'], 'place': f['location'], **{k: f[k] for k in ('start', 'end', 'allday')}, **({'repeat': f['repeat']} if f['repeat'] else {})})
+-    def do_understand(self, text): time.tzset(); return ical.understand(text)
+-    # -- the calendars themselves
+-    def do_show_calendar(self, calendar, shown): self.store.run('update calendars set shown=? where id=?', int(bool(shown)), calendar); self.changed()
+-    def do_edit_calendar(self, calendar, name=None, colour=None):
+-        c = self.store.one('select * from calendars where id=?', calendar)
+-        if not c: raise maild.Refused('That calendar is gone.')
+-        name = (name or '').strip() or c['name']; colour = colour if re.fullmatch(r'#[0-9a-fA-F]{6}', colour or '') else c['colour']; self.store.run('update calendars set name=?,colour=?,renamed=1 where id=?', name, colour, calendar); self.tell({'event': 'calendars'}); self.changed()
+-        t = self.ties.get(c['account'])
+-        if t and t.dav and not c['readonly']:
+-            def go():
+-                try:
+-                    d = Dav(t.dav.base, t.account['login'], t.dav.password); d.props('PROPPATCH', c['url'], f'<?xml version="1.0" encoding="utf-8"?><d:propertyupdate {SPACES}><d:set><d:prop><d:displayname>{escape(name)}</d:displayname><a:calendar-color>{colour}ff</a:calendar-color></d:prop></d:set></d:propertyupdate>'); d.close()
+-                except Exception as e: maild.log('the look of a calendar stays on this computer:', type(e).__name__)
+-            threading.Thread(target=go, daemon=True).start()
+-    def do_new_calendar(self, name, account=0, colour=None):
+-        """A calendar on this computer, or on the server of an account that allows it."""
+-        name = name.strip() or 'New Calendar'; n = self.store.one('select count(*) as n from calendars')['n']; colour = colour or COLOURS[n % len(COLOURS)]
+-        if not account: i = self.store.run("insert into calendars(account,url,name,colour,synced,place) values(0,'',?,?,1,?)", name, colour, n)
+-        else:
+-            t = self.ties.get(account)
+-            if not t or not t.dav: raise maild.Refused('There is no connection to this account.')
+-            url = t.home.rstrip('/') + '/' + str(uuid.uuid4()).upper() + '/'
+-            try: d = Dav(t.dav.base, t.account['login'], t.dav.password); d.ask('MKCALENDAR', url, f'<?xml version="1.0" encoding="utf-8"?><c:mkcalendar {SPACES}><d:set><d:prop><d:displayname>{escape(name)}</d:displayname><a:calendar-color>{colour}ff</a:calendar-color><c:supported-calendar-component-set><c:comp name="VEVENT"/></c:supported-calendar-component-set></d:prop></d:set></c:mkcalendar>'); d.close()
+-            except Refusal: raise maild.Refused('This account does not let other programs add calendars. Add it on the website of the provider.')
+-            except OSError: raise maild.Refused('The calendar server cannot be reached.')
+-            i = self.store.run('insert into calendars(account,url,name,colour) values(?,?,?,?)', account, url, name, colour); t.wake.set()
+-        self.tell({'event': 'calendars'}); return {'id': i}
+-    def do_remove_calendar(self, calendar):
+-        """Only for calendars on this computer and subscribed ones."""
+-        c = self.store.one('select * from calendars where id=?', calendar)
+-        if not c or c['account'] > 0: raise maild.Refused('Calendars of an account are deleted on the website of the provider.')
+-        self.forget_calendar(calendar); self.tell({'event': 'calendars'}); self.changed()
+-    def do_subscribe(self, url, name=''):
+-        """A calendar somebody publishes: webcal:// or https://."""
+-        try: text, _ = Feed.get(url); top = ical.read(text or '')
+-        except ValueError: raise maild.Refused('There is no calendar at this address.')
+-        except (OSError, http.client.HTTPException): raise maild.Refused('This address cannot be reached.')
+-        n = self.store.one('select count(*) as n from calendars')['n']; colour = top.value('X-APPLE-CALENDAR-COLOR')[:7]
+-        i = self.store.run("insert into calendars(account,url,name,colour,readonly,feed) values(-1,'',?,?,1,?)", name or top.text('X-WR-CALNAME') or urllib.parse.urlsplit(url).hostname or 'Calendar', colour if re.fullmatch(r'#[0-9a-fA-F]{6}', colour) else COLOURS[n % len(COLOURS)], url)
+-        self.feed.load(self.store.one('select * from calendars where id=?', i)); self.tell({'event': 'calendars'}); return {'id': i}
+-    def do_look_into(self, path):
+-        """What an .ics file holds, before it is added."""
+-        try:
+-            with open(path, 'rb') as f: found = list(split(f.read(32 << 20).decode('utf-8', 'replace')))
+-            first = [(e := ical.Event(d)).any.text('SUMMARY') for _, d in found[:3]]
+-        except (OSError, ValueError): raise maild.Refused('This file is not a calendar.')
+-        return {'count': len(found), 'titles': first}
+-    def do_import(self, path, calendar=None):
+-        """Adds the events of an .ics file. One that is there already is brought up to date."""
+-        time.tzset(); c = self.writable(calendar or self.usual(self.store.all('select * from calendars order by account,place,id'))); ids, was = [], []
+-        with open(path, 'rb') as f: text = f.read(32 << 20).decode('utf-8', 'replace')
+-        for uid, data in split(text):
+-            try: e = ical.Event(data)
+-            except ValueError: continue
+-            old = self.store.one('select * from items where calendar=? and uid=? and gone=0', c['id'], uid); was += self.before(old) if old else []; ids.append(self.keep(c['id'], e, old))
+-        self.noted('Import', was, ids); first = min((self.store.one('select first from items where id=?', i)['first'] for i in ids), default=None); return {'count': len(ids), 'first': first}
+-    def do_export(self, calendar, path):
+-        """Writes a calendar into an .ics file."""
+-        c = self.store.one('select * from calendars where id=?', calendar); top = ical.new_calendar(); top.put('X-WR-CALNAME', ical.quote(c['name'])); zones = {}
+-        for i in self.store.all('select data from items where calendar=? and gone=0', calendar):
+-            t = ical.read(i['data']); zones |= {z.value('TZID'): z for z in t.inside('VTIMEZONE')}; top.parts += t.inside('VEVENT')
+-        top.parts = list(zones.values()) + top.parts
+-        with open(path, 'w', encoding='utf-8', newline='') as f: f.write(ical.write(top))
+-        return {'path': path}
+-    def do_settings(self, **new):
+-        """alert and dayalert: minutes before, or null. usual: the calendar for new events. declined: show what was declined."""
+-        for k, v in new.items():
+-            if k in ('alert', 'dayalert', 'usual', 'declined'): self.set(k, v)
+-        self.changed(); return {'alert': self.setting('alert', 15), 'dayalert': self.setting('dayalert'), 'usual': self.setting('usual'), 'declined': self.setting('declined', False)}
+-    def do_refresh(self):
+-        for t in list(self.ties.values()): t.wake.set()
+-        for c in self.store.all("select id from calendars where feed!=''"): self.store.run('update calendars set synced=0 where id=?', c['id'])
+-        self.feed.wake.set()
+-    def do_connect(self, url, login, password, address='', name=''):
+-        """A calendar account without mail, such as Nextcloud."""
+-        url = url.strip(); url = url if '://' in url else 'https://' + url
+-        if not url.startswith('https://'): raise maild.Refused('The address has to begin with https://, your password would be readable by others.')
+-        a = {'id': 0, 'address': address or login, 'login': login, 'provider': '', 'imap_host': ''}; last = 'There is no calendar server at this address.'
+-        for u in dict.fromkeys([url, urllib.parse.urljoin(url, '/.well-known/caldav'), url.rstrip('/') + '/remote.php/dav/']):
+-            try: d = Dav(u, login, password); home, mine = Tie.look(d, u, a); d.close(); break
+-            except PermissionError: raise maild.Refused('The server did not accept the name or the password.')
+-            except maild.Refused as e: last = str(e)
+-            except ssl.SSLCertVerificationError: raise maild.Refused('The server could not prove that it is the right one, so nothing was sent to it.')
+-            except (Refusal, LookupError, OSError, http.client.HTTPException): pass
+-        else: raise maild.Refused(last)
+-        s = self.store; i = s.run("insert into accounts(address,name,login,imap_host,imap_port,smtp_host,smtp_port,provider,mail) values(?,?,?,'',0,'',0,?,0)", a['address'], name, login, urllib.parse.urlsplit(url).hostname)
+-        try: maild.keep_password(i, password)
+-        except BaseException: s.run('delete from accounts where id=?', i); raise
+-        s.run('insert into cal_servers(account,home,mine,url) values(?,?,?,?)', i, home, json.dumps(mine), url); self.start(s.one('select * from accounts where id=?', i)); self.tell({'event': 'accounts'}); return {'id': i}
+-    def do_show(self, item=None, key='', day=None, path=None):
+-        """Brings Calendar to the front, at an event or a day, or with a file or the address of a calendar."""
+-        args = [path] if path else (['--event', str(item), key] if item else []) + (['--day', str(day)] if day else [])
+-        apps = [c for c in list(self.service.clients) if c.app == 'calendar']
+-        if apps: apps[0].send_line((json.dumps({'event': 'show', 'args': args}) + '\n').encode())
+-        else: maild.open_app(args, 'Calendar')
+-
+-def key_of_first(e): return min((k for k, *_ in e.times(e.reach()[0], e.reach()[0] + 1)), default='') if e.main else next(iter(e.others))
+-
+-def when_text(s, d):
+-    here = ical.local_zone(); now = dt.datetime.now(here).date(); a = s if ical.whole(s) else s.astimezone(here); day = a if ical.whole(a) else a.date(); n = (day - now).days
+-    name = {0: 'Today', 1: 'Tomorrow', -1: 'Yesterday'}.get(n) or day.strftime('%A' if 0 < n < 7 else '%a, %b %-d' if day.year == now.year else '%b %-d, %Y')
+-    if ical.whole(a): last = a + d - ical.DAY; return name if last == a else f"{name} – {last.strftime('%b %-d')}"
+-    clock = lambda t: t.strftime('%H:%M' if clock24() else '%-I:%M %p'); b = (s + d).astimezone(here); return f'{name} {clock(a)}' + (f' – {clock(b)}' if d else '')
+-
+-def clock24():
+-    try:
+-        import plistlib
+-        with open(os.path.join(os.environ.get('XDG_CONFIG_HOME') or os.path.expanduser('~/.config'), '.GlobalPreferences.plist'), 'rb') as f: return bool(plistlib.load(f).get('AppleICUForce24HourTime'))
+-    except Exception: return False
+diff --git a/linux/calendar/argonix-ical.py b/linux/calendar/argonix-ical.py
+deleted file mode 100644
+index f3f73a70..00000000
+--- a/linux/calendar/argonix-ical.py
++++ /dev/null
+@@ -1,418 +0,0 @@
+-# argonix-ical.py - iCalendar files read, repeated, changed and written again, for argonix-maild
+-# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+-#
+-# What another program wrote into an event and this one does not know stays in it: lines are changed one by one.
+-import calendar as cal, datetime as dt, functools, itertools, os, re, time, uuid, zoneinfo
+-
+-UTC = dt.timezone.utc
+-DAYS = ('MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU')
+-DAY = dt.timedelta(days=1)
+-
+-# --- the file
+-
+-class Line:
+-    __slots__ = ('name', 'params', 'value')
+-    def __init__(self, name, value, **params): self.name, self.value, self.params = name, value, {k: v for k, v in params.items() if v is not None}
+-
+-class Part:
+-    """VCALENDAR, VEVENT and the like: lines and parts inside."""
+-    def __init__(self, name): self.name, self.lines, self.parts = name, [], []
+-    def get(self, name): return next((l for l in self.lines if l.name == name), None)
+-    def every(self, name): return [l for l in self.lines if l.name == name]
+-    def value(self, name, usual=''): l = self.get(name); return l.value if l else usual
+-    def text(self, name): return unquote(self.value(name))
+-    def drop(self, *names): self.lines = [l for l in self.lines if l.name not in names]
+-    def put(self, name, value, **params):
+-        """In the place of the first one there, or at the end. An empty value takes it away."""
+-        at = next((i for i, l in enumerate(self.lines) if l.name == name), len(self.lines)); self.drop(name)
+-        if value is not None: self.lines.insert(at, Line(name, value, **params))
+-    def inside(self, name): return [p for p in self.parts if p.name == name]
+-    def copy(self):
+-        p = Part(self.name); p.lines = [Line(l.name, l.value, **l.params) for l in self.lines]; p.parts = [q.copy() for q in self.parts]; return p
+-
+-def unquote(t): return re.sub(r'\\(.)', lambda m: '\n' if m[1] in 'nN' else m[1], t, flags=re.S)
+-def quote(t): return re.sub(r'([\\;,])', r'\\\1', t.replace('\r\n', '\n').replace('\r', '\n')).replace('\n', '\\n')
+-
+-LINE = re.compile(r'([A-Za-z0-9-]+)((?:;[^=;:]+=(?:"[^"]*"|[^";:,]*)(?:,(?:"[^"]*"|[^";:,]*))*)*):(.*)', re.S)
+-PARAM = re.compile(r';([^=;:]+)=((?:"[^"]*"|[^";:,]*)(?:,(?:"[^"]*"|[^";:,]*))*)')
+-
+-def read(text):
+-    """The VCALENDAR in a file. Several in one file are put together."""
+-    top = None; stack = []
+-    for raw in re.sub(r'\r?\n[ \t]', '', text.lstrip('\ufeff')).splitlines():
+-        m = LINE.fullmatch(raw)
+-        if not m: continue
+-        name, value = m[1].upper(), m[3]
+-        if name == 'BEGIN':
+-            p = Part(value.strip().upper())
+-            if stack: stack[-1].parts.append(p)
+-            elif p.name == 'VCALENDAR': top = top or p; p = top
+-            if len(stack) > 20: raise ValueError('too deep')
+-            stack.append(p)
+-        elif name == 'END':
+-            if stack: stack.pop()
+-        elif stack: stack[-1].lines.append(Line(name, value, **{k.upper(): v for k, v in PARAM.findall(m[2])}))
+-    if not top: raise ValueError('not a calendar')
+-    return top
+-
+-def write(part):
+-    out = []
+-    def fold(s):
+-        # 75 bytes a line, never through the middle of a letter
+-        while len(s.encode()) > 74:
+-            n = 74
+-            while len(s[:n].encode()) > 74: n -= 1
+-            out.append(s[:n]); s = ' ' + s[n:]
+-        out.append(s)
+-    def go(p):
+-        out.append('BEGIN:' + p.name)
+-        for l in p.lines: fold(l.name + ''.join(f';{k}={v}' for k, v in l.params.items()) + ':' + l.value.replace('\r', '').replace('\n', '\\n'))
+-        for q in p.parts: go(q)
+-        out.append('END:' + p.name)
+-    go(part); return '\r\n'.join(out) + '\r\n'
+-
+-def safe_param(t): return '"' + re.sub(r'["\x00-\x1f\x7f]', ' ', t) + '"'
+-def new_calendar():
+-    c = Part('VCALENDAR'); c.put('VERSION', '2.0'); c.put('PRODID', '-//Argonix//Calendar//EN'); c.put('CALSCALE', 'GREGORIAN'); return c
+-
+-# --- time zones
+-
+-WINDOWS = {'Eastern Standard Time': 'America/New_York', 'Central Standard Time': 'America/Chicago', 'Mountain Standard Time': 'America/Denver', 'US Mountain Standard Time': 'America/Phoenix',
+-           'Pacific Standard Time': 'America/Los_Angeles', 'Alaskan Standard Time': 'America/Anchorage', 'Hawaiian Standard Time': 'Pacific/Honolulu', 'Atlantic Standard Time': 'America/Halifax',
+-           'E. South America Standard Time': 'America/Sao_Paulo', 'GMT Standard Time': 'Europe/London', 'Greenwich Standard Time': 'Atlantic/Reykjavik', 'W. Europe Standard Time': 'Europe/Berlin',
+-           'Romance Standard Time': 'Europe/Paris', 'Central Europe Standard Time': 'Europe/Budapest', 'Central European Standard Time': 'Europe/Warsaw', 'FLE Standard Time': 'Europe/Kyiv',
+-           'GTB Standard Time': 'Europe/Bucharest', 'E. Europe Standard Time': 'Europe/Chisinau', 'Russian Standard Time': 'Europe/Moscow', 'Turkey Standard Time': 'Europe/Istanbul',
+-           'Israel Standard Time': 'Asia/Jerusalem', 'Egypt Standard Time': 'Africa/Cairo', 'South Africa Standard Time': 'Africa/Johannesburg', 'Arabian Standard Time': 'Asia/Dubai',
+-           'India Standard Time': 'Asia/Kolkata', 'China Standard Time': 'Asia/Shanghai', 'Singapore Standard Time': 'Asia/Singapore', 'Tokyo Standard Time': 'Asia/Tokyo', 'Korea Standard Time': 'Asia/Seoul',
+-           'AUS Eastern Standard Time': 'Australia/Sydney', 'E. Australia Standard Time': 'Australia/Brisbane', 'W. Australia Standard Time': 'Australia/Perth', 'New Zealand Standard Time': 'Pacific/Auckland', 'UTC': 'UTC'}
+-
+-def local_zone():
+-    """The computer's own, read each time: it changes when the person travels."""
+-    try: where = os.path.realpath('/etc/localtime')
+-    except OSError: return zoneinfo.ZoneInfo('UTC')
+-    m = re.search(r'zoneinfo/(?:posix/|right/)?(.+)$', os.environ.get('TZ') and '/zoneinfo/' + os.environ['TZ'].lstrip(':') or where)
+-    try: return zoneinfo.ZoneInfo(m[1])
+-    except Exception: return zoneinfo.ZoneInfo('UTC')
+-
+-class OwnZone(dt.tzinfo):
+-    """A zone only the file itself describes."""
+-    def __init__(self, part):
+-        self.rules = []
+-        for p in part.parts:
+-            try:
+-                start = dt.datetime.strptime(p.value('DTSTART')[:15], '%Y%m%dT%H%M%S'); m = re.match(r'([+-])(\d\d)(\d\d)', p.value('TZOFFSETTO'))
+-                self.rules.append((start, p.value('RRULE'), (-1 if m[1] == '-' else 1) * dt.timedelta(hours=int(m[2]), minutes=int(m[3])), p.name == 'DAYLIGHT'))
+-            except Exception: pass
+-        if not self.rules: raise ValueError('empty zone')
+-    @functools.lru_cache(4096)
+-    def at(self, naive):
+-        best = None
+-        for start, rule, offset, summer in self.rules:
+-            last = start if start <= naive else None
+-            if rule and last:
+-                # a real zone changes a few times in that time, one that changes every second is there to keep this busy
+-                for o in itertools.islice(occurrences(rule, start, naive - 800 * DAY, naive), 100): last = max(last, o)
+-            if last and (not best or last > best[0]): best = (last, offset, summer)
+-        return best or next(((s, o, d) for s, _, o, d in self.rules if not d), self.rules[0][:1] + self.rules[0][2:])
+-    def utcoffset(self, t): return self.at(t.replace(tzinfo=None))[1]
+-    def dst(self, t): return dt.timedelta(hours=1) if self.at(t.replace(tzinfo=None))[2] else dt.timedelta()
+-    def tzname(self, t): return None
+-
+-def zone(tzid, top=None):
+-    tzid = tzid.strip('"')
+-    parts = tzid.strip('/').split('/')
+-    for name in [tzid, WINDOWS.get(tzid), *('/'.join(parts[i:]) for i in range(1, len(parts)))]:
+-        if name and not name.startswith('/') and '..' not in name:
+-            try: return zoneinfo.ZoneInfo(name)
+-            except Exception: pass
+-    for z in top.inside('VTIMEZONE') if top else ():
+-        if z.value('TZID') == tzid:
+-            if not hasattr(z, 'made'): z.made = OwnZone(z)
+-            return z.made
+-    return local_zone()
+-
+-def zone_part(name, year):
+-    """How the zone is described in a file, by the rules of that year."""
+-    z = zoneinfo.ZoneInfo(name); p = Part('VTIMEZONE'); p.put('TZID', name)
+-    text = lambda d: ('-' if d < dt.timedelta() else '+') + '%02d%02d' % divmod(abs(int(d.total_seconds())) // 60, 60)
+-    changes = []; t = dt.datetime(year, 1, 1, tzinfo=UTC); was = t.astimezone(z)
+-    for h in range(1, 366 * 24 + 1):
+-        now = (t + dt.timedelta(hours=h)).astimezone(z)
+-        if now.utcoffset() != was.utcoffset(): changes.append((now, was.utcoffset()))
+-        was = now
+-    regular = len(changes) == 2
+-    for now, before in changes if regular else [(dt.datetime(1970, 1, 1, tzinfo=UTC).astimezone(z), None)]:
+-        q = Part('DAYLIGHT' if regular and now.utcoffset() > before else 'STANDARD')
+-        if regular:
+-            wall = now.replace(tzinfo=None) - now.utcoffset() + before; days = cal.monthrange(wall.year, wall.month)[1]
+-            nth = -1 if wall.day + 7 > days else (wall.day - 1) // 7 + 1
+-            q.put('DTSTART', wall.strftime('%Y%m%dT%H%M%S')); q.put('RRULE', f'FREQ=YEARLY;BYMONTH={wall.month};BYDAY={nth}{DAYS[wall.weekday()]}')
+-        else:
+-            now = was; before = was.utcoffset(); q.put('DTSTART', '19700101T000000')
+-        q.put('TZOFFSETFROM', text(before)); q.put('TZOFFSETTO', text(now.utcoffset())); q.put('TZNAME', now.tzname() or 'STD'); p.parts.append(q)
+-    return p
+-
+-# --- moments: a date is a whole day, a datetime always knows its zone
+-
+-def moment(line, top=None):
+-    v = line.value.strip()
+-    if line.params.get('VALUE') == 'DATE' or re.fullmatch(r'\d{8}', v): return dt.datetime.strptime(v[:8], '%Y%m%d').date()
+-    t = dt.datetime.strptime(v[:15], '%Y%m%dT%H%M%S')
+-    if v.endswith('Z'): return t.replace(tzinfo=UTC)
+-    return t.replace(tzinfo=zone(line.params['TZID'], top) if 'TZID' in line.params else local_zone())
+-
+-def whole(m): return not isinstance(m, dt.datetime)
+-def stamp(m):
+-    """Seconds since 1970. A whole day begins where the computer is."""
+-    return int((dt.datetime.combine(m, dt.time(), local_zone()) if whole(m) else m).timestamp())
+-def key_of(m): return m.strftime('%Y%m%d') if whole(m) else m.astimezone(UTC).strftime('%Y%m%dT%H%M%SZ')
+-def put_moment(part, name, m):
+-    if whole(m): part.put(name, m.strftime('%Y%m%d'), VALUE='DATE')
+-    elif m.tzinfo is UTC or getattr(m.tzinfo, 'key', None) == 'UTC': part.put(name, m.strftime('%Y%m%dT%H%M%SZ'))
+-    elif getattr(m.tzinfo, 'key', None): part.put(name, m.strftime('%Y%m%dT%H%M%S'), TZID=m.tzinfo.key)
+-    else: part.put(name, m.astimezone(UTC).strftime('%Y%m%dT%H%M%SZ'))
+-
+-def length(text):
+-    m = re.fullmatch(r'([+-]?)P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?', text.strip())
+-    if not m: raise ValueError('duration')
+-    w, d, h, mi, s = (int(x or 0) for x in m.groups()[1:]); r = dt.timedelta(weeks=w, days=d, hours=h, minutes=mi, seconds=s)
+-    return -r if m[1] == '-' else r
+-
+-def span(event, top):
+-    """When it starts and how long it lasts."""
+-    start = moment(event.get('DTSTART'), top); end = event.get('DTEND')
+-    if end:
+-        e = moment(end, top)
+-        if whole(start) != whole(e): e = start + DAY if whole(start) else start
+-        d = e - start if whole(start) else e.astimezone(UTC) - start.astimezone(UTC)
+-    elif event.get('DURATION'): d = length(event.value('DURATION'))
+-    else: d = DAY if whole(start) else dt.timedelta()
+-    return start, max(d, DAY if whole(start) else dt.timedelta())
+-
+-# --- what repeats
+-
+-def rule_of(text): return {k.strip().upper(): v.strip().upper() for k, _, v in (p.partition('=') for p in text.split(';')) if v}
+-def numbers(r, k): return [int(x) for x in r[k].split(',')] if r.get(k) else []
+-def weekdays(r): return [(int(m[1] or 0), DAYS.index(m[2])) for x in r.get('BYDAY', '').split(',') if (m := re.fullmatch(r'([+-]?\d+)?(MO|TU|WE|TH|FR|SA|SU)', x))]
+-
+-def nth_days(first, last, wanted):
+-    """The days between two dates that are, say, the second Tuesday or the last Friday, or every one of a weekday."""
+-    out = set()
+-    for n, w in wanted:
+-        d = first + ((w - first.weekday()) % 7) * DAY; all_ = []
+-        while d <= last: all_.append(d); d += 7 * DAY
+-        if n == 0: out.update(all_)
+-        elif abs(n) <= len(all_): out.add(all_[n - 1 if n > 0 else n])
+-    return out
+-
+-def month_days(y, m, r, start):
+-    first, n = dt.date(y, m, 1), cal.monthrange(y, m)[1]; last = first.replace(day=n); by, wd = numbers(r, 'BYMONTHDAY'), weekdays(r)
+-    days = {first.replace(day=d if d > 0 else n + 1 + d) for d in by if 1 <= abs(d) <= n} if by else None
+-    if wd: w = nth_days(first, last, wd); return w if days is None else days & w
+-    if days is not None: return days
+-    return {first.replace(day=start.day)} if start.day <= n else set()
+-
+-def occurrences(text, start, lo, hi):
+-    """The moments of a rule from about lo up to hi, in the time of the place where it happens: 9 o'clock stays 9 o'clock."""
+-    r = rule_of(text); freq, step = r.get('FREQ'), max(1, int(r.get('INTERVAL', 1))); count = int(r['COUNT']) if 'COUNT' in r else None
+-    until = r.get('UNTIL'); months, places = numbers(r, 'BYMONTH'), numbers(r, 'BYSETPOS')
+-    if until: hi = min(hi, dt.datetime.strptime(until[:15], '%Y%m%dT%H%M%S') if 'T' in until else dt.datetime.strptime(until[:8], '%Y%m%d') + DAY - dt.timedelta(seconds=1))
+-    wkst = DAYS.index(r['WKST']) if r.get('WKST') in DAYS else 0; day0 = start.date(); wd = weekdays(r); by = numbers(r, 'BYMONTHDAY')
+-    unit = {'HOURLY': 3600, 'MINUTELY': 60, 'SECONDLY': 1}.get(freq); hours, minutes = numbers(r, 'BYHOUR'), numbers(r, 'BYMINUTE')
+-    ago = max(0, (lo - start).total_seconds()); n = 0
+-    # with a count every one has to be counted, else the long past is skipped
+-    if count is None: n = max(0, int(ago // (unit or {'DAILY': 86400, 'WEEKLY': 604800, 'MONTHLY': 31 * 86400, 'YEARLY': 366 * 86400}.get(freq, 1e12)) // step) - 1)
+-    given = 0; empty = 0
+-    while True:
+-        if unit:
+-            t = start + dt.timedelta(seconds=unit * step * n); begin = t
+-            ok = (not months or t.month in months) and (not wd or t.weekday() in [w for _, w in wd]) and (not hours or t.hour in hours) and (not minutes or t.minute in minutes) and (not by or t.day in by)
+-            found = [t] if ok else []
+-        else:
+-            if freq == 'DAILY':
+-                d = day0 + n * step * DAY; begin = d; size = cal.monthrange(d.year, d.month)[1]
+-                days = {d} if (not months or d.month in months) and (not by or d.day in by or d.day - size - 1 in by) and (not wd or d.weekday() in [w for _, w in wd]) else set()
+-            elif freq == 'WEEKLY':
+-                begin = day0 - ((day0.weekday() - wkst) % 7) * DAY + 7 * n * step * DAY
+-                days = {begin + ((w - wkst) % 7) * DAY for w in ([w for _, w in wd] or [day0.weekday()])}; days = {d for d in days if not months or d.month in months}
+-            elif freq == 'MONTHLY':
+-                y, m = divmod(day0.year * 12 + day0.month - 1 + n * step, 12)
+-                if y > 9998: return
+-                begin = dt.date(y, m + 1, 1); days = month_days(y, m + 1, r, day0) if not months or m + 1 in months else set()
+-            elif freq == 'YEARLY':
+-                y = day0.year + n * step
+-                if y > 9998: return
+-                begin = dt.date(y, 1, 1); last = dt.date(y, 12, 31); size = last.timetuple().tm_yday
+-                if r.get('BYYEARDAY'): days = {begin + (d - 1 if d > 0 else size + d) * DAY for d in numbers(r, 'BYYEARDAY') if 1 <= abs(d) <= size}
+-                elif r.get('BYWEEKNO'):
+-                    days = set(); one = dt.date(y, 1, 4); one -= ((one.weekday() - wkst) % 7) * DAY; two = dt.date(y + 1, 1, 4); two -= ((two.weekday() - wkst) % 7) * DAY; weeks = (two - one).days // 7
+-                    for k in numbers(r, 'BYWEEKNO'):
+-                        if 1 <= abs(k) <= weeks: a = one + 7 * (k - 1 if k > 0 else weeks + k) * DAY; days |= {a + i * DAY for i in range(7) if (a + i * DAY).weekday() in ([w for _, w in wd] or [day0.weekday()]) and (a + i * DAY).year == y}
+-                elif months: days = set().union(*(month_days(y, m, r, day0) for m in months))
+-                elif by: days = set().union(*(month_days(y, m, r, day0) for m in range(1, 13)))
+-                elif wd: days = nth_days(begin, last, wd)
+-                else: days = month_days(y, day0.month, r, day0)
+-            else: return
+-            times = [start.time().replace(hour=h, minute=m) for h in hours or [start.hour] for m in minutes or [start.minute]]
+-            found = sorted(dt.datetime.combine(d, t) for d in days for t in times)
+-        if places: found = sorted({found[p - 1 if p > 0 else p] for p in places if 1 <= abs(p) <= len(found)})
+-        for t in found:
+-            if t < start: continue
+-            if t > hi: return
+-            given += 1; yield t
+-            if count is not None and given >= count: return
+-        empty = 0 if found else empty + 1
+-        if empty > 5000 or (begin if isinstance(begin, dt.datetime) else dt.datetime.combine(begin, dt.time())) > hi: return
+-        n += 1
+-
+-class Event:
+-    """All of one UID: the event, and the single times of it that differ."""
+-    def __init__(self, text): self.top = read(text); self.sort()
+-    def sort(self):
+-        self.main, self.others = None, {}
+-        for e in self.top.inside('VEVENT'):
+-            if not e.get('DTSTART'): continue
+-            r = e.get('RECURRENCE-ID')
+-            if r: self.others[key_of(moment(r, self.top))] = e
+-            elif not self.main: self.main = e
+-        if not self.main and not self.others: raise ValueError('no event in it')
+-    @property
+-    def any(self): return self.main or next(iter(self.others.values()))
+-    def repeats(self): return bool(self.main and (self.main.get('RRULE') or self.main.get('RDATE')))
+-    def times(self, lo, hi):
+-        """(key, start, duration, event) of every time that touches lo to hi, in seconds since 1970."""
+-        out = []
+-        for k, e in self.others.items():
+-            s, d = span(e, self.top)
+-            if stamp(s) < hi and max(stamp(s + d), stamp(s) + 1) > lo: out.append((k, s, d, e))
+-        if not self.main: return out
+-        start, d = span(self.main, self.top); z = None if whole(start) else start.tzinfo; day = whole(start)
+-        if not self.repeats(): found = [start]
+-        else:
+-            here = lambda t: dt.datetime.fromtimestamp(t, z or local_zone()).replace(tzinfo=None); base = dt.datetime.combine(start, dt.time()) if day else start.replace(tzinfo=None); found = {start}
+-            back = lambda n: n.date() if day else n.replace(tzinfo=z)
+-            # one that happens every second is some prank, nobody wants to see all of it
+-            for r in self.main.every('RRULE'): found |= {back(o) for o in itertools.islice(occurrences(self.rule(r.value, z), base, here(lo) - d - DAY, here(hi) + DAY), 2000)}
+-            for l in self.main.every('RDATE'):
+-                for v in l.value.split(','):
+-                    try: found.add(moment(Line('RDATE', v.partition('/')[0], **l.params), self.top))
+-                    except ValueError: pass
+-            off = self.left_out(); found = [f for f in found if key_of(f) not in off and f.strftime('%Y%m%d') not in off]
+-        for s in sorted(found, key=stamp):
+-            k = key_of(s)
+-            if k not in self.others and stamp(s) < hi and max(stamp(s + d), stamp(s) + 1) > lo: out.append((k, s, d, self.main))
+-        return out
+-    def rule(self, text, z):
+-        # UNTIL is written in UTC, the rule is counted in the time of the place
+-        m = re.search(r'UNTIL=(\d{8}T\d{6})Z', text)
+-        return text if not m or not z else text.replace(m[0], 'UNTIL=' + dt.datetime.strptime(m[1], '%Y%m%dT%H%M%S').replace(tzinfo=UTC).astimezone(z).strftime('%Y%m%dT%H%M%S'))
+-    def left_out(self):
+-        out = set()
+-        for l in self.main.every('EXDATE'):
+-            for v in l.value.split(','):
+-                try: out.add(key_of(moment(Line('EXDATE', v, **l.params), self.top)))
+-                except ValueError: pass
+-        return out
+-    def reach(self):
+-        """From when to when it happens at all, the end None when it never ends."""
+-        spans = [span(e, self.top) for e in ([self.main] if self.main else []) + list(self.others.values())]
+-        first, last = min(stamp(s) for s, _ in spans), max(max(stamp(s + d), stamp(s) + 1) for s, d in spans)
+-        if self.repeats():
+-            rules = [rule_of(r.value) for r in self.main.every('RRULE')]
+-            if any('COUNT' not in r and 'UNTIL' not in r for r in rules): return first, None
+-            for _, s, d, _ in self.times(first, 2 ** 33): last = max(last, stamp(s + d), stamp(s) + 1)
+-        return first, last
+-    def at(self, key):
+-        """The event as it is at this time of a repeating one, its start and its duration."""
+-        if key in self.others: e = self.others[key]; s, d = span(e, self.top); return e, s, d
+-        if not self.main: raise ValueError('no such time')
+-        s, d = span(self.main, self.top)
+-        if key and self.repeats():
+-            m = dt.datetime.strptime(key, '%Y%m%d').date() if whole(s) else dt.datetime.strptime(key, '%Y%m%dT%H%M%SZ').replace(tzinfo=UTC).astimezone(s.tzinfo)
+-            s = m
+-        return self.main, s, d
+-    def text(self):
+-        # the zones that are named are described, the others not
+-        names = {l.params['TZID'].strip('"') for e in self.top.inside('VEVENT') for l in e.lines if 'TZID' in l.params}; there = {z.value('TZID') for z in self.top.inside('VTIMEZONE')}
+-        year = stamp(span(self.any, self.top)[0]); year = time.gmtime(max(0, year)).tm_year
+-        for n in sorted(names - there):
+-            try: self.top.parts.insert(0, zone_part(n, year))
+-            except Exception: pass
+-        self.top.parts = [p for p in self.top.parts if p.name != 'VTIMEZONE' or p.value('TZID') in names]
+-        return write(self.top)
+-
+-# --- a sentence made into an event
+-
+-MONTHS = 'jan feb mar apr may jun jul aug sep oct nov dec'.split()
+-WEEK = 'monday tuesday wednesday thursday friday saturday sunday'.split()
+-CLOCK = r'(noon|midnight|\d{1,2}(?::\d{2}|(?=\s*[ap]\.?m)|\b))(?:\s*([ap])\.?m\.?)?'
+-
+-def understand(text, now=None):
+-    """'Lunch with Anna tomorrow 12-1pm' as title, start, end, allday, repeat."""
+-    now = now or dt.datetime.now(); rest = ' ' + text.strip() + ' '; day = None; repeat = None; low = lambda: rest.lower()
+-    def cut(m): nonlocal rest; rest = rest[:m.start()] + ' ' + rest[m.end():]
+-    def find(p):
+-        m = re.search(p, rest, re.I)
+-        if m: cut(m)
+-        return m
+-    names = '|'.join(w[:3] + '(?:' + w[3:] + ')?' for w in WEEK) + '|tues|thur|thurs'
+-    if m := find(r'\bevery\s+(day|week|month|year|weekday|' + names + r')s?\b'):
+-        w = m[1].lower()
+-        if w in ('day', 'week', 'month', 'year'): repeat = {'freq': {'day': 'daily'}.get(w, w + 'ly')}
+-        elif w == 'weekday': repeat = {'freq': 'weekly', 'days': [0, 1, 2, 3, 4]}
+-        else: i = next(i for i, d in enumerate(WEEK) if d.startswith(w[:3])); repeat = {'freq': 'weekly', 'days': [i]}; day = now.date() + ((i - now.weekday()) % 7) * DAY
+-        if w == 'weekday': day = now.date() + (7 - now.weekday() if now.weekday() > 4 else 0) * DAY
+-    month = r'(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)'
+-    def on(y, m, d):
+-        nonlocal day
+-        try:
+-            day = dt.date(y or now.year, m, d)
+-            if not y and day < now.date() - 60 * DAY: day = day.replace(year=now.year + 1)
+-        except ValueError: day = None
+-    if m := find(r'\b(?:on\s+)?(\d{4})-(\d\d)-(\d\d)\b'): on(int(m[1]), int(m[2]), int(m[3]))
+-    elif m := find(r'\b(?:on\s+)?' + month + r'\.?\s+(\d{1,2})(?:st|nd|rd|th)?\b(?!:)(?:,?\s+(\d{4})\b)?'): on(m[3] and int(m[3]), MONTHS.index(m[1].lower()[:3]) + 1, int(m[2]))
+-    elif m := find(r'\b(?:on\s+)?(?:the\s+)?(\d{1,2})(?:st|nd|rd|th|\.)?\s+(?:of\s+)?' + month + r'\b(?:,?\s+(\d{4})\b)?'): on(m[3] and int(m[3]), MONTHS.index(m[2].lower()[:3]) + 1, int(m[1]))
+-    elif m := find(r'\b(?:on\s+)?(\d{1,2})/(\d{1,2})(?:/(\d{2,4}))?\b'): on(m[3] and int(m[3]) % 100 + 2000, int(m[1]), int(m[2]))
+-    elif m := find(r'\bday after tomorrow\b'): day = now.date() + 2 * DAY
+-    elif m := find(r'\b(today|tomorrow)\b'): day = now.date() + (DAY if m[1].lower() == 'tomorrow' else 0 * DAY)
+-    elif not repeat and (m := find(r'\b(?:on\s+)?(next\s+|this\s+)?(' + names + r')\b')):
+-        i = next(i for i, d in enumerate(WEEK) if d.startswith(m[2].lower()[:3])); day = now.date() + ((i - now.weekday()) % 7 or 7) * DAY
+-        if (m[1] or '').lower().startswith('next') and (day - now.date()).days < 7 - now.weekday(): day += 7 * DAY
+-    tonight = bool(find(r'\btonight\b'))
+-    if tonight: day = day or now.date()
+-    def clock(t, half, like=None):
+-        t = t.lower()
+-        if t in ('noon', 'midnight'): return (12 if t == 'noon' else 0, 0)
+-        h, _, m = t.partition(':'); h, m = int(h), int(m or 0)
+-        if h > 23 or m > 59: return None
+-        half = (half or '').lower()
+-        if half and h <= 12: h = h % 12 + (12 if half == 'p' else 0)
+-        elif like == 'p' and h < 12: h += 12
+-        # "at 3" is hardly ever in the night
+-        elif not half and ':' not in t and (1 <= h < 7 or tonight and h < 12): h += 12
+-        return h, m
+-    a = b = None; took = None
+-    if m := re.search(r'(?:\b(?:at|from)\s+|@\s*)?\b' + CLOCK + r'\s*(?:-|–|—|\bto\b|\buntil\b|\btill\b)\s*' + CLOCK, rest, re.I):
+-        b = clock(m[3], m[4]); a = clock(m[1], m[2], (m[4] or '') .lower() if not m[2] and m[4] else None)
+-        if a and b:
+-            if a > b and not m[2] and (m[4] or '').lower() == 'p' and a[0] >= 12: a = (a[0] - 12, a[1])
+-            took = m
+-    if not took and (m := re.search(r'(?:\bat\s+|@\s*)' + CLOCK + r'(?![\w/])', rest, re.I) or re.search(r'\b' + CLOCK.replace(r'|\b)', '|(?!))') + r'(?![\w/])', rest, re.I)):
+-        a = clock(m[1], m[2]); b = None; took = m if a else None
+-    if took: cut(took)
+-    else: a = b = None
+-    minutes = None
+-    if m := find(r'\bfor\s+(\d+(?:\.\d+)?|an?|half an?)\s*(minutes?|mins?|m|hours?|hrs?|h)\b'):
+-        n = {'a': 1, 'an': 1, 'half a': .5, 'half an': .5}.get(m[1].lower()) or float(m[1]); minutes = int(n * (1 if m[2].lower().startswith('m') else 60))
+-    if a is None and tonight: a = (19, 0)
+-    title = re.sub(r'\s+', ' ', rest).strip(' ,;.-'); title = re.sub(r'\s+(?:on|at|from|this|next|for)$', '', title, flags=re.I)
+-    place = ''
+-    if m := re.search(r'\s+(?:at|@)\s+(?=\S)(.+)$', title, re.I): place = m[1]; title = title[:m.start()]
+-    if a is None:
+-        day = day or now.date(); start = dt.datetime.combine(day, dt.time()); end = start + DAY
+-    else:
+-        start = dt.datetime.combine(day or now.date(), dt.time(*a))
+-        if day is None and start < now: start += DAY
+-        end = dt.datetime.combine(start.date(), dt.time(*b)) if b else start + dt.timedelta(minutes=minutes or 60)
+-        if end <= start: end += DAY
+-    return {'title': title or 'New Event', 'location': place, 'start': int(start.timestamp()), 'end': int(end.timestamp()), 'allday': a is None, 'repeat': repeat}
+diff --git a/linux/mail/argonix-maild b/linux/mail/argonix-maild
+deleted file mode 100755
+index 7ad247f0..00000000
+--- a/linux/mail/argonix-maild
++++ /dev/null
+@@ -1,1012 +0,0 @@
+-#!/usr/bin/python3 -I
+-# argonix-maild - the mail of one person: fetched, kept searchable, sent, and announced
+-# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+-#
+-# It runs in the session whether Mail is open or not. Mail, Lookout and other programs of the same person talk to it
+-# through $XDG_RUNTIME_DIR/argonix-mail.sock: a line of JSON {"id": 1, "method": "search", "params": {"query": "x"}}
+-# is answered with {"id": 1, "result": ...} or {"id": 1, "error": "..."}. After "subscribe" lines {"event": ...} come too.
+-# "argonix-mail" is the same from a shell. The methods are the functions of Service named do_*.
+-import sys; sys.dont_write_bytecode = True
+-import base64, contextlib, email, email.policy, email.utils, fcntl, html, html.parser, imaplib, importlib.machinery, importlib.util, json, mimetypes, os, queue, re, signal
+-import smtplib, socket, sqlite3, ssl, subprocess, sys, threading, time, urllib.parse, urllib.request, xml.etree.ElementTree as ET, zlib
+-from email.message import EmailMessage
+-
+-HOME = os.path.expanduser('~')
+-DATA = os.path.join(os.environ.get('XDG_DATA_HOME') or HOME + '/.local/share', 'argonix/mail')
+-KEYS = os.path.join(os.environ.get('XDG_CONFIG_HOME') or HOME + '/.config', 'argonix/mail')
+-SOCKET = os.path.join(os.environ.get('XDG_RUNTIME_DIR') or f'/run/user/{os.getuid()}', 'argonix-mail.sock')
+-HERE = os.path.dirname(os.path.realpath(__file__))
+-FIRST_HEADERS, FIRST_BODIES = 2000, 400        # of a mailbox seen for the first time, the newest
+-LARGEST_AHEAD = 4 << 20                        # what is bigger is fetched when it is opened
+-UNDO_SECONDS = 10
+-imaplib._MAXLINE = 50_000_000
+-log = lambda *a: print(time.strftime('%F %T'), *a, file=sys.stderr, flush=True)
+-
+-class Refused(Exception):
+-    """An answer for the person who asked, in words they can use."""
+-
+-# --- passwords: encrypted by systemd for this person on this computer, never written down in the clear
+-
+-def key_file(account): return os.path.join(KEYS, f'{int(account)}.cred')
+-
+-def keep_password(account, password):
+-    os.makedirs(KEYS, 0o700, exist_ok=True)
+-    r = subprocess.run(['systemd-creds', '--user', f'--name=argonix-mail-{int(account)}', 'encrypt', '-', '-'],
+-                       input=password.encode(), capture_output=True, timeout=30)
+-    if r.returncode or not r.stdout:
+-        raise Refused('The password could not be stored safely: ' + r.stderr.decode(errors='replace').strip()[-200:])
+-    new = key_file(account) + '.new'
+-    with open(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'wb') as f: f.write(r.stdout)
+-    os.replace(new, key_file(account))
+-
+-def password_of(account):
+-    r = subprocess.run(['systemd-creds', '--user', f'--name=argonix-mail-{int(account)}', 'decrypt', key_file(account), '-'],
+-                       capture_output=True, timeout=30)
+-    if r.returncode: raise PermissionError('the stored password cannot be read')
+-    return r.stdout.decode()
+-
+-# --- where a provider's servers are
+-
+-def servers(imap, smtp, smtp_port=465, imap_port=993, user='address', note=None, name=None):
+-    return {'imap_host': imap, 'imap_port': imap_port, 'smtp_host': smtp, 'smtp_port': smtp_port, 'user': user, 'note': note, 'provider': name}
+-GMAIL = servers('imap.gmail.com', 'smtp.gmail.com', note='app-password-google', name='Gmail')
+-ICLOUD = servers('imap.mail.me.com', 'smtp.mail.me.com', 587, note='app-password-apple', name='iCloud')
+-YAHOO = servers('imap.mail.yahoo.com', 'smtp.mail.yahoo.com', note='app-password-yahoo', name='Yahoo')
+-FASTMAIL = servers('imap.fastmail.com', 'smtp.fastmail.com', note='app-password', name='Fastmail')
+-KNOWN = {'gmail.com': GMAIL, 'googlemail.com': GMAIL, 'icloud.com': ICLOUD, 'me.com': ICLOUD, 'mac.com': ICLOUD, 'fastmail.com': FASTMAIL,
+-         'fastmail.fm': FASTMAIL, 'yahoo.com': YAHOO, 'ymail.com': YAHOO, 'rocketmail.com': YAHOO,
+-         'aol.com': servers('imap.aol.com', 'smtp.aol.com', note='app-password', name='AOL')}
+-MICROSOFT = {'outlook.com', 'hotmail.com', 'live.com', 'msn.com', 'outlook.de', 'hotmail.co.uk', 'hotmail.de', 'hotmail.fr'}
+-
+-def autoconfig(domain):
+-    """What the domain itself or Mozilla's list says. Only the domain is sent, never the address."""
+-    for url in (f'https://autoconfig.{domain}/mail/config-v1.1.xml', f'https://autoconfig.thunderbird.net/v1.1/{domain}'):
+-        try:
+-            with urllib.request.urlopen(url, timeout=6) as r: text = r.read(200_000)
+-            if b'<!DOCTYPE' in text or b'<!ENTITY' in text: continue
+-            tree, found = ET.fromstring(text), {}
+-            for kind, tag in (('imap', 'incomingServer'), ('smtp', 'outgoingServer')):
+-                for s in tree.iter(tag):
+-                    if s.get('type') != kind or s.findtext('socketType') not in ('SSL', 'STARTTLS'): continue
+-                    found.setdefault(kind, (s.findtext('hostname'), int(s.findtext('port')), s.findtext('username') or ''))
+-            if len(found) == 2:
+-                local = found['imap'][2] == '%EMAILLOCALPART%'
+-                return servers(found['imap'][0], found['smtp'][0], found['smtp'][1], found['imap'][1], 'local' if local else 'address',
+-                               name=tree.findtext('.//displayShortName') or domain)
+-        except Exception: pass
+-
+-def answers(host, port):
+-    try: socket.create_connection((host, port), 3).close(); return True
+-    except OSError: return False
+-
+-def discover(address):
+-    if not re.fullmatch(r'[^@\s]+@[A-Za-z0-9.-]+\.[A-Za-z0-9-]+', address): raise Refused('That is not a full email address.')
+-    domain = address.rpartition('@')[2].lower()
+-    if domain in MICROSOFT: raise Refused('Outlook and Hotmail accounts need a sign-in in the browser, which Mail cannot do yet.')
+-    if domain in KNOWN: return dict(KNOWN[domain])
+-    found = autoconfig(domain)
+-    if found: return found
+-    imap = next((h for h in ('imap.' + domain, 'mail.' + domain) if answers(h, 993)), None)
+-    for h in ('smtp.' + domain, 'mail.' + domain) if imap else ():
+-        for p in (465, 587):
+-            if answers(h, p): return servers(imap, h, p, name=domain)
+-    return None
+-
+-# --- reading messages
+-
+-def words(value):
+-    try: return re.sub(r'\s+', ' ', str(email.header.make_header(email.header.decode_header(value or '')))).strip()
+-    except Exception: return re.sub(r'\s+', ' ', str(value or '')).strip()
+-
+-def people(value):
+-    out = []
+-    for name, addr in email.utils.getaddresses([str(value or '')]):
+-        if addr: out.append({'name': words(name), 'address': addr})
+-    return out
+-
+-DROP = {'script', 'iframe', 'frame', 'frameset', 'object', 'embed', 'applet', 'noscript', 'template', 'svg', 'math', 'video', 'audio'}
+-SKIP = {'link', 'meta', 'base', 'form', 'input', 'button', 'textarea', 'select', 'option', 'html', 'head', 'body'}
+-VOID = {'area', 'br', 'col', 'hr', 'img', 'source', 'track', 'wbr'}
+-class Cleaner(html.parser.HTMLParser):
+-    """The HTML of a message without what acts. The viewer forbids it all again, this is the first of two fences."""
+-    def __init__(self, inline):
+-        super().__init__(convert_charrefs=False)
+-        self.out, self.inside, self.inline, self.remote, self.body = [], [], inline, False, ''
+-    def attributes(self, tag, attrs):
+-        s = ''
+-        for k, v in attrs:
+-            v = v or ''
+-            if k.startswith('on') or k in ('srcdoc', 'action', 'formaction', 'ping', 'srcset') or not re.fullmatch(r'[a-z][a-z0-9:_-]*', k): continue
+-            if k in ('src', 'href', 'background', 'poster', 'xlink:href'):
+-                u = re.sub(r'[\x00-\x20]', '', v)
+-                if u.lower().startswith('cid:'): v = self.inline.get(urllib.parse.unquote(u[4:]).strip('<>'), '')
+-                elif k == 'href':
+-                    if not re.match(r'(https?|mailto|tel):|#', u, re.I): continue
+-                elif re.match(r'(https?:)?//', u, re.I):
+-                    self.remote = True
+-                    if u.startswith('//'): v = 'https:' + u
+-                elif not re.match(r'data:image/', u, re.I): continue
+-            if k == 'style' and re.search(r'url\s*\(\s*["\']?\s*(https?:)?//', v, re.I): self.remote = True
+-            s += f' {k}="{html.escape(v)}"'
+-        return s
+-    def handle_starttag(self, tag, attrs):
+-        if tag in DROP: self.inside.append(tag)
+-        elif self.inside: pass
+-        elif tag == 'body': self.body = self.attributes(tag, attrs)
+-        elif tag not in SKIP: self.out.append(f'<{tag}{self.attributes(tag, attrs)}>')
+-    def handle_startendtag(self, tag, attrs):
+-        if tag in DROP or tag in SKIP or self.inside: return
+-        self.out.append(f'<{tag}{self.attributes(tag, attrs)}>' + ('' if tag in VOID else f'</{tag}>'))
+-    def handle_endtag(self, tag):
+-        if self.inside:
+-            if tag in self.inside: del self.inside[len(self.inside) - 1 - self.inside[::-1].index(tag):]
+-        elif tag not in SKIP and tag not in DROP and tag not in VOID: self.out.append(f'</{tag}>')
+-    def handle_data(self, data):
+-        if self.inside: return
+-        if self.cdata_elem == 'style' and re.search(r'url\s*\(\s*["\']?\s*(https?:)?//|@import', data, re.I): self.remote = True
+-        self.out.append(data)
+-    def handle_entityref(self, name): self.inside or self.out.append(f'&{name};')
+-    def handle_charref(self, name): self.inside or self.out.append(f'&#{name};')
+-
+-class Reader(html.parser.HTMLParser):
+-    """Only the words, for the preview and the search."""
+-    def __init__(self): super().__init__(); self.out, self.off = [], 0
+-    def handle_starttag(self, tag, attrs):
+-        if tag in ('style', 'script', 'title', 'head'): self.off += tag != 'head'
+-        elif tag in ('p', 'br', 'div', 'tr', 'td', 'li', 'h1', 'h2', 'h3'): self.out.append(' ')
+-    def handle_endtag(self, tag):
+-        if tag in ('style', 'script', 'title'): self.off = max(0, self.off - 1)
+-    def handle_data(self, data): self.off or self.out.append(data)
+-
+-def text_of(markup):
+-    r = Reader()
+-    with contextlib.suppress(Exception): r.feed(markup); r.close()
+-    return ''.join(r.out)
+-
+-LINK = re.compile(r'(https?://[^\s<>"]+[^\s<>".,;:!?\')\]]|[\w.+-]+@[\w-]+(?:\.[\w-]+)+)')
+-def page_of_text(text):
+-    out, depth = [], 0
+-    for line in text.replace('\r\n', '\n').split('\n'):
+-        m = re.match(r'((?:> ?)+)', line); d = m.group(1).count('>') if m else 0
+-        while depth < d: out.append('<blockquote>'); depth += 1
+-        while depth > d: out.append('</blockquote>'); depth -= 1
+-        bits = LINK.split(line[m.end():] if m else line)
+-        for i, b in enumerate(bits):
+-            e = html.escape(b)
+-            bits[i] = f'<a href="{e if "://" in b else "mailto:" + e}">{e}</a>' if i % 2 else e
+-        out.append(''.join(bits) + '\n')
+-    return ''.join(out + ['</blockquote>'] * depth)
+-
+-def body_text(part):
+-    try: return part.get_content()
+-    except Exception:
+-        data = part.get_payload(decode=True) or b''
+-        return data.decode('utf-8', 'replace') if isinstance(data, bytes) else str(data)
+-
+-def take_apart(raw):
+-    """(plain, markup, inline pictures, attachments) of a message."""
+-    msg = email.message_from_bytes(raw, policy=email.policy.default)
+-    plain, markup, inline, files, n = None, None, {}, [], 0
+-    for part in msg.walk():
+-        if part.is_multipart(): continue
+-        kind, name = part.get_content_type(), None
+-        with contextlib.suppress(Exception): name = part.get_filename()
+-        cid, attached = '', bool(name)
+-        # one broken header hides itself, not the whole message
+-        with contextlib.suppress(Exception): cid = str(part.get('Content-ID') or '').strip().strip('<>')
+-        with contextlib.suppress(Exception): attached = part.get_content_disposition() == 'attachment'
+-        if kind == 'text/plain' and not attached and not name and plain is None: plain = body_text(part)
+-        elif kind == 'text/html' and not attached and not name and markup is None: markup = body_text(part)
+-        else:
+-            data = part.get_payload(decode=True) or b''
+-            if cid and kind.startswith('image/') and len(data) < 12 << 20: inline[cid] = f'data:{kind};base64,' + base64.b64encode(data).decode()
+-            if not (cid and markup and cid in markup and not attached):
+-                files.append({'index': n, 'name': words(name) or 'Attachment' + (mimetypes.guess_extension(kind) or ''), 'type': kind, 'size': len(data)})
+-        n += 1
+-    return msg, plain, markup, inline, files
+-
+-def part_data(raw, index):
+-    msg = email.message_from_bytes(raw, policy=email.policy.default)
+-    parts = [p for p in msg.walk() if not p.is_multipart()]
+-    if not 0 <= index < len(parts): raise Refused('That attachment is not there.')
+-    return parts[index].get_payload(decode=True) or b''
+-
+-# --- names of mailboxes on the server: a base64 of their own (RFC 3501, 5.1.3)
+-
+-def decode_name(raw):
+-    def bits(m):
+-        if m.group(1) == '': return '&'
+-        b = m.group(1).replace(',', '/'); return base64.b64decode(b + '=' * (-len(b) % 4)).decode('utf-16-be', 'replace')
+-    return re.sub(r'&([^-]*)-', bits, raw)
+-def quoted(raw): return '"' + raw.replace('\\', '\\\\').replace('"', '\\"') + '"'
+-
+-ROLES = {'\\sent': 'sent', '\\drafts': 'drafts', '\\trash': 'trash', '\\junk': 'junk', '\\archive': 'archive', '\\all': 'all', '\\flagged': 'flagged'}
+-GUESS = {'sent': 'sent', 'sent items': 'sent', 'sent messages': 'sent', 'sent mail': 'sent', 'drafts': 'drafts', 'trash': 'trash', 'deleted messages': 'trash',
+-         'deleted items': 'trash', 'bin': 'trash', 'junk': 'junk', 'spam': 'junk', 'junk e-mail': 'junk', 'bulk mail': 'junk', 'archive': 'archive'}
+-ORDER = {'inbox': 0, 'drafts': 2, 'sent': 1, 'archive': 3, 'junk': 5, 'trash': 6, 'all': 7, 'flagged': 8, None: 4}
+-
+-# --- the calendars, in two files of their own
+-
+-def load(name):
+-    for d in (HERE, os.path.join(HERE, '../calendar')):
+-        if os.path.exists(p := os.path.join(d, name + '.py')):
+-            loader = importlib.machinery.SourceFileLoader(name.replace('-', '_'), p); m = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader)); loader.exec_module(m); return m
+-
+-# --- the store
+-
+-SCHEMA = '''
+-create table if not exists accounts(id integer primary key, address text, name text, login text, imap_host text, imap_port int, smtp_host text,
+-  smtp_port int, provider text, signature text default '', enabled int default 1);
+-create table if not exists mailboxes(id integer primary key, account int, raw text, name text, role text, uidvalidity int default 0, uidnext int default 0,
+-  synced int default 0, unique(account, raw));
+-create table if not exists messages(id integer primary key, account int, mailbox int, uid int, msgid text, refs text, subject text, sender text, address text,
+-  recipients text, date int, seen int, flagged int, answered int, size int, files int default 0, preview text default '', body int default 0, hidden int default 0,
+-  unique(mailbox, uid));
+-create index if not exists by_date on messages(mailbox, hidden, date desc);
+-create index if not exists by_msgid on messages(msgid);
+-create table if not exists raw(id integer primary key, data blob);
+-create virtual table if not exists words using fts5(subject, sender, recipients, body, tokenize='unicode61 remove_diacritics 2', prefix='2 3');
+-create table if not exists work(id integer primary key, account int, what text, args text, tries int default 0);
+-create table if not exists outbox(id integer primary key, account int, draft text, due real, state text default 'waiting', error text default '');
+-create table if not exists drafts(id integer primary key, draft text, changed int);
+-create table if not exists pictures(address text primary key);
+-'''
+-
+-class Store:
+-    def __init__(self):
+-        os.makedirs(DATA, 0o700, exist_ok=True); os.chmod(DATA, 0o700); os.umask(0o077)
+-        self.lock = threading.RLock()
+-        self.db = sqlite3.connect(os.path.join(DATA, 'mail.db'), check_same_thread=False, isolation_level=None)
+-        self.db.row_factory = sqlite3.Row
+-        self.db.executescript('pragma journal_mode=wal; pragma synchronous=normal; pragma secure_delete=on;' + SCHEMA)
+-        # 0 for an account that has only calendars
+-        if not any(c['name'] == 'mail' for c in self.db.execute('pragma table_info(accounts)')): self.db.execute('alter table accounts add column mail int default 1')
+-    def all(self, q, *a):
+-        with self.lock: return [dict(r) for r in self.db.execute(q, a).fetchall()]
+-    def one(self, q, *a):
+-        with self.lock: r = self.db.execute(q, a).fetchone(); return dict(r) if r else None
+-    def run(self, q, *a):
+-        with self.lock: return self.db.execute(q, a).lastrowid
+-    @contextlib.contextmanager
+-    def together(self):
+-        with self.lock:
+-            self.db.execute('begin')
+-            try: yield; self.db.execute('commit')
+-            except BaseException: self.db.execute('rollback'); raise
+-    def forget(self, ids):
+-        for i in ids:
+-            for t, c in (('messages', 'id'), ('raw', 'id'), ('words', 'rowid')): self.run(f'delete from {t} where {c}=?', i)
+-    def add_header(self, box, uid, flags, size, raw):
+-        m = email.message_from_bytes(raw, policy=email.policy.compat32)
+-        who = people(m.get('From')) or [{'name': '', 'address': ''}]
+-        to = people(m.get('To')) + people(m.get('Cc'))
+-        try: when = int(email.utils.parsedate_to_datetime(m.get('Date')).timestamp())
+-        except Exception: when = int(time.time())
+-        when = min(when, int(time.time()) + 86400)
+-        subject, names = words(m.get('Subject')), ', '.join(p['name'] or p['address'] for p in to)
+-        with self.lock:
+-            old = self.one('select id from messages where mailbox=? and uid=?', box['id'], uid)
+-            if old: return old['id']
+-            i = self.run('insert into messages(account,mailbox,uid,msgid,refs,subject,sender,address,recipients,date,seen,flagged,answered,size) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+-                         box['account'], box['id'], uid, (m.get('Message-ID') or '').strip(), f"{m.get('References') or ''} {m.get('In-Reply-To') or ''}".strip(), subject,
+-                         who[0]['name'], who[0]['address'], names, when, '\\Seen' in flags, '\\Flagged' in flags, '\\Answered' in flags, size)
+-            self.run('insert into words(rowid,subject,sender,recipients,body) values(?,?,?,?,?)', i, subject, f"{who[0]['name']} {who[0]['address']}",
+-                     ' '.join(f"{p['name']} {p['address']}" for p in to), '')
+-            return i
+-    def add_body(self, i, raw):
+-        try: _, plain, markup, _, files = take_apart(raw)
+-        except Exception as e: log('unreadable message', i, type(e).__name__); plain, markup, files = '', None, []
+-        flat = lambda t: re.sub(r'\s+', ' ', t or '').strip()
+-        # the plain half often says less than the one that is shown, so the words of both are found
+-        plain, shown = flat(plain), flat(text_of(markup) if markup else ''); text = plain or shown; known = shown if plain in shown else f'{plain} {shown}'.strip()
+-        with self.together():
+-            if not self.one('select id from messages where id=?', i): return
+-            self.run('insert or replace into raw values(?,?)', i, zlib.compress(raw, 6))
+-            self.run('update messages set preview=?, files=?, body=1 where id=?', text[:200], len(files), i)
+-            self.run('update words set body=? where rowid=?', known[:200_000], i)
+-    def raw(self, i):
+-        r = self.one('select data from raw where id=?', i); return zlib.decompress(r['data']) if r else None
+-
+-# --- one account's connection
+-
+-def fetched(lines):
+-    """imaplib's answer to FETCH as (attributes, literal) pairs."""
+-    out = []
+-    for l in lines or []:
+-        if isinstance(l, tuple): out.append([l[0].decode('latin-1'), l[1]])
+-        elif isinstance(l, bytes):
+-            t = l.decode('latin-1')
+-            if re.match(r'\d+ \(', t): out.append([t, None])
+-            elif out: out[-1][0] += ' ' + t
+-    return out
+-def number(name, attributes, default=0):
+-    m = re.search(name + r' (\d+)', attributes); return int(m.group(1)) if m else default
+-def flags_in(attributes):
+-    m = re.search(r'FLAGS \(([^)]*)\)', attributes); return m.group(1).split() if m else []
+-
+-class Worker(threading.Thread):
+-    def __init__(self, service, account):
+-        super().__init__(daemon=True, name=account['address'])
+-        self.service, self.store, self.account = service, service.store, account
+-        self.wake, self.stop, self.jobs = threading.Event(), False, queue.Queue()
+-        self.imap = None; self.state, self.error, self.selected, self.fails, self.idler, self.waiting = 'connecting', '', None, 0, None, None
+-        self.news, self.round = False, 0
+-    # -- the line to the server
+-    def connect(self, password=None):
+-        a = self.account; context = ssl.create_default_context()
+-        if a['imap_port'] == 143:
+-            c = imaplib.IMAP4(a['imap_host'], 143, timeout=60); c.starttls(context)
+-        else: c = imaplib.IMAP4_SSL(a['imap_host'], a['imap_port'], ssl_context=context, timeout=60)
+-        try: c.login(a['login'], password if password is not None else password_of(a['id']))
+-        except imaplib.IMAP4.error as e:
+-            if isinstance(e, imaplib.IMAP4.abort): raise
+-            raise PermissionError(str(e))
+-        with contextlib.suppress(Exception): c._get_capabilities() if hasattr(c, '_get_capabilities') else None
+-        return c
+-    def ok(self, answer, what):
+-        if answer[0] != 'OK': raise imaplib.IMAP4.error(f'{what}: {answer[1]!r:.200}')
+-        return answer[1]
+-    def select(self, box):
+-        if self.selected != box['raw']:
+-            self.selected = None; self.ok(self.imap.select(quoted(box['raw'])), 'select'); self.selected = box['raw']
+-    def close(self):
+-        c, self.imap, self.selected = self.imap, None, None
+-        if c:
+-            with contextlib.suppress(Exception): c.shutdown()
+-    # -- mailboxes
+-    def folders(self):
+-        found = []
+-        for l in self.ok(self.imap.list(), 'list'):
+-            if l is None: continue
+-            if isinstance(l, tuple): head, raw = l[0].decode('latin-1'), l[1].decode('latin-1'); m = re.match(r'\(([^)]*)\) (NIL|"(?:\\.|[^"])*")', head)
+-            else:
+-                m = re.match(r'\(([^)]*)\) (NIL|"(?:\\.|[^"])*") (.*)$', l.decode('latin-1'))
+-                raw = m.group(3) if m else ''
+-                if raw.startswith('"'): raw = re.sub(r'\\(.)', r'\1', raw[1:-1])
+-            if not m: continue
+-            flags, sep = m.group(1).lower().split(), m.group(2).strip('"').replace('\\\\', '\\')
+-            if '\\noselect' in flags or '\\nonexistent' in flags: continue
+-            name = decode_name(raw); role = 'inbox' if raw.upper() == 'INBOX' else next((ROLES[f] for f in flags if f in ROLES), None)
+-            found.append([raw, name, sep, role])
+-        have = {f[3] for f in found}
+-        for f in found:
+-            guess = GUESS.get(f[1].rpartition(f[2])[2].lower() if f[2] != 'NIL' else f[1].lower())
+-            if f[3] is None and guess and guess not in have: f[3] = guess; have.add(guess)
+-        with self.store.together():
+-            for raw, name, sep, role in found:
+-                if role == 'flagged': continue       # Gmail's Starred, the flag says the same
+-                shown = name if sep == 'NIL' else name.replace(sep, '/')
+-                shown = 'Inbox' if role == 'inbox' else shown.removeprefix('[Gmail]/').removeprefix('[Google Mail]/').removeprefix('INBOX/')
+-                self.store.run('insert into mailboxes(account,raw,name,role) values(?,?,?,?) on conflict(account,raw) do update set name=excluded.name, role=excluded.role',
+-                               self.account['id'], raw, shown, role)
+-            keep = {f[0] for f in found}
+-            for b in self.boxes():
+-                if b['raw'] not in keep: self.empty(b); self.store.run('delete from mailboxes where id=?', b['id'])
+-    def boxes(self): return sorted(self.store.all('select * from mailboxes where account=?', self.account['id']), key=lambda b: (ORDER.get(b['role'], 4), b['name']))
+-    def box(self, role): return next((b for b in self.boxes() if b['role'] == role), None)
+-    def empty(self, box): self.store.forget([r['id'] for r in self.store.all('select id from messages where mailbox=?', box['id'])])
+-    # -- a mailbox brought up to date
+-    def sync(self, box):
+-        s, c = self.store, self.imap
+-        # opened again each time: of a mailbox that is already open, STATUS and FETCH tell what was there before the news
+-        self.selected = None; count = int(self.ok(c.select(quoted(box['raw'])), 'select')[0] or 0); self.selected = box['raw']
+-        valid, nxt = (int((c.response(k)[1] or [None])[0] or 0) for k in ('UIDVALIDITY', 'UIDNEXT'))
+-        if count and not nxt:
+-            last = [number('UID', a) for a, _ in fetched(self.ok(c.uid('FETCH', '*', '(UID)'), 'last'))]
+-            nxt = max(last, default=0) + 1
+-        first = not box['synced'] or valid != box['uidvalidity']
+-        if valid != box['uidvalidity']: self.empty(box); box['uidnext'] = 0
+-        fresh, changed = [], False
+-        # what was here before: read or deleted elsewhere
+-        low = s.one('select min(uid) as low from messages where mailbox=?', box['id'])['low']
+-        if low and count:
+-            now = {}
+-            for a, _ in fetched(self.ok(c.uid('FETCH', f'{low}:*', '(UID FLAGS)'), 'flags')): now[number('UID', a)] = flags_in(a)
+-        elif not count: now = {}
+-        else: now = None
+-        if now is not None:
+-            busy = {i for w in s.all("select args from work where account=?", self.account['id']) for i in json.loads(w['args'])['ids']}
+-            with s.together():
+-                for m in s.all('select id,uid,seen,flagged,answered from messages where mailbox=?', box['id']):
+-                    if m['id'] in busy: continue
+-                    f = now.get(m['uid'])
+-                    if f is None: s.forget([m['id']]); changed = True
+-                    else:
+-                        v = tuple(int(x in f) for x in ('\\Seen', '\\Flagged', '\\Answered'))
+-                        if v != (m['seen'], m['flagged'], m['answered']): s.run('update messages set seen=?,flagged=?,answered=? where id=?', *v, m['id']); changed = True
+-        # what is new
+-        if count and nxt != box['uidnext']:
+-            if box['uidnext']: want = f"{box['uidnext']}:*"
+-            else:
+-                uids = [int(u) for u in (self.ok(c.uid('SEARCH', None, 'ALL'), 'search')[0] or b'').split()]
+-                want = f'{sorted(uids)[-FIRST_HEADERS:][0]}:*' if uids else None
+-            if want:
+-                rows = fetched(self.ok(c.uid('FETCH', want, '(UID FLAGS RFC822.SIZE BODY.PEEK[HEADER])'), 'headers'))
+-                with s.together():
+-                    for a, raw in rows:
+-                        uid = number('UID', a)
+-                        if raw is None or uid < box['uidnext']: continue
+-                        nxt = max(nxt, uid + 1)
+-                        fresh.append((s.add_header(box, uid, flags_in(a), number('RFC822.SIZE', a), raw), uid, '\\Seen' in flags_in(a)))
+-                changed = changed or bool(fresh)
+-        s.run('update mailboxes set uidvalidity=?, uidnext=?, synced=1 where id=?', valid, nxt, box['id'])
+-        if changed: self.service.tell({'event': 'changed', 'mailbox': box['id']})
+-        self.bodies(box)
+-        if fresh and not first and box['role'] == 'inbox':
+-            self.service.announce([i for i, _, seen in fresh if not seen])
+-    def bodies(self, box):
+-        todo = self.store.all('select id,uid,size,body from messages where mailbox=? order by date desc limit ?', box['id'], FIRST_BODIES)
+-        todo = [m for m in todo if not m['body'] and m['size'] <= LARGEST_AHEAD]
+-        for i in range(0, len(todo), 20):
+-            if self.stop: return
+-            some = {m['uid']: m['id'] for m in todo[i:i + 20]}
+-            self.select(box)
+-            for a, raw in fetched(self.ok(self.imap.uid('FETCH', ','.join(map(str, some)), '(UID BODY.PEEK[])'), 'bodies')):
+-                if raw is not None and number('UID', a) in some: self.store.add_body(some[number('UID', a)], raw)
+-            self.service.tell({'event': 'changed', 'mailbox': box['id']})
+-            if not self.jobs.empty() or self.store.one('select id from work where account=?', self.account['id']): self.errands()
+-    def fetch_one(self, i):
+-        m = self.store.one('select m.uid, b.raw from messages m join mailboxes b on b.id=m.mailbox where m.id=?', i)
+-        if not m: raise Refused('That message is gone.')
+-        self.select(m)
+-        for a, raw in fetched(self.ok(self.imap.uid('FETCH', str(m['uid']), '(UID BODY.PEEK[])'), 'body')):
+-            if raw is not None: self.store.add_body(i, raw); return True
+-        raise Refused('The server no longer has that message.')
+-    # -- what the person did, carried out on the server in order
+-    def errands(self):
+-        while not self.jobs.empty():
+-            i, done = self.jobs.get()
+-            try: done.put((self.fetch_one(i), None))
+-            except Refused as e: done.put((None, e))
+-            except Exception as e: done.put((None, Refused('The message could not be loaded. Is the network there?'))); raise
+-        while (w := self.store.one('select * from work where account=? order by id limit 1', self.account['id'])):
+-            try: self.carry_out(w['what'], json.loads(w['args']))
+-            except (imaplib.IMAP4.abort, OSError): raise
+-            except imaplib.IMAP4.error as e:
+-                log('refused by the server:', w['what'], e)
+-                # not done there, so not done here either
+-                for i in json.loads(w['args'])['ids']: self.store.run('update messages set hidden=0 where id=?', i)
+-                self.service.tell({'event': 'problem', 'account': self.account['id'], 'text': 'The server refused a change, it was taken back.'})
+-            self.store.run('delete from work where id=?', w['id'])
+-    def carry_out(self, what, args):
+-        boxes = {}
+-        for i in args['ids']:
+-            m = self.store.one('select id,uid,mailbox from messages where id=?', i)
+-            if m: boxes.setdefault(m['mailbox'], []).append(m)
+-        for b, ms in boxes.items():
+-            box = self.store.one('select * from mailboxes where id=?', b); uids = ','.join(str(m['uid']) for m in ms); self.select(box)
+-            if what == 'flag':
+-                self.ok(self.imap.uid('STORE', uids, ('+' if args['on'] else '-') + 'FLAGS.SILENT', f"({args['flag']})"), 'store')
+-            elif what == 'delete':
+-                self.ok(self.imap.uid('STORE', uids, '+FLAGS.SILENT', '(\\Deleted)'), 'store'); self.expunge(uids); self.store.forget([m['id'] for m in ms])
+-            elif what == 'move':
+-                to = self.store.one('select * from mailboxes where id=?', args['to'])
+-                if not to or to['id'] == b: continue
+-                if 'MOVE' in self.imap.capabilities: self.ok(self.imap.uid('MOVE', uids, quoted(to['raw'])), 'move')
+-                else:
+-                    self.ok(self.imap.uid('COPY', uids, quoted(to['raw'])), 'copy')
+-                    self.ok(self.imap.uid('STORE', uids, '+FLAGS.SILENT', '(\\Deleted)'), 'store'); self.expunge(uids)
+-                self.store.forget([m['id'] for m in ms]); self.sync(self.store.one('select * from mailboxes where id=?', to['id']))
+-    def expunge(self, uids):
+-        # without UIDPLUS a plain EXPUNGE would also take what another program marked
+-        if 'UIDPLUS' in self.imap.capabilities: self.ok(self.imap.uid('EXPUNGE', uids), 'expunge')
+-    def append(self, role, raw, flags='(\\Seen)'):
+-        box = self.box(role)
+-        if box: self.ok(self.imap.append(quoted(box['raw']), flags, None, raw), 'append'); self.sync(box)
+-    # -- the thread
+-    def run(self):
+-        while not self.stop:
+-            self.wake.clear()
+-            try:
+-                if not self.imap: self.set_state('connecting'); self.imap = self.connect(); self.folders()
+-                self.errands(); boxes, news, self.news = self.boxes(), self.news, False
+-                # news from the inbox alone does not mean a round through every mailbox
+-                if news and time.time() - self.round < 280: boxes = [b for b in boxes if b['role'] == 'inbox']
+-                else: self.set_state('checking'); self.round = time.time()
+-                for b in boxes:
+-                    if self.stop: break
+-                    self.sync(b); self.errands()
+-                self.fails = 0; self.set_state('ready')
+-                if not (self.idler and self.idler.is_alive()):
+-                    self.idler = threading.Thread(target=self.watch, daemon=True); self.idler.start()
+-                wait = 300
+-            except PermissionError as e:
+-                log(self.account['address'], 'login refused'); self.close(); self.set_state('password', 'The server did not accept the password.'); wait = 1800
+-            except Exception as e:
+-                log(self.account['address'], type(e).__name__, str(e)[:200]); self.close(); self.fails += 1
+-                self.set_state('offline', str(e)[:200]); wait = min(300, 5 * 2 ** min(self.fails, 6))
+-                while not self.jobs.empty(): self.jobs.get()[1].put((None, Refused('The message could not be loaded. Is the network there?')))
+-            self.rest(wait)
+-        self.close()
+-    def rest(self, seconds):
+-        """Waits for something to do. After the computer slept both connections are dead without knowing it, so they begin anew."""
+-        end = time.monotonic() + seconds
+-        while (left := end - time.monotonic()) > 0:
+-            wall, mono = time.time(), time.monotonic()
+-            if self.wake.wait(min(10, left)): return
+-            if time.time() - wall - (time.monotonic() - mono) > 20:
+-                log(self.account['address'], 'awake again'); self.round = 0; self.fails = 0
+-                for c in (self.imap, self.waiting):
+-                    try: c and c.sock.shutdown(socket.SHUT_RDWR)
+-                    except OSError: pass
+-                self.close(); return
+-    def watch(self):
+-        """A second connection that only waits for news in the inbox."""
+-        c = None
+-        try:
+-            c = self.waiting = self.connect()
+-            if 'IDLE' not in c.capabilities: return
+-            c.select('INBOX', readonly=True)
+-            # what came between the last look and now is not announced here
+-            self.news = True; self.wake.set()
+-            while not self.stop:
+-                with c.idle(duration=20 * 60) as news:
+-                    for kind, _ in news:
+-                        if kind in ('EXISTS', 'EXPUNGE', 'FETCH'): self.news = True; self.wake.set()
+-                        if self.stop: return
+-        except Exception as e: log(self.account['address'], 'watch ended:', type(e).__name__); self.wake.set()
+-        finally:
+-            if c:
+-                with contextlib.suppress(Exception): c.shutdown()
+-    def set_state(self, state, error=''):
+-        if (state, error) != (self.state, self.error): self.state, self.error = state, error; self.service.tell({'event': 'state', 'account': self.account['id'], 'state': state, 'error': error})
+-
+-# --- sending
+-
+-def compose(draft, account):
+-    m = EmailMessage(policy=email.policy.SMTP)
+-    m['From'] = email.utils.formataddr((account['name'] or '', account['address']))
+-    for h in ('to', 'cc'):
+-        if draft.get(h): m[h.capitalize()] = ', '.join(email.utils.formataddr((p['name'], p['address'])) for p in people(draft[h]))
+-    m['Subject'] = re.sub(r'[\r\n]+', ' ', draft.get('subject') or '')
+-    m['Date'] = email.utils.localtime(); m['Message-ID'] = email.utils.make_msgid(domain=account['address'].rpartition('@')[2])
+-    if draft.get('reply_msgid'): m['In-Reply-To'] = draft['reply_msgid']; m['References'] = draft.get('refs') or draft['reply_msgid']
+-    m.set_content(draft.get('text') or '')
+-    if draft.get('html'): m.add_alternative(draft['html'], subtype='html')
+-    for path in draft.get('files') or []:
+-        kind = (mimetypes.guess_type(path)[0] or 'application/octet-stream').split('/')
+-        with open(path, 'rb') as f: m.add_attachment(f.read(), maintype=kind[0], subtype=kind[1], filename=os.path.basename(path))
+-    return m
+-
+-def smtp_login(account, password):
+-    context = ssl.create_default_context()
+-    if account['smtp_port'] == 465: s = smtplib.SMTP_SSL(account['smtp_host'], 465, timeout=60, context=context)
+-    elif account['smtp_port'] in (25, 587): s = smtplib.SMTP(account['smtp_host'], account['smtp_port'], timeout=60); s.starttls(context=context)
+-    else: s = smtplib.SMTP_SSL(account['smtp_host'], account['smtp_port'], timeout=60, context=context)
+-    s.login(account['login'], password); return s
+-
+-class Post(threading.Thread):
+-    """Takes what is due from the outbox. A message whose fate is unknown is never sent a second time by itself."""
+-    def __init__(self, service): super().__init__(daemon=True, name='post'); self.service, self.store, self.wake = service, service.store, threading.Event()
+-    def run(self):
+-        self.store.run("update outbox set state='failed', error='It is not known whether this was sent, the computer went off meanwhile.' where state='sending'")
+-        while True:
+-            self.wake.clear()
+-            for o in self.store.all("select * from outbox where state='waiting' and due<=? order by due", time.time()): self.send(o)
+-            n = self.store.one("select min(due) as due from outbox where state='waiting'")['due']
+-            self.wake.wait(max(.1, min(60, n - time.time())) if n else 60)
+-    def send(self, o):
+-        a, s = self.store.one('select * from accounts where id=?', o['account']), self.store
+-        if not a: s.run('delete from outbox where id=?', o['id']); return
+-        def fail(text): s.run("update outbox set state='failed', error=? where id=?", text, o['id']); self.service.tell({'event': 'unsent', 'id': o['id'], 'error': text}); self.service.notify_unsent(o['id'], text)
+-        draft = json.loads(o['draft'])
+-        try: m = compose(draft, a)
+-        except OSError as e: return fail(f'The attachment {os.path.basename(e.filename or "")} cannot be read.')
+-        except Exception as e: return fail(f'The message could not be put together: {e}')
+-        try: c = smtp_login(a, password_of(a['id']))
+-        except (smtplib.SMTPAuthenticationError, PermissionError): return fail('The server did not accept the password.')
+-        except Exception as e:
+-            log('no line to send on yet:', type(e).__name__, str(e)[:200]); s.run('update outbox set due=? where id=?', time.time() + 60, o['id']); return
+-        with s.lock:
+-            # it may have been taken back while the line was opened
+-            if not s.one("select id from outbox where id=? and state='waiting'", o['id']):
+-                c.close(); return
+-            s.run("update outbox set state='sending' where id=?", o['id'])
+-        try:
+-            to = [p['address'] for h in ('to', 'cc', 'bcc') for p in people(draft.get(h))]
+-            refused = c.send_message(m, a['address'], to)
+-        except smtplib.SMTPResponseException as e: return fail(f'The server refused it: {words(e.smtp_error.decode(errors="replace") if isinstance(e.smtp_error, bytes) else e.smtp_error)[:300]}')
+-        except smtplib.SMTPRecipientsRefused as e: return fail('The server knows none of these addresses: ' + ', '.join(e.recipients))
+-        except Exception as e: log('sending:', type(e).__name__, e); return fail('The connection broke while sending. Look in Sent before trying again.')
+-        finally:
+-            with contextlib.suppress(Exception): c.quit()
+-        s.run('delete from outbox where id=?', o['id'])
+-        if draft.get('draft'): s.run('delete from drafts where id=?', draft['draft'])
+-        if draft.get('reply_id'): s.run('update messages set answered=1 where id=?', draft['reply_id']); self.service.later(a['id'], 'flag', {'ids': [draft['reply_id']], 'flag': '\\Answered', 'on': True})
+-        self.service.tell({'event': 'sent', 'id': o['id']})
+-        if refused: self.service.notify_unsent(0, 'Not delivered to ' + ', '.join(refused))
+-        w = self.service.workers.get(a['id'])
+-        # Gmail files what it sends by itself
+-        if a['provider'] != 'Gmail' and w: threading.Thread(target=self.file_sent, args=(w, m.as_bytes()), daemon=True).start()
+-        elif w: w.wake.set()
+-    def file_sent(self, w, raw):
+-        c = Worker(self.service, w.account)
+-        for n in range(5):
+-            try:
+-                c.imap = c.connect(); box = w.box('sent')
+-                if box: c.ok(c.imap.append(quoted(box['raw']), '(\\Seen)', None, raw), 'append')
+-                w.wake.set(); return
+-            except Exception as e: log('filing in Sent:', type(e).__name__); time.sleep(20 * (n + 1))
+-            finally: c.close()
+-
+-# --- the notifications, through a helper that stays to hear the answers
+-
+-class Herald:
+-    def __init__(self, service): self.service, self.p, self.lock = service, None, threading.Lock()
+-    def say(self, key, title, body, actions):
+-        clean = lambda t: re.sub(r'[\x00-\x1f\x7f]+', ' ', str(t))
+-        with self.lock:
+-            for _ in range(2):
+-                try:
+-                    if not self.p or self.p.poll() is not None:
+-                        self.p = subprocess.Popen([os.path.join(HERE, 'argonix-mail-notify'), os.path.join(HERE, '../Applications/Mail.app'), os.path.join(HERE, '../Applications/Calendar.app')], stdin=-1, stdout=-1)
+-                        threading.Thread(target=self.hear, args=(self.p,), daemon=True).start()
+-                    self.p.stdin.write(('\t'.join([clean(key), clean(actions), clean(title), clean(body)]) + '\n').encode()); self.p.stdin.flush(); return
+-                except OSError as e: log('no notifications:', e); self.p = None
+-    def hear(self, p):
+-        for l in p.stdout:
+-            key, _, rest = l.decode(errors='replace').rstrip('\n').partition('\t'); action, _, text = rest.partition('\t')
+-            try: self.service.answered(key, action, text.replace('\\n', '\n'))
+-            except Exception as e: log('answer to a notification:', type(e).__name__, e)
+-
+-# --- what other programs ask for
+-
+-LIST = 'm.id,m.account,m.mailbox,m.msgid,m.subject,m.sender,m.address,m.recipients,m.date,m.seen,m.flagged,m.answered,m.files,m.preview'
+-def open_app(args, name='Mail'):
+-    # the display of now: the compositor may have started again since this program did
+-    env = dict(os.environ)
+-    with contextlib.suppress(OSError):
+-        with open(os.path.join(os.path.dirname(SOCKET), 'argon/display')) as f: env |= {k: v.strip('\'"') for k, _, v in (l.strip().partition('=') for l in f) if v}
+-    subprocess.Popen([os.path.join(HERE, f'../Applications/{name}.app/Contents/MacOS/{name}'), *args], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, start_new_session=True)
+-
+-class Service:
+-    def __init__(self):
+-        self.store, self.workers, self.clients, self.clock = Store(), {}, set(), threading.Lock()
+-        self.herald, self.post = Herald(self), Post(self); self.post.start()
+-        for a in self.store.all('select * from accounts where enabled=1 and mail=1'): self.start(a)
+-        calendar.ical, calendar.maild = ical, sys.modules['__main__']; self.book = calendar.Book(self)
+-    def start(self, a): w = self.workers[a['id']] = Worker(self, a); w.start()
+-    def tell(self, event, app='mail'):
+-        """To the programs of one kind and to those that never said which they are. What happens to accounts concerns all."""
+-        line = (json.dumps(event) + '\n').encode()
+-        with self.clock: clients = [c for c in self.clients if c.app in (app, False) or event['event'] == 'accounts']
+-        for c in clients: c.send_line(line)
+-    def later(self, account, what, args): self.store.run('insert into work(account,what,args) values(?,?,?)', account, what, json.dumps(args)); self.workers.get(account) and self.workers[account].wake.set()
+-    def announce(self, ids):
+-        ms = [m for i in ids if (m := self.store.one(f'select {LIST} from messages m where id=? and seen=0', i))]
+-        for m in ms[-4:]: self.herald.say(f"m{m['id']}", m['sender'] or m['address'], (m['subject'] or 'No subject') + (' - ' + m['preview'] if m['preview'] else ''), 'mail')
+-        if len(ms) > 4: self.herald.say('all', 'Mail', f'{len(ms) - 4} more new messages', 'open')
+-        if ms: self.tell({'event': 'new', 'ids': [m['id'] for m in ms]})
+-    def notify_unsent(self, i, text): self.herald.say(f'o{i}', 'Message not sent', text, 'open')
+-    def answered(self, key, action, text):
+-        i = int(key[1:]) if key[1:].isdigit() else 0
+-        if key[0] == 'c': self.book.answered(i, action); return
+-        if action == 'default': self.open_mail(['--message', str(i)] if key[0] == 'm' else [])
+-        elif action == 'read': self.do_flag([i], 'seen', True)
+-        elif action == 'trash': self.do_move([i], role='trash')
+-        elif action == 'inline-reply' and text.strip():
+-            d = self.do_reply(i); d['text'] = text.strip() + '\n' + (d['text'] and '\n' + d['text']); self.do_send(d, delay=0); self.do_flag([i], 'seen', True)
+-    def open_mail(self, args):
+-        with self.clock: apps = [c for c in self.clients if c.app == 'mail']
+-        if apps: apps[0].send_line((json.dumps({'event': 'show', 'args': args}) + '\n').encode()); return
+-        open_app(args)
+-    def message(self, i):
+-        m = self.store.one(f'select {LIST},m.body,m.refs,b.role from messages m join mailboxes b on b.id=m.mailbox where m.id=?', int(i))
+-        if not m: raise Refused('That message is gone.')
+-        return m
+-    def raw_of(self, i):
+-        m = self.message(i)
+-        if not m['body']:
+-            w = self.workers.get(m['account'])
+-            if not w or w.state in ('offline', 'password'): raise Refused('The message has not been loaded yet, and there is no connection.')
+-            done = queue.Queue(); w.jobs.put((m['id'], done)); w.wake.set()
+-            try: _, e = done.get(timeout=60)
+-            except queue.Empty: raise Refused('The server takes too long.')
+-            if e: raise e
+-        return self.store.raw(m['id'])
+-    # -- accounts
+-    def do_accounts(self, all=False):
+-        """Every account with its state: connecting, checking, ready, offline, password. With all also those without mail."""
+-        out = self.store.all(f"select id,address,name,login,imap_host,imap_port,smtp_host,smtp_port,provider,signature,mail from accounts {'' if all else 'where mail=1'} order by id")
+-        for a in out: w = self.workers.get(a['id']); a['state'], a['error'] = (w.state, w.error) if w else ('off', '')
+-        return out
+-    def do_discover(self, address):
+-        """The servers of an address, or null when they have to be asked for."""
+-        return discover(address.strip())
+-    def do_add_account(self, address, password, name='', login=None, imap_host=None, imap_port=993, smtp_host=None, smtp_port=465, provider=None):
+-        """Signs in to both servers and keeps the account when both agree."""
+-        address = address.strip()
+-        if not imap_host:
+-            d = discover(address)
+-            if not d: raise Refused('The servers of this address could not be found. Fill them in by hand.')
+-            imap_host, imap_port, smtp_host, smtp_port, provider = d['imap_host'], d['imap_port'], d['smtp_host'], d['smtp_port'], d['provider']
+-            login = login or (address.partition('@')[0] if d['user'] == 'local' else address)
+-            # Google and Apple show the password in groups, the spaces are not part of it
+-            if (d['note'] or '').startswith('app-password'): password = password.replace(' ', '')
+-        a = {'id': 0, 'address': address, 'name': name.strip(), 'login': login or address, 'imap_host': imap_host.strip(), 'imap_port': int(imap_port),
+-             'smtp_host': (smtp_host or imap_host).strip(), 'smtp_port': int(smtp_port), 'provider': provider or ''}
+-        if self.store.one('select id from accounts where address=? collate nocase', address): raise Refused('This account is already set up.')
+-        for host, sign_in in ((a['imap_host'], lambda: Worker(self, a).connect(password).logout()), (a['smtp_host'], lambda: smtp_login(a, password).quit())):
+-            try: sign_in()
+-            except (PermissionError, smtplib.SMTPAuthenticationError):
+-                raise Refused({'Gmail': 'Google did not accept the password. It has to be an app password, not the one of the Google account.',
+-                               'iCloud': 'Apple did not accept the password. It has to be an app-specific password, not the one of the Apple account.'}.get(a['provider'], 'The server did not accept the name or the password.'))
+-            except ssl.SSLCertVerificationError: raise Refused(f'{host} could not prove that it is the right server, so nothing was sent to it.')
+-            except Exception as e: log('trying', host, type(e).__name__, e); raise Refused(f'{host} cannot be reached.')
+-        i = self.store.run('insert into accounts(address,name,login,imap_host,imap_port,smtp_host,smtp_port,provider) values(?,?,?,?,?,?,?,?)',
+-                           *[a[k] for k in ('address', 'name', 'login', 'imap_host', 'imap_port', 'smtp_host', 'smtp_port', 'provider')])
+-        try: keep_password(i, password)
+-        except BaseException: self.store.run('delete from accounts where id=?', i); raise
+-        self.start(self.store.one('select * from accounts where id=?', i)); self.book.account_changed(i); self.tell({'event': 'accounts'}); return {'id': i}
+-    def do_set_password(self, account, password):
+-        """A new password for an account, tried first."""
+-        a = self.store.one('select * from accounts where id=?', account)
+-        if not a: raise Refused('There is no such account.')
+-        if a['provider'] in ('Gmail', 'iCloud', 'Yahoo'): password = password.replace(' ', '')
+-        if not a['mail']: keep_password(account, password); self.book.account_changed(account); return
+-        try: Worker(self, a).connect(password).logout()
+-        except PermissionError: raise Refused('The server did not accept the password.')
+-        except Exception: raise Refused(f"{a['imap_host']} cannot be reached.")
+-        keep_password(account, password); self.workers[account].wake.set(); self.book.account_changed(account)
+-    def do_edit_account(self, account, name=None, signature=None):
+-        for k, v in (('name', name), ('signature', signature)):
+-            if v is not None: self.store.run(f'update accounts set {k}=? where id=?', v, account)
+-        self.tell({'event': 'accounts'})
+-    def do_remove_account(self, account):
+-        """Takes the account and its mail off this computer. The server keeps everything."""
+-        w = self.workers.pop(account, None)
+-        if w: w.stop = True; w.wake.set(); w.join(5)
+-        for b in self.store.all('select id from mailboxes where account=?', account): self.store.forget([r['id'] for r in self.store.all('select id from messages where mailbox=?', b['id'])])
+-        for t in ('mailboxes', 'work', 'outbox'): self.store.run(f'delete from {t} where account=?', account)
+-        self.store.run('delete from accounts where id=?', account)
+-        self.book.account_changed(account); self.book.account_gone(account)
+-        with contextlib.suppress(FileNotFoundError): os.unlink(key_file(account))
+-        self.tell({'event': 'accounts'})
+-    # -- reading
+-    def do_mailboxes(self):
+-        """Every mailbox with the number of unread and of all messages."""
+-        out = self.store.all('''select b.id,b.account,b.name,b.role,b.synced,(select count(*) from messages m where m.mailbox=b.id and hidden=0) as total,
+-          (select count(*) from messages m where m.mailbox=b.id and hidden=0 and seen=0) as unread from mailboxes b''')
+-        return sorted(out, key=lambda b: (b['account'], ORDER.get(b['role'], 4), b['name'].lower()))
+-    def do_list(self, mailbox=None, role=None, unread=False, flagged=False, limit=200, before=None):
+-        """The newest messages of a mailbox, or of all mailboxes with a role such as inbox."""
+-        q, a = f'select {LIST} from messages m join mailboxes b on b.id=m.mailbox where m.hidden=0', []
+-        for on, c, v in ((mailbox, 'm.mailbox=?', mailbox), (role, 'b.role=?', role), (before, 'm.date<?', before)):
+-            if on: q += ' and ' + c; a.append(v)
+-        if unread: q += ' and m.seen=0'
+-        if flagged: q += " and m.flagged=1 and ifnull(b.role,'') not in ('trash','junk','all')"
+-        return self.store.all(q + ' order by m.date desc, m.id desc limit ?', *a, min(int(limit), 5000))
+-    def do_search(self, query, limit=50, mailbox=None):
+-        """Messages by words anywhere in them. Also from:, to:, subject:, is:unread, is:flagged, has:attachment."""
+-        match, extra = [], ''
+-        for field, word, text in re.findall(r'(?:(\w+):)?(?:"([^"]*)"|(\S+))', query):
+-            t = word or text; f = field.lower()
+-            if (f, t.lower()) in (('is', 'unread'), ('is', 'flagged'), ('has', 'attachment')): extra += {'unread': ' and m.seen=0', 'flagged': ' and m.flagged=1', 'attachment': ' and m.files>0'}[t.lower()]; continue
+-            column = {'from': 'sender', 'to': 'recipients', 'subject': 'subject'}.get(f)
+-            if field and not column: t = f'{field} {t}'
+-            t = ' '.join(re.findall(r'\w+', t))
+-            if t: match.append((f'{column}:' if column else '') + f'"{t}"' + ('' if word else '*'))
+-        if not match and not extra: return []
+-        a = [' AND '.join(match)] if match else []
+-        if mailbox: extra += ' and m.mailbox=?'; a.append(mailbox)
+-        q = f"select {LIST},b.name as box,b.role from messages m join mailboxes b on b.id=m.mailbox " + ('join words w on w.rowid=m.id where words match ?' if match else 'where 1') + f" and m.hidden=0{extra}" + ("" if mailbox else " and ifnull(b.role,'') not in ('trash','junk')")
+-        out, seen = [], set()
+-        # the copy in All Mail is the same message again
+-        for m in sorted(self.store.all(q + ' order by m.date desc limit ?', *a, int(limit) * 3), key=lambda m: (-m['date'], m['role'] == 'all')):
+-            k = m['msgid'] or m['id']
+-            if k not in seen: seen.add(k); out.append(m)
+-        return out[:int(limit)]
+-    def do_get(self, id, images=False, dark=False):
+-        """A message to show: its people, its attachments, and a page of HTML without anything that acts."""
+-        m = self.message(id); raw = self.raw_of(id); msg, plain, markup, inline, files = take_apart(raw)
+-        trusted = bool(self.store.one('select 1 from pictures where address=? collate nocase', m['address'])); remote = False
+-        policy = "default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data:" + (' https: http:' if images or trusted else '')
+-        head = f'<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="{policy}"><meta name="viewport" content="width=device-width">'
+-        if markup and markup.strip():
+-            c = Cleaner(inline); c.feed(markup); c.close(); remote = c.remote
+-            page = head + '<style>body{margin:16px 20px;font:14px/1.5 Inter,sans-serif;color:#1d1d1f;background:#fff;overflow-wrap:break-word}img{max-width:100%}</style></head><body' + c.body + '>' + ''.join(c.out) + '</body></html>'
+-        else:
+-            ink, paper, line, link = ('#e8e8ea', '#1f1f21', '#4a4a4e', '#6cb0ff') if dark else ('#1d1d1f', '#ffffff', '#c8c8cc', '#0a63d8')
+-            page = head + f'<style>:root{{color-scheme:{"dark" if dark else "light"}}}body{{margin:16px 20px;font:14px/1.55 Inter,sans-serif;white-space:pre-wrap;overflow-wrap:anywhere;color:{ink};background:{paper}}}blockquote{{margin:4px 0;padding-left:12px;border-left:3px solid {line};opacity:.8}}a{{color:{link}}}</style></head><body>' + page_of_text(plain or '') + '</body></html>'
+-        m.update(to=people(msg.get('To')), cc=people(msg.get('Cc')), reply_to=people(msg.get('Reply-To')), attachments=files, html=page, remote=remote, images=bool(images or trusted), plain=not markup)
+-        m['text'] = plain if plain and plain.strip() else re.sub(r'[ \t]*\n\s*', '\n', text_of(markup or '')).strip()
+-        return m
+-    def do_thread(self, id):
+-        """The other messages of the same conversation, oldest first."""
+-        m = self.message(id); known = {x for x in (m['refs'] or '').split() + [m['msgid']] if x}; found = {}
+-        for _ in range(3):
+-            before = len(known)
+-            for k in list(known)[:60]:
+-                for r in self.store.all(f"select {LIST},m.refs from messages m where hidden=0 and account=? and (msgid=? or instr(refs,?))", m['account'], k, k):
+-                    if r['msgid'] not in found: found[r['msgid']] = r; known |= {x for x in (r['refs'] + ' ' + r['msgid']).split()}
+-            if len(known) == before: break
+-        return sorted(found.values(), key=lambda r: r['date'])
+-    def do_save_attachment(self, id, index, folder=None):
+-        """Writes an attachment into a folder, Downloads by default, and says where."""
+-        raw = self.raw_of(id); f = next((f for f in take_apart(raw)[4] if f['index'] == index), None)
+-        if not f: raise Refused('That attachment is not there.')
+-        folder = os.path.expanduser(folder or '~/Downloads'); os.makedirs(folder, exist_ok=True)
+-        name = re.sub(r'[\x00-\x1f/\\]', '_', f['name']).lstrip('.').strip()[-120:] or 'Attachment'
+-        stem, dot, end = name.rpartition('.'); n = 1
+-        while True:
+-            path = os.path.join(folder, name if n == 1 else (f'{stem} {n}.{end}' if stem else f'{name} {n}'))
+-            try: fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600); break
+-            except FileExistsError: n += 1
+-        with open(fd, 'wb') as out: out.write(part_data(raw, index))
+-        return {'path': path}
+-    def do_trust_pictures(self, address):
+-        """Shows the pictures of this sender from now on."""
+-        self.store.run('insert or ignore into pictures values(?)', address)
+-    # -- changing
+-    def do_flag(self, ids, flag, on=True):
+-        """flag: seen or flagged."""
+-        if flag not in ('seen', 'flagged'): raise Refused('Only seen and flagged can be set.')
+-        by = {}
+-        for i in ids: m = self.message(i); self.store.run(f'update messages set {flag}=? where id=?', int(bool(on)), i); by.setdefault(m['account'], []).append(i)
+-        for a, l in by.items(): self.later(a, 'flag', {'ids': l, 'flag': '\\' + flag.capitalize(), 'on': bool(on)})
+-        self.tell({'event': 'changed'})
+-    def do_move(self, ids, mailbox=None, role=None):
+-        """To a mailbox, or to the one with a role: archive, trash, junk, inbox."""
+-        by = {}
+-        for i in ids:
+-            m = self.message(i); b = self.store.all('select * from mailboxes where account=?', m['account'])
+-            to = next((x for x in b if (x['id'] == mailbox if mailbox else x['role'] == role)), None)
+-            if not to and role == 'archive': to = next((x for x in b if x['role'] == 'all'), None)
+-            if not to: raise Refused(f'This account has no mailbox for that ({role or mailbox}).')
+-            if to['id'] != m['mailbox']: by.setdefault((m['account'], to['id']), []).append(i)
+-        for (a, to), l in by.items():
+-            for i in l: self.store.run('update messages set hidden=1 where id=?', i)
+-            self.later(a, 'move', {'ids': l, 'to': to})
+-        self.tell({'event': 'changed'})
+-    def do_delete(self, ids):
+-        """For good. Only from Trash and Junk."""
+-        by = {}
+-        for i in ids:
+-            m = self.message(i)
+-            if m['role'] not in ('trash', 'junk'): raise Refused('Only what is in Trash or Junk can be deleted for good.')
+-            by.setdefault(m['account'], []).append(i)
+-        for a, l in by.items():
+-            for i in l: self.store.run('update messages set hidden=1 where id=?', i)
+-            self.later(a, 'delete', {'ids': l})
+-        self.tell({'event': 'changed'})
+-    def do_check(self):
+-        """Looks for new mail now."""
+-        for w in self.workers.values(): w.round = 0; w.wake.set()
+-    # -- writing
+-    def do_reply(self, id, all=False, forward=False):
+-        """A draft that answers or forwards a message. Nothing is sent."""
+-        g = self.do_get(id); a = self.store.one('select * from accounts where id=?', g['account']); mine = a['address'].lower()
+-        show = lambda ps: ', '.join(email.utils.formataddr((p['name'], p['address']), charset='utf-8') if p['name'].isascii() else f"\"{p['name']}\" <{p['address']}>" for p in ps)
+-        when = time.strftime('%b %-d, %Y at %-I:%M %p', time.localtime(g['date'])); who = g['sender'] or g['address']; sig = f"\n\n{a['signature']}" if a['signature'] else ''
+-        base = re.sub(r'^((re|fwd?|aw|wg)\s*:\s*)+', '', g['subject'], flags=re.I)
+-        if forward:
+-            return {'account': a['id'], 'to': '', 'cc': '', 'subject': 'Fwd: ' + base, 'files': [], 'forward_id': id, 'text': f"{sig}\n\nForwarded message\nFrom: {who} <{g['address']}>\nDate: {when}\nSubject: {g['subject']}\nTo: {show(g['to'])}\n\n{g['text']}"}
+-        to = g['reply_to'] or [{'name': g['sender'], 'address': g['address']}]
+-        if g['address'].lower() == mine: to = g['to']
+-        have = {p['address'].lower() for p in to} | {mine}
+-        cc = [p for p in g['to'] + g['cc'] if p['address'].lower() not in have] if all else []
+-        return {'account': a['id'], 'to': show(to), 'cc': show(cc), 'subject': 'Re: ' + base, 'files': [], 'reply_id': id, 'reply_msgid': g['msgid'],
+-                'refs': ' '.join(dict.fromkeys((g['refs'] + ' ' + g['msgid']).split())), 'text': f"{sig}\n\nOn {when}, {who} wrote:\n" + '\n'.join('> ' + l if not l.startswith('>') else '>' + l for l in g['text'].splitlines())}
+-    def do_send(self, draft, delay=UNDO_SECONDS):
+-        """Puts a draft into the outbox. It leaves after the delay, until then unsend takes it back."""
+-        a = self.store.one('select * from accounts where id=?', draft.get('account') or 0) or self.store.one('select * from accounts order by id limit 1')
+-        if not a: raise Refused('Set up an account first.')
+-        to = [p for h in ('to', 'cc', 'bcc') for p in people(draft.get(h))]
+-        if not to: raise Refused('Say who it is for.')
+-        bad = [p['address'] for p in to if not re.fullmatch(r'[^@\s<>]+@[^@\s<>]+\.[^@\s<>.]+', p['address'])]
+-        given = sum(len([x for x in re.split(r'[,;](?=(?:[^"]*"[^"]*")*[^"]*$)', draft.get(h) or '') if x.strip()]) for h in ('to', 'cc', 'bcc'))
+-        if bad or given > len(to): raise Refused(f"{bad[0] if bad else 'One of the addresses'} is not a full email address.")
+-        size = 0
+-        for f in draft.get('files') or []:
+-            if not os.path.isfile(f): raise Refused(f'The attachment {os.path.basename(f)} is not there any more.')
+-            size += os.path.getsize(f)
+-        if size > 24 << 20: raise Refused('The attachments are larger than 24 MB together, most servers do not take that.')
+-        i = self.store.run('insert into outbox(account,draft,due) values(?,?,?)', a['id'], json.dumps(draft), time.time() + float(delay)); self.post.wake.set(); return {'id': i, 'delay': delay}
+-    def do_unsend(self, id):
+-        """Takes a message back out of the outbox and returns it as a draft."""
+-        with self.store.lock:
+-            o = self.store.one("select * from outbox where id=? and state!='sending'", id)
+-            if not o: raise Refused('It has already been sent.')
+-            self.store.run('delete from outbox where id=?', id); return json.loads(o['draft'])
+-    def do_outbox(self): return [{**o, 'draft': json.loads(o['draft'])} for o in self.store.all('select * from outbox order by id')]
+-    def do_save_draft(self, draft, id=None):
+-        """Keeps a draft on this computer."""
+-        i = id or draft.get('draft'); draft['draft'] = i = self.store.run('insert or replace into drafts(id,draft,changed) values(?,?,?)', i, '{}', int(time.time()))
+-        self.store.run('update drafts set draft=? where id=?', json.dumps(draft), i); self.tell({'event': 'drafts'}); return {'id': i}
+-    def do_drafts(self): return [{'id': d['id'], 'changed': d['changed'], 'draft': json.loads(d['draft'])} for d in self.store.all('select * from drafts order by changed desc')]
+-    def do_delete_draft(self, id): self.store.run('delete from drafts where id=?', id); self.tell({'event': 'drafts'})
+-    def do_show(self, message=None, mailto=None, search=None):
+-        """Opens Mail, at a message, at a search, or with a new message to an address."""
+-        self.open_mail(['--message', str(message)] if message else ['--mailto', mailto] if mailto else ['--search', search] if search else [])
+-    def do_people(self, query, limit=8):
+-        """Addresses that were written to or heard from, for completion."""
+-        q = '%' + re.sub(r'([%_\\])', r'\\\1', query) + '%'
+-        return self.store.all("select sender as name, address, count(*) as n from messages where (sender like ? escape '\\' or address like ? escape '\\') and address!='' group by address collate nocase order by n desc limit ?", q, q, limit)
+-    def do_help(self): return {n[3:]: (getattr(self, n).__doc__ or '').strip() for n in dir(self) if n.startswith('do_')}
+-
+-class Client(threading.Thread):
+-    def __init__(self, service, sock): super().__init__(daemon=True); self.service, self.sock, self.lock, self.app = service, sock, threading.Lock(), False
+-    def send_line(self, line):
+-        try:
+-            with self.lock: self.sock.sendall(line)
+-        except OSError: self.gone()
+-    def gone(self):
+-        with self.service.clock: self.service.clients.discard(self)
+-    def run(self):
+-        try:
+-            for line in self.sock.makefile('rb'):
+-                try: r = json.loads(line); method, params = r['method'], r.get('params') or {}
+-                except Exception: break
+-                if method == 'subscribe':
+-                    self.app = {True: 'mail'}.get(params.get('app'), params.get('app')) or False; self.sock.settimeout(None)
+-                    with self.service.clock: self.service.clients.add(self)
+-                    self.send_line((json.dumps({'id': r.get('id'), 'result': True}) + '\n').encode()); continue
+-                # each on its own, a slow server does not hold up the list
+-                threading.Thread(target=self.answer, args=(r.get('id'), str(method), params), daemon=True).start()
+-        except OSError: pass
+-        self.gone()
+-    def answer(self, i, method, params):
+-        try:
+-            f = getattr(self.service.book, 'do_' + method[4:], None) if method.startswith('cal_') else getattr(self.service, 'do_' + method, None)
+-            if not f: raise Refused(f'There is no method {method}.')
+-            out = {'id': i, 'result': f(**params)}
+-        except Refused as e: out = {'id': i, 'error': str(e)}
+-        except Exception as e: log(method, type(e).__name__, e); out = {'id': i, 'error': f'Something went wrong in the mail service ({type(e).__name__}).'}
+-        self.send_line((json.dumps(out) + '\n').encode())
+-
+-def call(method, **params):
+-    s = socket.socket(socket.AF_UNIX); s.connect(SOCKET); s.sendall((json.dumps({'id': 1, 'method': method, 'params': params}) + '\n').encode())
+-    r = json.loads(s.makefile('rb').readline())
+-    if 'error' in r: raise Refused(r['error'])
+-    return r['result']
+-
+-def shell(args):
+-    use = 'usage: argonix-mail list | unread | search WORDS | read ID | show ID | check | write ADDRESS | calendar [FILE] | call METHOD [JSON]'
+-    show = lambda ms: [print(f"{m['id']:>6} {'*' if not m['seen'] else ' '} {time.strftime('%F %H:%M', time.localtime(m['date']))}  {(m['sender'] or m['address'])[:24]:24}  {m['subject']}") for m in ms]
+-    try:
+-        match args:
+-            case ['list']: show(call('list', role='inbox', limit=30))
+-            case ['unread']: show(call('list', role='inbox', unread=True))
+-            case ['search', *w] if w: show(call('search', query=' '.join(w)))
+-            case ['read', i]: m = call('get', id=int(i)); print(f"From: {m['sender']} <{m['address']}>\nSubject: {m['subject']}\n\n{m['text']}")
+-            case ['show', i]: call('show', message=int(i))
+-            case ['write', a]: call('show', mailto=a)
+-            case ['calendar', a]: call('cal_show', path=a)
+-            case ['calendar']: call('cal_show')
+-            case ['check']: call('check')
+-            case ['call', m]: print(json.dumps(call(m), indent=1, ensure_ascii=False))
+-            case ['call', m, j]: print(json.dumps(call(m, **json.loads(j)), indent=1, ensure_ascii=False))
+-            case _: print(use, file=sys.stderr); return 2
+-    except Refused as e: print(e, file=sys.stderr); return 1
+-    except (FileNotFoundError, ConnectionRefusedError):
+-        # without an account nothing runs yet, Mail starts it
+-        if args[:1] == ['write'] and len(args) == 2: open_app(['--mailto', args[1]]); return 0
+-        if args[:1] == ['calendar'] and len(args) < 3: open_app(args[1:], 'Calendar'); return 0
+-        print('The mail service is not running.', file=sys.stderr); return 1
+-    return 0
+-
+-def serve():
+-    # one at a time: a second one waits here until the first is gone, two would fetch everything twice
+-    os.umask(0o077); os.makedirs(DATA, exist_ok=True)
+-    lock = open(os.path.join(DATA, 'lock'), 'w'); fcntl.flock(lock, fcntl.LOCK_EX)
+-    with contextlib.suppress(FileNotFoundError): os.unlink(SOCKET)
+-    listener = socket.socket(socket.AF_UNIX); listener.bind(SOCKET); listener.listen(16)
+-    signal.signal(signal.SIGTERM, lambda *a: os._exit(0)); mine = os.stat(SOCKET).st_ino
+-    def watch():
+-        # the directory of the session goes when the person logs out, nobody could reach this one any more
+-        while True:
+-            time.sleep(10)
+-            try: here = os.stat(SOCKET).st_ino == mine
+-            except OSError: here = False
+-            if not here: os._exit(0)
+-    threading.Thread(target=watch, daemon=True).start()
+-    service = Service(); log('ready')
+-    while True:
+-        c, _ = listener.accept()
+-        uid = int.from_bytes(c.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)[4:8], sys.byteorder)
+-        if uid != os.getuid(): c.close(); continue
+-        Client(service, c).start()
+-
+-if __name__ == '__main__':
+-    if os.path.basename(sys.argv[0]) != 'argonix-mail': ical, calendar = load('argonix-ical'), load('argonix-calendar')
+-    sys.exit(shell(sys.argv[1:]) if os.path.basename(sys.argv[0]) == 'argonix-mail' else serve())

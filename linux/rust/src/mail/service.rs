@@ -16,14 +16,15 @@ use std::time::Duration;
 const UNDO_SECONDS: f64 = 10.;
 /// What a program may ask in one line
 const LONGEST: u64 = 64 << 20;
-const HELP: [(&str, &str); 28] = [
+const HELP: [(&str, &str); 35] = [
     ("accounts", "Every account with its state: connecting, checking, ready, offline, password. With all also those without mail."), ("discover", "The servers of an address, or null when they have to be asked for."),
     ("add_account", "Signs in to both servers and keeps the account when both agree."), ("set_password", "A new password for an account, tried first."), ("edit_account", ""), ("remove_account", "Takes the account and its mail off this computer. The server keeps everything."),
     ("mailboxes", "Every mailbox with the number of unread and of all messages."), ("list", "The newest messages of a mailbox, or of all mailboxes with a role such as inbox."), ("search", "Messages by words anywhere in them. Also from:, to:, subject:, is:unread, is:flagged, has:attachment."),
     ("get", "A message to show: its people, its attachments, and a page of HTML without anything that acts."), ("thread", "The other messages of the same conversation, oldest first."), ("save_attachment", "Writes an attachment into a folder, Downloads by default, and says where."),
     ("trust_pictures", "Shows the pictures of this sender from now on."), ("flag", "flag: seen or flagged."), ("move", "To a mailbox, or to the one with a role: archive, trash, junk, inbox."), ("delete", "For good. Only from Trash and Junk."), ("check", "Looks for new mail now."),
     ("reply", "A draft that answers or forwards a message. Nothing is sent."), ("send", "Puts a draft into the outbox. It leaves after the delay, until then unsend takes it back."), ("unsend", "Takes a message back out of the outbox and returns it as a draft."), ("outbox", ""), ("save_draft", "Keeps a draft on this computer."), ("drafts", ""), ("delete_draft", ""),
-    ("show", "Opens Mail, at a message, at a search, or with a new message to an address."), ("people", "Addresses that were written to or heard from, for completion."), ("help", ""), ("subscribe", "From now on events come too. app: mail or calendar."),
+    ("show", "Opens Mail, at a message, at a search, or with a new message to an address."), ("people", "Addresses that were written to or heard from, for completion."), ("rules", "What is done by itself with mail that arrives in the inbox."), ("try_rule", "The messages in the inbox now that a rule would take. Nothing is changed."), ("add_rule", "field: sender, subject or words. act: delete, archive, move or read. With now also for what is there already. What is deleted goes to Trash."), ("edit_rule", ""), ("remove_rule", ""),
+    ("empty", "role: junk or trash. Deletes all of it for good."), ("mail_settings", "junk_days: after how many days junk is deleted for good, 0 for never."), ("help", ""), ("subscribe", "From now on events come too. app: mail or calendar."),
 ];
 
 /// A program that listens.
@@ -75,7 +76,7 @@ impl Service {
     /// For the server, as soon as there is a line to it.
     pub fn later(&self, account: i64, what: &str, args: &Value) -> Res<()> { self.store.run("insert into work(account,what,args) values(?,?,?)", &[&account, &what, &args.to_string()])?; if let Some(w) = self.worker(account) { w.bell.ring(); } Ok(()) }
     pub fn announce(&self, ids: &[i64]) {
-        let ms: Vec<Row> = ids.iter().filter_map(|i| noted("announcing", self.store.one(&format!("select {LIST} from messages m where id=? and seen=0"), &[i])).flatten()).collect(); if ms.is_empty() { return; }
+        let ms: Vec<Row> = ids.iter().filter_map(|i| noted("announcing", self.store.one(&format!("select {LIST} from messages m where id=? and seen=0 and hidden=0"), &[i])).flatten()).collect(); if ms.is_empty() { return; }
         // first the window, it is quicker than a notification
         self.tell(&json!({"event": "new", "ids": ms.iter().map(|m| int(m, "id")).collect::<Vec<_>>()}), "mail");
         for m in &ms[ms.len().saturating_sub(4)..] {
@@ -150,7 +151,7 @@ impl Service {
         if let Some(w) = w { w.end(); for _ in 0..100 { if Arc::strong_count(&w) == 1 { break; } std::thread::sleep(Duration::from_millis(50)); } }
         self.store.together(|d| {
             let m: Vec<i64> = d.all("select id from messages where account=?", &[&i])?.iter().map(|r| int(r, "id")).collect(); d.forget(&m)?;
-            for t in ["mailboxes", "work", "outbox"] { d.run(&format!("delete from {t} where account=?"), &[&i])?; }
+            for t in ["mailboxes", "work", "outbox", "rules"] { d.run(&format!("delete from {t} where account=?"), &[&i])?; }
             d.run("delete from accounts where id=?", &[&i])
         })?;
         let _ = std::fs::remove_file(accounts::key_file(i)); let b = self.book()?; b.account_changed(i)?; b.account_gone(i)?; self.tell(&json!({"event": "accounts"}), "mail"); Ok(Value::Null)
@@ -236,14 +237,14 @@ impl Service {
 
     // --- changing
 
-    fn flag(&self, g: &Given) -> Res<Value> {
+    pub fn flag(&self, g: &Given) -> Res<Value> {
         let (ids, flag, on) = (g.ids()?, g.need("flag")?, g.0["on"].is_null() || g.on("on")); let name = match flag { "seen" => "\\Seen", "flagged" => "\\Flagged", _ => return refused("Only seen and flagged can be set.") }; let mut by: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
         for &i in &ids { by.entry(int(&self.message(i)?, "account")).or_default().push(i); }
         self.store.together(|d| { for i in &ids { d.run(&format!("update messages set {flag}=? where id=?"), &[&on, i])?; } Ok(()) })?;
         for (a, l) in by { self.later(a, "flag", &json!({"ids": l, "flag": name, "on": on}))?; }
         self.tell(&json!({"event": "changed"}), "mail"); Ok(Value::Null)
     }
-    fn moved(&self, g: &Given) -> Res<Value> {
+    pub fn moved(&self, g: &Given) -> Res<Value> {
         let (mailbox, role) = (g.int("mailbox"), g.text("role")); let mut by: BTreeMap<(i64, i64), Vec<i64>> = BTreeMap::new(); let mut boxes: BTreeMap<i64, Vec<Row>> = BTreeMap::new();
         for i in g.ids()? {
             let m = self.message(i)?; let a = int(&m, "account"); if let std::collections::btree_map::Entry::Vacant(e) = boxes.entry(a) { e.insert(self.store.all("select * from mailboxes where account=?", &[&a])?); } let b = &boxes[&a];
@@ -311,6 +312,7 @@ impl Service {
             "trust_pictures" => { self.store.run("insert or ignore into pictures values(?)", &[&g.need("address")?])?; Ok(Value::Null) }
             "flag" => self.flag(g), "move" => self.moved(g), "delete" => self.delete(g),
             "check" => { for w in hold(&self.workers).values() { w.round.store(true, SeqCst); w.bell.ring(); } Ok(Value::Null) }
+            "rules" => self.rules(), "try_rule" => self.try_rule(g), "add_rule" => self.add_rule(g), "edit_rule" => self.edit_rule(g), "remove_rule" => self.remove_rule(g), "empty" => self.empty(g), "mail_settings" => self.mail_settings(g),
             "reply" => self.reply(g), "send" => self.send(p), "unsend" => self.unsend(g), "outbox" => Ok(Self::drafted(self.store.all("select * from outbox order by id", &[])?)),
             "save_draft" => self.save_draft(g), "drafts" => Ok(Self::drafted(self.store.all("select id,changed,draft from drafts order by changed desc", &[])?)), "delete_draft" => { self.store.run("delete from drafts where id=?", &[&g.id("id")?])?; self.tell(&json!({"event": "drafts"}), "mail"); Ok(Value::Null) }
             "show" => { self.open_mail(if let Some(m) = g.int("message") { vec!["--message".into(), m.to_string()] } else if let Some(m) = g.text("mailto") { vec!["--mailto".into(), m.into()] } else if let Some(q) = g.text("search") { vec!["--search".into(), q.into()] } else { vec![] }); Ok(Value::Null) }

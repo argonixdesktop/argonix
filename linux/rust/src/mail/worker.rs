@@ -1,6 +1,7 @@
 // One account's connection: brings its mailboxes up to date, and does on the server what the person did here
 // Copyright (c) 2026 The Argonix contributors, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
-use super::{Bell, No, Res, accounts::password_of, hold, imap::{self, Imap, Say::{Name, Word}, flags, listed, number, readable}, log, now, service::Service, store::{Ask, Flags, Row, add_header, int, noted, text}};
+use super::{Bell, No, Res, accounts::password_of, hold, imap::{self, Imap, Say::{Name, Word}, flags, listed, number, readable}, log, now, rules::leave_alone, service::Service, store::{Ask, Flags, Row, add_header, int, noted, text}};
+use jiff::{Timestamp, tz::TimeZone};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::{Shutdown, TcpStream};
@@ -25,7 +26,8 @@ pub struct Worker {
     news: AtomicBool, pub round: AtomicBool, watched: AtomicBool, lines: Mutex<[Option<TcpStream>; 2]>,
 }
 /// What only its thread has.
-struct Line { imap: Imap, open: Option<String> }
+struct Line { imap: Imap, open: Option<String>, /// which numbers the open mailbox goes by
+    valid: i64 }
 
 pub fn connect(a: &Row, password: Option<&str>) -> Res<Imap> {
     let own; let p = match password { Some(p) => p, None => { own = password_of(int(a, "id"))?; &own } };
@@ -76,14 +78,16 @@ impl Worker {
     fn once(&self, s: &Arc<Service>, line: &mut Option<Line>, looked: &mut f64) -> Res<()> {
         if line.is_none() {
             self.set_state(s, "connecting", ""); let i = connect(&self.account, None)?; hold(&self.lines)[0] = i.tcp.try_clone().ok();
-            let l = line.insert(Line { imap: i, open: None }); self.folders(s, l)?;
+            let l = line.insert(Line { imap: i, open: None, valid: 0 }); self.round.store(true, SeqCst); self.folders(s, l)?;
         }
         let Some(l) = line else { return Ok(()) };
         self.errands(s, l)?; let mut all = boxes(s, self.id())?;
-        // news from the inbox alone does not mean a round through every mailbox
-        if self.news.swap(false, SeqCst) && now() - *looked < 280. && !self.round.swap(false, SeqCst) { all.retain(|b| text(b, "role") == "inbox"); }
-        else { self.round.store(false, SeqCst); self.set_state(s, "checking", ""); *looked = now(); }
+        // news from the inbox alone, or something the person did, does not mean a round through every mailbox
+        let (news, round) = (self.news.swap(false, SeqCst), self.round.swap(false, SeqCst));
+        if now() - *looked < 280. && !round { all.retain(|b| news && text(b, "role") == "inbox"); }
+        else { self.set_state(s, "checking", ""); *looked = now(); }
         for b in all { if self.stopped() { return Ok(()); } self.sync(s, l, int(&b, "id"))?; self.errands(s, l)?; }
+        if let Some(days) = s.junk_due(self.id()) { match self.old_junk(s, l, days) { Err(No::Server(e)) => { log(&format!("old junk stays: {e}")); l.open = None; s.junk_done(self.id(), 0)?; } r => r? } }
         Ok(())
     }
     /// Waits for something to do. After the computer slept both connections are dead without knowing it, so they begin anew: then it says true.
@@ -110,7 +114,7 @@ impl Worker {
         Ok(())
     }
 
-    fn select(&self, l: &mut Line, raw: &str) -> Res<()> { if l.open.as_deref() != Some(raw) { l.open = None; l.imap.select(raw, false)?; l.open = Some(raw.into()); } Ok(()) }
+    fn select(&self, l: &mut Line, raw: &str) -> Res<()> { if l.open.as_deref() != Some(raw) { l.open = None; l.valid = l.imap.select(raw, false)?.1; l.open = Some(raw.into()); } Ok(()) }
     fn folders(&self, s: &Service, l: &mut Line) -> Res<()> {
         let mut found = vec![];
         for (f, between, raw) in l.imap.ask(&[Word("LIST \"\" \"*\"")])?.iter().filter_map(listed) {
@@ -138,7 +142,7 @@ impl Worker {
     fn sync(&self, s: &Arc<Service>, l: &mut Line, mailbox: i64) -> Res<()> {
         let Some(b) = s.store.one("select * from mailboxes where id=?", &[&mailbox])? else { return Ok(()) }; let (raw, inbox) = (text(&b, "raw"), text(&b, "role") == "inbox");
         // opened again each time: of a mailbox that is already open, STATUS and FETCH tell what was there before the news
-        l.open = None; let (count, valid, mut next) = l.imap.select(raw, false)?; l.open = Some(raw.into());
+        l.open = None; let (count, valid, mut next) = l.imap.select(raw, false)?; l.open = Some(raw.into()); l.valid = valid;
         if count > 0 && next == 0 { next = l.imap.fetch("*", "(UID)")?.iter().map(|f| number("UID", &f.text)).max().unwrap_or(0) + 1; }
         let same = valid == int(&b, "uidvalidity"); let first = int(&b, "synced") == 0 || !same; let was = if same { int(&b, "uidnext") } else { 0 };
         if !same { s.store.together(|d| empty(d, mailbox))?; }
@@ -160,28 +164,28 @@ impl Worker {
             })?;
         }
         // what is new
-        let mut fresh = vec![];
         if count > 0 && next != was {
             let want = if was > 0 { Some(was) } else {
-                let mut u: Vec<i64> = l.imap.ask(&[Word("UID SEARCH ALL")])?.iter().filter_map(|a| a.text.strip_prefix("SEARCH")).flat_map(|t| t.split(' ').filter_map(|n| n.parse().ok()).collect::<Vec<_>>()).collect(); u.sort_unstable(); u.get(u.len().saturating_sub(FIRST_HEADERS)).copied()
+                let mut u = Self::numbers(l, "ALL")?; u.sort_unstable(); u.get(u.len().saturating_sub(FIRST_HEADERS)).copied()
             };
             if let Some(from) = want {
                 let rows = l.imap.fetch(&format!("{from}:*"), "(UID FLAGS RFC822.SIZE BODY.PEEK[HEADER])")?;
-                fresh = s.store.together(|d| {
-                    let mut out = vec![];
+                let any = s.store.together(|d| {
+                    let mut any = false;
                     for r in &rows {
                         let (uid, f) = (number("UID", &r.text), flags(&r.text)); let Some(h) = r.data.first() else { continue }; if uid < was || uid == 0 { continue; }
-                        next = next.max(uid + 1); out.push((add_header(d, self.id(), mailbox, uid, f, number("RFC822.SIZE", &r.text), h)?, f.seen));
+                        next = next.max(uid + 1); any = true; let i = add_header(d, self.id(), mailbox, uid, f, number("RFC822.SIZE", &r.text), h)?;
+                        if !first { d.run("update messages set came=?, fresh=? where id=?", &[&(now() as i64), &(inbox && !f.seen), &i])?; }
                     }
-                    Ok(out)
+                    Ok(any)
                 })?;
-                changed |= !fresh.is_empty();
+                changed |= any;
             }
         }
         s.store.run("update mailboxes set uidvalidity=?, uidnext=?, synced=1 where id=?", &[&valid, &next, &mailbox])?;
         if changed { s.tell(&json!({"event": "changed", "mailbox": mailbox}), "mail"); }
         self.bodies(s, l, mailbox, raw)?;
-        if !first && inbox { s.announce(&fresh.iter().filter(|(_, seen)| !seen).map(|(i, _)| *i).collect::<Vec<_>>()); }
+        if inbox { s.arrived(self.id(), mailbox)?; }
         Ok(())
     }
     fn bodies(&self, s: &Arc<Service>, l: &mut Line, mailbox: i64, raw: &str) -> Res<()> {
@@ -222,7 +226,32 @@ impl Worker {
         }
         Ok(())
     }
+    fn delete_there(l: &mut Line, uids: &str) -> Res<()> {
+        l.imap.ask(&[Word(&format!("UID STORE {uids} +FLAGS.SILENT (\\Deleted)"))])?;
+        // without UIDPLUS a plain EXPUNGE would also take what another program marked
+        if l.imap.able("UIDPLUS") { l.imap.ask(&[Word(&format!("UID EXPUNGE {uids}"))])?; } Ok(())
+    }
+    fn numbers(l: &mut Line, what: &str) -> Res<Vec<i64>> { Ok(l.imap.ask(&[Word(&format!("UID SEARCH {what}"))])?.iter().filter_map(|a| a.text.strip_prefix("SEARCH")).flat_map(|t| t.split(' ').filter_map(|n| n.parse().ok()).collect::<Vec<i64>>()).collect()) }
+    /// Deletes for good what the server got more than so many days ago, except what came into Junk later than that.
+    fn old_junk(&self, s: &Arc<Service>, l: &mut Line, days: i64) -> Res<()> {
+        let mut n = 0; let since = now() as i64 - days * 86400;
+        for b in boxes(s, self.id())?.iter().filter(|b| text(b, "role") == "junk") {
+            let id = int(b, "id"); self.select(l, text(b, "raw"))?; if l.valid != int(b, "uidvalidity") { return Ok(()); }
+            let day = TimeZone::UTC.to_datetime(Timestamp::from_second(since).unwrap_or(Timestamp::UNIX_EPOCH)); let day = format!("{}-{}-{}", day.day(), ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][day.month() as usize - 1], day.year());
+            let later: HashSet<i64> = s.store.all("select uid from messages where mailbox=? and (came>? or hidden=1)", &[&id, &since])?.iter().map(|m| int(m, "uid")).collect(); let old: Vec<i64> = Self::numbers(l, &format!("BEFORE {day}"))?.into_iter().filter(|u| !later.contains(u)).collect(); n += old.len();
+            for some in old.chunks(200) { Self::delete_there(l, &some.iter().map(i64::to_string).collect::<Vec<_>>().join(","))?; self.forget(s, id, some)?; }
+        }
+        if n > 0 { s.tell(&json!({"event": "changed"}), "mail"); } s.junk_done(self.id(), n)
+    }
+    fn forget(&self, s: &Service, mailbox: i64, uids: &[i64]) -> Res<()> { s.store.together(|d| { for u in uids { if let Some(m) = d.one("select id from messages where mailbox=? and uid=?", &[&mailbox, u])? { d.forget(&[int(&m, "id")])?; } } Ok(()) }) }
     fn carry_out(&self, s: &Arc<Service>, l: &mut Line, what: &str, args: &Value) -> Res<()> {
+        if what == "empty" {
+            let id = args["mailbox"].as_i64().unwrap_or(0); let Some(b) = s.store.one("select raw from mailboxes where id=? and role in ('junk','trash')", &[&id])? else { return Ok(()) }; self.select(l, text(&b, "raw"))?;
+            // numbered anew meanwhile: these are other messages now
+            if Some(l.valid) != args["valid"].as_i64() { return Ok(()); } let upto = args["upto"].as_i64().unwrap_or(0); if upto < 1 { return Ok(()); }
+            for some in Self::numbers(l, &format!("UID 1:{upto}"))?.into_iter().filter(|u| *u <= upto).collect::<Vec<_>>().chunks(200) { Self::delete_there(l, &some.iter().map(i64::to_string).collect::<Vec<_>>().join(","))?; self.forget(s, id, some)?; }
+            return Ok(());
+        }
         let mut by: Vec<(i64, Vec<(i64, i64)>)> = vec![];
         for i in ids(args) {
             if let Some(m) = s.store.one("select id,uid,mailbox from messages where id=?", &[&i])? { let b = int(&m, "mailbox"); let e = (i, int(&m, "uid")); match by.iter_mut().find(|(x, _)| *x == b) { Some((_, v)) => v.push(e), None => by.push((b, vec![e])) } }
@@ -231,18 +260,17 @@ impl Worker {
             let Some(from) = s.store.one("select * from mailboxes where id=?", &[&b])? else { continue };
             // a line of a command has an end, a thousand numbers would be too much for some servers
             for ms in all.chunks(200) {
-                self.select(l, text(&from, "raw"))?; let uids = ms.iter().map(|m| m.1.to_string()).collect::<Vec<_>>().join(","); let here: Vec<i64> = ms.iter().map(|m| m.0).collect();
-                let deleted = |l: &mut Line| -> Res<()> {
-                    l.imap.ask(&[Word(&format!("UID STORE {uids} +FLAGS.SILENT (\\Deleted)"))])?;
-                    // without UIDPLUS a plain EXPUNGE would also take what another program marked
-                    if l.imap.able("UIDPLUS") { l.imap.ask(&[Word(&format!("UID EXPUNGE {uids}"))])?; } Ok(())
-                };
+                self.select(l, text(&from, "raw"))?;
+                // numbered anew meanwhile: these are other messages now, and the next look at the mailbox sorts it out
+                if l.valid != int(&from, "uidvalidity") { continue; } let uids = ms.iter().map(|m| m.1.to_string()).collect::<Vec<_>>().join(","); let here: Vec<i64> = ms.iter().map(|m| m.0).collect();
                 match what {
                     "flag" => { let f = args["flag"].as_str().unwrap_or(""); if !["\\Seen", "\\Flagged", "\\Answered"].contains(&f) { continue; } l.imap.ask(&[Word(&format!("UID STORE {uids} {}FLAGS.SILENT ({f})", if args["on"].as_bool() == Some(true) { '+' } else { '-' }))])?; }
-                    "delete" => { deleted(l)?; s.store.forget(&here)?; }
+                    "delete" => { Self::delete_there(l, &uids)?; s.store.forget(&here)?; }
                     "move" => {
                         let Some(to) = s.store.one("select * from mailboxes where id=?", &[&args["to"].as_i64()])?.filter(|t| int(t, "id") != b) else { continue };
-                        if l.imap.able("MOVE") { l.imap.ask(&[Word(&format!("UID MOVE {uids} ")), Name(text(&to, "raw"))])?; } else { l.imap.ask(&[Word(&format!("UID COPY {uids} ")), Name(text(&to, "raw"))])?; deleted(l)?; }
+                        if l.imap.able("MOVE") { l.imap.ask(&[Word(&format!("UID MOVE {uids} ")), Name(text(&to, "raw"))])?; } else { l.imap.ask(&[Word(&format!("UID COPY {uids} ")), Name(text(&to, "raw"))])?; Self::delete_there(l, &uids)?; }
+                        // put back by hand, so no rule takes it away again
+                        if text(&to, "role") == "inbox" { s.store.together(|d| { for i in &here { leave_alone(d, *i)?; } Ok(()) })?; }
                         s.store.forget(&here)?;
                     }
                     _ => {}

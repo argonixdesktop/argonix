@@ -1,7 +1,7 @@
 // The calendars of one person: kept, repeated, announced in time, and changed. The mail service keeps them too
 // Copyright (c) 2026 The Argonix contributors, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 use crate::assistant::HOME;
-use crate::mail::{Bell, No, Res, accounts::{key_file, keep_password}, herald::open_app, hold, log, now, refused, service::{Given, Service, number}, store::{Ask, Row, Store, int, noted, text}};
+use crate::mail::{Bell, No, Res, accounts::{key_file, keep_password}, herald::open_app, hold, log, now, refused, service::{Given, Service, number}, store::{Ask, Row, Store, int, text}};
 use dav::{Dav, Not, SPACES, escape, join, path_of};
 use ical::{Bad, DAY, Event, FAR, Line, Once, Part, When, Zone, local, moment_line, new_id, of, put_moment, rule_of, span, weekday, weekdays};
 use serde_json::{Map, Value, json};
@@ -23,8 +23,7 @@ create table if not exists calendars(id integer primary key, account int, url te
 create table if not exists items(id integer primary key, calendar int, href text, etag text default '', uid text, data text, first int, last int, ahead int, words text,
   dirty int default 0, gone int default 0, rev int default 0);
 create unique index if not exists by_href on items(calendar, href);
-create index if not exists by_time on items(calendar, first);
-create table if not exists settings(key text primary key, value text);";
+create index if not exists by_time on items(calendar, first);";
 const EVERY: &str = "select * from calendars order by account,place,id";
 /// What is read of a file
 const LARGEST: u64 = 32 << 20;
@@ -133,8 +132,8 @@ impl Book {
     pub fn tell(&self, e: &Value) { self.service.tell(e, "calendar"); }
     pub fn changed(&self) { self.fresh.ring(); self.tell(&json!({"event": "events"})); }
     pub fn count(&self) -> Res<usize> { Ok(self.store().one("select count(*) as n from calendars", &[])?.map_or(0, |r| int(&r, "n") as usize)) }
-    fn setting(&self, k: &str) -> Option<Value> { let r = noted("settings", self.store().one("select value from settings where key=?", &[&k]))??; serde_json::from_str(text(&r, "value")).ok() }
-    fn set(&self, k: &str, v: &Value) -> Res<()> { self.store().run("insert or replace into settings values(?,?)", &[&k, &v.to_string()])?; Ok(()) }
+    fn setting(&self, k: &str) -> Option<Value> { self.store().setting(k) }
+    fn set(&self, k: &str, v: &Value) -> Res<()> { self.store().set(k, v) }
     fn mine(&self, account: i64) -> Res<HashSet<String>> {
         if account <= 0 { return Ok(HashSet::new()); } let a = self.store().one("select address,login from accounts where id=?", &[&account])?.unwrap_or_default(); let s = self.store().one("select mine from cal_servers where account=?", &[&account])?.unwrap_or_default();
         let more: Vec<String> = serde_json::from_str(text(&s, "mine")).unwrap_or_default(); Ok(more.into_iter().chain([text(&a, "address").to_string(), text(&a, "login").to_string()]).filter(|x| !x.is_empty()).map(|x| x.to_lowercase()).collect())

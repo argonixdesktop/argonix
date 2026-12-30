@@ -121,7 +121,7 @@ service stats {{
     def deliver(self, user, raw, box='', seen=False, when=None):
         base = self.dir/'mail'/user/('.' + box if box else '')
         for x in ('tmp', 'new', 'cur'): (base/x).mkdir(parents=True, exist_ok=True)
-        Provider.n += 1; name = f'{int(when or time.time())}.{os.getpid()}_{Provider.n}.test'; (base/'tmp'/name).write_bytes(raw)
+        Provider.n += 1; name = f'{int(when or time.time())}.{os.getpid()}_{Provider.n}.test'; (base/'tmp'/name).write_bytes(raw); os.utime(base/'tmp'/name, (when or time.time(),) * 2)  # the server says it arrived then
         (base/'tmp'/name).rename(base/('cur' if seen else 'new')/(name + (':2,S' if seen else '')))
     def files(self, user, box=''):
         base = self.dir/'mail'/user/('.' + box if box else ''); return [f for x in ('new', 'cur') if (base/x).is_dir() for f in (base/x).iterdir()]
