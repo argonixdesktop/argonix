@@ -2,7 +2,7 @@
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 #import <Foundation/Foundation.h>
 
-// one dictionary per program a person can start: id, name, exec, icon, terminal, path, wmclass, keywords
+// one dictionary per program a person can start: id, name, exec, icon, terminal, path, wmclass, keywords, types
 NSArray *ArgonDesktopApps(void);
 // by the id a window carries, or its StartupWMClass
 NSDictionary *ArgonDesktopAppForWindow(NSString *appID);

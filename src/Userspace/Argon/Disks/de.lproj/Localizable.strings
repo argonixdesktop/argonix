@@ -366,3 +366,5 @@
 
 /* No comment provided by engineer. */
 "Close" = "Schließen";
+"The drives could not be read" = "Die Laufwerke konnten nicht gelesen werden";
+"argonix-disks gave no answer." = "argonix-disks hat nicht geantwortet.";

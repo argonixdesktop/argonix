@@ -5,6 +5,9 @@
 #include <systemd/sd-bus.h>
 #include <dispatch/dispatch.h>
 #include <sys/stat.h>
+#include <dlfcn.h>
+#include <fcntl.h>
+#include <unistd.h>
 
 #define FM "org.freedesktop.FileManager1"
 #define FM_PATH "/org/freedesktop/FileManager1"
@@ -54,29 +57,180 @@ static int reveal(sd_bus_message *m, void *data, sd_bus_error *error)
     return sd_bus_reply_method_return(m, "");
 }
 
+// GIO knows a file's type, what opens it and what the person chose. Only this window needs it, so it is loaded then, not linked
+typedef struct List { void *data; struct List *next; } List;
+static struct {
+    char *(*guess)(const char *, const unsigned char *, size_t, int *);
+    void *(*preferred)(const char *, int);
+    List *(*recommended)(const char *);
+    const char *(*ident)(void *);
+    void (*unref)(void *);
+    void (*freeList)(List *, void (*)(void *));
+    void (*free)(void *);
+} gio;
+
+static BOOL loadGIO(void)
+{
+    static dispatch_once_t once;
+    static BOOL loaded;
+
+    dispatch_once(&once, ^{
+        void *lib = dlopen("libgio-2.0.so.0", RTLD_NOW | RTLD_LOCAL);
+
+        if (lib == NULL)
+            return;
+        *(void **)&gio.guess = dlsym(lib, "g_content_type_guess");
+        *(void **)&gio.preferred = dlsym(lib, "g_app_info_get_default_for_type");
+        *(void **)&gio.recommended = dlsym(lib, "g_app_info_get_recommended_for_type");
+        *(void **)&gio.ident = dlsym(lib, "g_app_info_get_id");
+        *(void **)&gio.unref = dlsym(lib, "g_object_unref");
+        *(void **)&gio.freeList = dlsym(lib, "g_list_free_full");
+        *(void **)&gio.free = dlsym(lib, "g_free");
+        loaded = gio.guess && gio.preferred && gio.recommended && gio.ident && gio.unref && gio.freeList && gio.free;
+    });
+    return loaded;
+}
+
+static void addIdent(NSMutableArray *ids, void *info)
+{
+    const char *raw = info != NULL ? gio.ident(info) : NULL;
+    NSString *ident = raw != NULL ? [NSString stringWithUTF8String:raw] : nil;
+
+    if ([ident hasSuffix:@".desktop"])
+        ident = [ident stringByDeletingPathExtension];
+    if (ident != nil && ![ids containsObject:ident])
+        [ids addObject:ident];
+}
+
+// the ids of the programs made for this kind of file, the one that opens it by itself first, PREFERRED says whether there is one
+static NSArray *programsFor(NSString *path, BOOL *preferred)
+{
+    NSMutableArray *ids = [NSMutableArray array];
+    unsigned char start[4096];
+    ssize_t n = 0;
+    int fd;
+
+    if (!loadGIO())
+        return ids;
+    // a pipe of that name must not hold the window up
+    if ((fd = open([path fileSystemRepresentation], O_RDONLY | O_NONBLOCK | O_CLOEXEC)) >= 0) {
+        n = read(fd, start, sizeof(start));
+        close(fd);
+    }
+    char *type = gio.guess([path fileSystemRepresentation], start, n > 0 ? n : 0, NULL);
+    void *first = gio.preferred(type, 0);
+    List *all = gio.recommended(type);
+
+    addIdent(ids, first);
+    for (List *l = all; l != NULL; l = l->next)
+        addIdent(ids, l->data);
+    // GIO only knows what update-desktop-database has listed, a program that put its entry there itself may not be
+    for (NSDictionary *app in ArgonDesktopApps())
+        if (type != NULL && [[app[@"types"] componentsSeparatedByString:@";"] containsObject:[NSString stringWithUTF8String:type]] && ![ids containsObject:app[@"id"]])
+            [ids addObject:app[@"id"]];
+    *preferred = first != NULL;
+    if (first != NULL)
+        gio.unref(first);
+    gio.freeList(all, gio.unref);
+    gio.free(type);
+    return ids;
+}
+
+static BOOL takesFiles(NSDictionary *app)
+{
+    NSString *exec = app[@"exec"];
+    NSArray *types = [app[@"types"] componentsSeparatedByString:@";"];
+    BOOL some = NO;
+
+    if (![exec containsString:@"%f"] && ![exec containsString:@"%F"] && ![exec containsString:@"%u"] && ![exec containsString:@"%U"])
+        return NO;
+    // one that only names links and folders does nothing with a file
+    for (NSString *type in types) {
+        if ([type length] > 0 && ![type hasPrefix:@"x-scheme-handler/"] && ![type hasPrefix:@"inode/"])
+            return YES;
+        some |= [type length] > 0;
+    }
+    return !some;
+}
+
+static void addProgram(NSMutableArray *list, NSArray *before, NSDictionary *app)
+{
+    // the same program with two entries, as Chrome has
+    for (NSArray *there in @[ before, list ])
+        for (NSDictionary *one in there)
+            if ([one[@"id"] isEqualToString:app[@"id"]] || ([one[@"exec"] isEqualToString:app[@"exec"]] && [one[@"name"] isEqualToString:app[@"name"]]))
+                return;
+    [list addObject:app];
+}
+
+// what is made for the file at PATH, and whatever else takes files. YES when the first one opens it by itself
+static BOOL programs(NSString *path, NSMutableArray *made, NSMutableArray *others)
+{
+    NSArray *apps = [ArgonDesktopApps() sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+        return [a[@"name"] localizedCaseInsensitiveCompare:b[@"name"]];
+    }];
+    BOOL preferred = NO;
+
+    for (NSString *ident in path != nil ? programsFor(path, &preferred) : @[])
+        for (NSDictionary *app in apps)
+            if ([app[@"id"] isEqualToString:ident])
+                addProgram(made, @[], app);
+    for (NSDictionary *app in apps)
+        // Argonix's own are not shown among the Linux programs, they are in Applications already
+        if (takesFiles(app) && ([app[@"shown"] boolValue] || [@[ @"argonix-texteditor", @"argonix-imageviewer" ] containsObject:app[@"id"]]))
+            addProgram(others, made, app);
+    return preferred && [made count] > 0;
+}
+
+NSMenu *FinderOpenWithMenu(NSString *path, id target, SEL action)
+{
+    NSMutableArray *made = [NSMutableArray array], *others = [NSMutableArray array];
+    BOOL preferred = programs(path, made, others);
+    NSMenu *menu = [[[NSMenu alloc] initWithTitle:@""] autorelease];
+
+    for (NSArray *list in @[ made, others ]) {
+        if (list == others && [made count] > 0 && [others count] > 0)
+            [menu addItem:[NSMenuItem separatorItem]];
+        for (NSDictionary *app in list) {
+            NSString *name = app[@"name"];
+
+            if (preferred && app == made[0])
+                name = [NSString stringWithFormat:NSLocalizedString(@"%@ (default)", @""), name];
+            NSMenuItem *item = [menu addItemWithTitle:name action:action keyEquivalent:@""];
+            [item setTarget:target];
+            [item setRepresentedObject:@[ app, path ]];
+        }
+    }
+    return [menu numberOfItems] > 0 ? menu : nil;
+}
+
 // A portal caller supplies desktop IDs and launches the chosen application itself.
-// A Finder menu request instead offers installed programs with file arguments.
-static NSUInteger populate(NSPopUpButton *menu, NSArray *ids)
+// A file that nothing opens by itself asks with this too.
+static NSUInteger populate(NSPopUpButton *menu, NSArray *ids, NSString *path)
 {
     NSString *previous = [[[[menu selectedItem] representedObject] objectForKey:@"id"] copy];
+    NSMutableArray *list = [NSMutableArray array];
     NSInteger selected = 0;
+
+    if ([ids count] > 0) {
+        for (NSDictionary *app in ArgonDesktopApps())
+            if ([ids containsObject:app[@"id"]])
+                addProgram(list, @[], app);
+    } else {
+        NSMutableArray *others = [NSMutableArray array];
+
+        programs(path, list, others);
+        [list addObjectsFromArray:others];
+    }
     [menu removeAllItems];
-    for (NSDictionary *app in ArgonDesktopApps()) {
-        NSString *ident = app[@"id"], *exec = app[@"exec"];
-        if ([ids count]) {
-            if (![ids containsObject:ident])
-                continue;
-        } else {
-            if (![app[@"shown"] boolValue] || !([exec containsString:@"%f"] || [exec containsString:@"%F"] ||
-                [exec containsString:@"%u"] || [exec containsString:@"%U"]))
-                continue;
-        }
+    for (NSDictionary *app in list) {
         NSString *name = app[@"name"];
+
         if ([menu indexOfItemWithTitle:name] >= 0)
-            name = [NSString stringWithFormat:@"%@ (%@)", name, ident];
+            name = [NSString stringWithFormat:@"%@ (%@)", name, app[@"id"]];
         [menu addItemWithTitle:name];
         [[menu lastItem] setRepresentedObject:app];
-        if ([ident isEqualToString:previous])
+        if ([app[@"id"] isEqualToString:previous])
             selected = [menu numberOfItems] - 1;
     }
     [previous release];
@@ -85,12 +239,12 @@ static NSUInteger populate(NSPopUpButton *menu, NSArray *ids)
     return [menu numberOfItems];
 }
 
-static NSPopUpButton *choose(NSString *name, NSWindow *window, NSArray *ids, void (^done)(NSDictionary *))
+static NSPopUpButton *choose(NSString *name, NSString *path, NSWindow *window, NSArray *ids, void (^done)(NSDictionary *))
 {
     NSPopUpButton *menu = [[[NSPopUpButton alloc] initWithFrame:NSMakeRect(0,0,340,28) pullsDown:NO] autorelease];
     NSAlert *alert = [[[NSAlert alloc] init] autorelease];
     [alert setMessageText:NSLocalizedString(@"Open With", @"")];
-    if (!populate(menu, ids)) {
+    if (!populate(menu, ids, path)) {
         [alert setInformativeText:NSLocalizedString(@"No installed application can open this item.", @"")];
         [alert addButtonWithTitle:NSLocalizedString(@"OK", @"")];
         FinderRunSheet(alert, window, nil);
@@ -109,16 +263,22 @@ static NSPopUpButton *choose(NSString *name, NSWindow *window, NSArray *ids, voi
     return menu;
 }
 
+void FinderOpenWithProgram(NSDictionary *app, NSString *path, NSWindow *window)
+{
+    if (ArgonLaunchDesktopApp(app, @[ path ]))
+        return;
+    NSAlert *alert = [[[NSAlert alloc] init] autorelease];
+    [alert setMessageText:NSLocalizedString(@"The application could not be opened.", @"")];
+    [alert setInformativeText:app[@"name"]];
+    [alert addButtonWithTitle:NSLocalizedString(@"OK", @"")];
+    FinderRunSheet(alert, window, nil);
+}
+
 void FinderOpenWith(NSString *path, NSWindow *window)
 {
-    choose([path lastPathComponent], window, nil, ^(NSDictionary *app) {
-        if (app && !ArgonLaunchDesktopApp(app, @[path])) {
-            NSAlert *alert = [[[NSAlert alloc] init] autorelease];
-            [alert setMessageText:NSLocalizedString(@"The application could not be opened.", @"")];
-            [alert setInformativeText:app[@"name"]];
-            [alert addButtonWithTitle:NSLocalizedString(@"OK", @"")];
-            FinderRunSheet(alert, window, nil);
-        }
+    choose([path lastPathComponent], path, window, nil, ^(NSDictionary *app) {
+        if (app)
+            FinderOpenWithProgram(app, path, window);
     });
 }
 
@@ -254,7 +414,7 @@ static int portalChoose(sd_bus_message *m, void *data, sd_bus_error *error)
     if (r < 0)
         return r;
     sd_bus_message_ref(m);
-    NSPopUpButton *menu = choose(name, nil, ids, ^(NSDictionary *app) {
+    NSPopUpButton *menu = choose(name, nil, nil, ids, ^(NSDictionary *app) {
         [requests removeObjectForKey:keyPath];
         if (app)
             sd_bus_reply_method_return(m, "ua{sv}", 0u, 1, "choice", "s", [app[@"id"] UTF8String]);
@@ -275,7 +435,7 @@ static int updateChoices(sd_bus_message *m, void *data, sd_bus_error *error)
     if (r < 0 || (r = readIDs(m, ids)) < 0)
         return r;
     NSPopUpButton *menu = requests[requestKey(m, handle)];
-    if (menu && !populate(menu, ids))
+    if (menu && !populate(menu, ids, nil))
         FinderCancelSheet(menu);
     return sd_bus_reply_method_return(m, "");
 }

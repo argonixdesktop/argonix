@@ -187,7 +187,7 @@
 "%@, searching…" = "%@, Suche läuft …";
 "The first %@, type more to narrow it down" = "Die ersten %@, zum Eingrenzen weitertippen";
 
-"Open With…" = "Öffnen mit …";
+"%@ (default)" = "%@ (Standard)";
 
 "Open With" = "Öffnen mit";
 

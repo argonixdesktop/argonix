@@ -482,7 +482,8 @@ partRect.size.width = __partSize.width;                              \
     } state=STATE_FIRSTMOUSEDOWN;
     NSPoint firstLocation,point=[event locationInWindow];
     NSInteger initialSelectedIndex = _selectedIndex;
-    firstLocation = point;
+    // on the screen, like those it is compared with below
+    firstLocation = [NSEvent mouseLocation];
     // opened from the keyboard, the pointer has no say until it moves
     _keyboardUIState = [event type] == NSKeyDown ? KEYBOARD_ACTIVE : KEYBOARD_INACTIVE;
 

@@ -2037,7 +2037,9 @@ static BOOL togglesPick(NSUInteger mods)
 #ifdef ARGON_FINDER_SERVICES
 - (void)openWith:(NSMenuItem *)sender
 {
-    FinderOpenWith([sender representedObject], [self window]);
+    NSArray *chosen = [sender representedObject];
+
+    FinderOpenWithProgram(chosen[0], chosen[1], [self window]);
 }
 #endif
 
@@ -3025,8 +3027,9 @@ static void archivesChanged(NSInteger by)
 #ifdef __linux__
 #ifdef ARGON_FINDER_SERVICES
         FinderEntry *entry = [_entries objectAtIndex:i];
-        if ([_selection count] == 1 && entry->kind == KindFile)
-            contextItem(menu, NSLocalizedString(@"Open With…", @""), @selector(openWith:), self, entry->full);
+        NSMenu *with = [_selection count] == 1 && entry->kind == KindFile ? FinderOpenWithMenu(entry->full, self, @selector(openWith:)) : nil;
+        if (with != nil)
+            [[menu addItemWithTitle:NSLocalizedString(@"Open With", @"") action:NULL keyEquivalent:@""] setSubmenu:with];
 #endif
         [self addArchiveItems:menu];
 #endif
@@ -3933,8 +3936,9 @@ static id dockPref(CFStringRef key)
 #ifdef __linux__
 #ifdef ARGON_FINDER_SERVICES
         FinderEntry *entry = [_entries objectAtIndex:i];
-        if ([_selection count] == 1 && entry->kind == KindFile)
-            contextItem(menu, NSLocalizedString(@"Open With…", @""), @selector(openWith:), self, entry->full);
+        NSMenu *with = [_selection count] == 1 && entry->kind == KindFile ? FinderOpenWithMenu(entry->full, self, @selector(openWith:)) : nil;
+        if (with != nil)
+            [[menu addItemWithTitle:NSLocalizedString(@"Open With", @"") action:NULL keyEquivalent:@""] setSubmenu:with];
 #endif
         [self addArchiveItems:menu];
 #endif

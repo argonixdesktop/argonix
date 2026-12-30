@@ -26,6 +26,7 @@
 #include <grp.h>
 #endif
 #include <errno.h>
+#include <sys/wait.h>
 #include <math.h>
 #include <pwd.h>
 #include <string.h>

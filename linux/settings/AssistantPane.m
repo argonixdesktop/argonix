@@ -213,7 +213,8 @@ static id heldIn(NSDictionary *d, NSString *key, Class kind) { return [d[key] is
         posix_spawn_file_actions_addopen(&files, 0, "/dev/null", O_RDONLY, 0);
         posix_spawnattr_init(&how);
         posix_spawnattr_setflags(&how, POSIX_SPAWN_SETSID);
-        posix_spawn(&pid, program, &files, &how, arguments, environ);
+        if (posix_spawn(&pid, program, &files, &how, arguments, environ) == 0)
+            dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_LOW, 0), ^{ while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) {} });
         posix_spawnattr_destroy(&how);
         posix_spawn_file_actions_destroy(&files);
     }

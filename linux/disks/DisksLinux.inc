@@ -277,6 +277,11 @@ static NSString *sizeText(double n)
         NSArray *j = why == nil ? [NSJSONSerialization JSONObjectWithData:[said dataUsingEncoding:NSUTF8StringEncoding] options:0 error:NULL] : nil;
 
         _loading = NO;
+        // said once, the list is asked for again every few seconds
+        if (![j isKindOfClass:[NSArray class]] && !_told && !_asking) {
+            _told = YES;
+            [self tell:NSLocalizedString(@"The drives could not be read", @"") text:[why length] > 0 ? why : NSLocalizedString(@"argonix-disks gave no answer.", @"")];
+        }
         // while a sheet is open the drives under it stay the ones it was asked about
         if ([j isKindOfClass:[NSArray class]] && ![_seen isEqualToString:said] && !_asking) {
             [_seen release];

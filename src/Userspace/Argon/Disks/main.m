@@ -190,7 +190,7 @@ static int run(NSArray *args)
 @interface DisksView : NSView {
     // the drives as last read, reading them now, asking something, and doing it
     NSString *_seen;
-    BOOL _loading;
+    BOOL _loading, _told;
     BOOL _asking;
     BOOL _busy;
     NSMutableArray *_disks;

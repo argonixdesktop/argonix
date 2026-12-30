@@ -47,7 +47,8 @@ for key in Return Escape; do
     grim "$OUT/$key.png"
     # Keep the same virtual keyboard connected across both dialogs.
     if [ "$key" = Return ]; then
-        wtype -k Return -s 1300 -k Escape &
+        # a key pressed the moment the keyboard is plugged in gets lost
+        wtype -s 500 -k Return -s 1300 -k Escape &
     fi
     wait "$client"
 done

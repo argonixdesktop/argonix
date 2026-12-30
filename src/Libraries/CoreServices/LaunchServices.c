@@ -21,6 +21,7 @@
 #include <CoreServices/UTType.h>
 #include <spawn.h>
 #include <signal.h>
+#include <pthread.h>
 #include <errno.h>
 #include <sys/wait.h>
 #include <dirent.h>
@@ -897,6 +898,31 @@ char **_LSSessionEnvironment(void)
     return out;
 }
 
+static void *reapThread(void *pid)
+{
+    while (waitpid((pid_t)(intptr_t)pid, NULL, 0) < 0 && errno == EINTR)
+        ;
+    return NULL;
+}
+
+// an app that quits before the one that opened it would stay behind as a zombie
+static void reapWhenDone(pid_t pid)
+{
+    struct sigaction sa;
+    pthread_attr_t attr;
+    pthread_t thread;
+
+    // the kernel does it where SIGCHLD is ignored
+    if (sigaction(SIGCHLD, NULL, &sa) == 0 && (sa.sa_handler == SIG_IGN || (sa.sa_flags & SA_NOCLDWAIT)))
+        return;
+    if (pthread_attr_init(&attr) != 0)
+        return;
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    pthread_attr_setstacksize(&attr, 128 * 1024);
+    pthread_create(&thread, &attr, reapThread, (void *)(intptr_t)pid);
+    pthread_attr_destroy(&attr);
+}
+
 /* Spawn the bundle's executable with the item paths and then the caller's own arguments. outPid is the new process,
  * or the running one that was activated or given the items */
 static OSStatus spawnApplication(CFURLRef appURL, CFArrayRef itemURLs, LSLaunchFlags flags,
@@ -1049,9 +1075,18 @@ static OSStatus spawnApplication(CFURLRef appURL, CFArrayRef itemURLs, LSLaunchF
         // only stdin, stdout and stderr go to the app: a launcher holding hundreds of descriptors,
         // the Dock with its GPU and Wayland ones, otherwise left every app at its open file limit
         if (posix_spawnattr_init(&attr) == 0) {
+            sigset_t defaults;
+            short attrFlags = POSIX_SPAWN_SETSIGDEF;
+
 #ifdef POSIX_SPAWN_CLOEXEC_DEFAULT
-            posix_spawnattr_setflags(&attr, POSIX_SPAWN_CLOEXEC_DEFAULT);
+            attrFlags |= POSIX_SPAWN_CLOEXEC_DEFAULT;
 #endif
+            // the Dock ignores SIGCHLD and an ignored signal is inherited: an app, and every tool it runs, could never
+            // learn how a child of its own ended
+            sigemptyset(&defaults);
+            sigaddset(&defaults, SIGCHLD);
+            posix_spawnattr_setsigdefault(&attr, &defaults);
+            posix_spawnattr_setflags(&attr, attrFlags);
             attrPtr = &attr;
         }
     }
@@ -1085,6 +1120,8 @@ static OSStatus spawnApplication(CFURLRef appURL, CFArrayRef itemURLs, LSLaunchF
     }
     free(argv);
 
+    if (status == 0)
+        reapWhenDone(pid);
     if (status == 0 && outPid != NULL)
         *outPid = pid;
     return (status == 0) ? noErr : kLSUnknownErr;

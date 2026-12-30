@@ -366,3 +366,5 @@
 
 /* No comment provided by engineer. */
 "Close" = "Close";
+"The drives could not be read" = "The drives could not be read";
+"argonix-disks gave no answer." = "argonix-disks gave no answer.";

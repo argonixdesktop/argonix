@@ -969,6 +969,13 @@ items:
     frame.origin.y -= frame.size.height;
     if (!_horizontal && !NSIsEmptyRect(visible) && NSMinY(frame) + SHADOW_M < NSMinY(visible))
         frame.origin.y = NSMinY(visible) - SHADOW_M;
+    // past the right edge it opens on the row's other side, one of the bar moves left as far as it has to
+    if (!NSIsEmptyRect(visible) && NSMaxX(frame) - SHADOW_M > NSMaxX(visible)) {
+        CGFloat left = [[self window] convertBaseToScreen:[self convertPoint:NSMakePoint(NSMinX(itemRect), corner.y) toView:nil]].x;
+
+        frame.origin.x = _horizontal ? NSMaxX(visible) + SHADOW_M - NSWidth(frame) : left - NSWidth(frame);
+        frame.origin.x = MAX(frame.origin.x, NSMinX(visible) - SHADOW_M);
+    }
 
     NSWindow *window = [[NSWindow alloc] initWithContentRect:frame
                                                    styleMask:NSBorderlessWindowMask
@@ -1319,6 +1326,7 @@ light:
         }
         if (type == NSLeftMouseUp || (sticky && type == NSLeftMouseDown)) {
             NSMenuItem *hit = nil;
+            BOOL opens = NO;
 
             if (index >= 0) {
                 NSArray *items = [view presentedItems];
@@ -1329,11 +1337,17 @@ light:
                     if ([item isEnabled] && ![item isSeparatorItem] && ![item hasSubmenu]) {
                         hit = item;
                     }
+                    // a click on what opens a submenu leaves both open. A title in the bar closes with its second click
+                    opens = !view->_horizontal && [item isEnabled] && [item hasSubmenu];
                 }
             }
             if (hit != nil) {
                 chosen = hit;
                 break;
+            }
+            if (opens) {
+                sticky = YES;
+                goto next;
             }
             // nothing actionable under the cursor: the first release opens the
             // menu for good, anything after that dismisses it

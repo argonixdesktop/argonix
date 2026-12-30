@@ -122,7 +122,7 @@ static NSDictionary *program(NSDictionary *entry, NSString *ident, NSString *fil
 
     return @{ @"id": ident, @"name": localized(entry, @"Name"), @"exec": entry[@"Exec"] ?: @"", @"icon": entry[@"Icon"] ?: @"",
               @"terminal": @(yes(entry, @"Terminal")), @"path": entry[@"Path"] ?: @"", @"wmclass": entry[@"StartupWMClass"] ?: @"",
-              @"keywords": localized(entry, @"Keywords"), @"file": file,
+              @"keywords": localized(entry, @"Keywords"), @"file": file, @"types": entry[@"MimeType"] ?: @"",
               // KDE's key came before the common one
               @"demanding": @(yes(entry, @"PrefersNonDefaultGPU") || yes(entry, @"X-KDE-RunOnDiscreteGpu") ||
                               [[entry[@"Categories"] componentsSeparatedByString:@";"] containsObject:@"Game"]),

@@ -293,6 +293,8 @@ static BOOL _isExecutable(NSString *path) {
     pid_t pid = fork();
 
     if (pid == 0) {
+        // ignored in this process, it would be in the task too, which could not wait for children of its own
+        signal(SIGCHLD, SIG_DFL);
         if (workingDirectory != NULL && chdir(workingDirectory) != 0) {
             _exit(127);
         }
