@@ -15,6 +15,12 @@ sha2 = "0.10"
 serde = "1"
 # only the assistant has it: how words are said depends on what stands before and after them
 fancy-regex = "0.22"
+# mail comes in every charset there ever was
+encoding_rs = "0.8"
+# mail stays connected for hours, which curl cannot do. TLS and the database are the libraries of the system, kept safe by its updates
+openssl = "0.10"
+rusqlite = { version = "0.44", default-features = false }
+flate2 = "1"
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
