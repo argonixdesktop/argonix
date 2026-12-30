@@ -1,0 +1,22 @@
+[Unit]
+Description=Goes back when the display stayed dark after a change of its GPU
+ConditionPathExists=/etc/argonix/graphics-trial
+After=local-fs.target dbus.socket systemd-logind.service
+Before=greetd.service
+
+[Service]
+ExecStart=/usr/lib/argonix/bin/argonix-graphics boot
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectClock=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_UNIX

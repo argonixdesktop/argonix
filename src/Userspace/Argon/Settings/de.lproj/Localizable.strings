@@ -1,0 +1,1287 @@
+/* No comment provided by engineer. */
+"Settings" = "Einstellungen";
+
+/* No comment provided by engineer. */
+"Edit" = "Bearbeiten";
+
+/* No comment provided by engineer. */
+"View" = "Darstellung";
+
+/* No comment provided by engineer. */
+"Window" = "Fenster";
+
+/* No comment provided by engineer. */
+"Help" = "Hilfe";
+
+/* No comment provided by engineer. */
+"About Settings" = "Über Einstellungen";
+
+/* No comment provided by engineer. */
+"Quit Settings" = "Einstellungen beenden";
+
+/* No comment provided by engineer. */
+"Copy" = "Kopieren";
+
+/* No comment provided by engineer. */
+"Paste" = "Einsetzen";
+
+/* No comment provided by engineer. */
+"Back" = "Zurück";
+
+/* No comment provided by engineer. */
+"Show All" = "Alle einblenden";
+
+/* No comment provided by engineer. */
+"Search" = "Suchen";
+
+/* No comment provided by engineer. */
+"Minimize" = "Im Dock ablegen";
+
+/* No comment provided by engineer. */
+"Zoom" = "Zoomen";
+
+/* No comment provided by engineer. */
+"Settings Help" = "Einstellungen-Hilfe";
+
+/* No comment provided by engineer. */
+"Settings" = "Einstellungen";
+
+/* No comment provided by engineer. */
+"%1$d-core %2$s" = "%1$d-Core %2$s";
+
+/* No comment provided by engineer. */
+"Unknown" = "Unbekannt";
+
+/* No comment provided by engineer. */
+"%llu GB" = "%llu GB";
+
+/* No comment provided by engineer. */
+"Display controller" = "Display-Controller";
+
+/* No comment provided by engineer. */
+"Unknown" = "Unbekannt";
+
+/* No comment provided by engineer. */
+"PureDarwin · %1$s · %2$@" = "PureDarwin · %1$s · %2$@";
+
+/* No comment provided by engineer. */
+"in use" = "aktiv";
+
+/* No comment provided by engineer. */
+"not matched" = "nicht zugeordnet";
+
+/* No comment provided by engineer. */
+"in use" = "aktiv";
+
+/* No comment provided by engineer. */
+"%1$s · %2$@" = "%1$s · %2$@";
+
+/* No comment provided by engineer. */
+"no link" = "keine Verbindung";
+
+/* No comment provided by engineer. */
+"Audio device" = "Audiogerät";
+
+/* No comment provided by engineer. */
+"No EFI partition was found." = "Es wurde keine EFI-Partition gefunden.";
+
+/* No comment provided by engineer. */
+"Could not mount the EFI partition (%@)." = "Die EFI-Partition konnte nicht aktiviert werden (%@).";
+
+/* No comment provided by engineer. */
+"The EFI partition is mounted read-only." = "Die EFI-Partition ist schreibgeschützt aktiviert.";
+
+/* No comment provided by engineer. */
+"You" = "Du";
+
+/* No comment provided by engineer. */
+"Appearance" = "Erscheinungsbild";
+
+/* No comment provided by engineer. */
+
+/* No comment provided by engineer. */
+"Account" = "Account";
+
+/* No comment provided by engineer. */
+"Name and picture" = "Name und Bild";
+
+/* No comment provided by engineer. */
+"System" = "System";
+
+/* No comment provided by engineer. */
+"Startup & Boot" = "Start";
+
+/* No comment provided by engineer. */
+"Boot args and disk" = "Startargumente und Volume";
+
+/* No comment provided by engineer. */
+"Services" = "Dienste";
+
+/* No comment provided by engineer. */
+"launchd daemons" = "launchd-Daemons";
+
+/* No comment provided by engineer. */
+"Kernel Extensions" = "Kernel-Erweiterungen";
+
+/* No comment provided by engineer. */
+"Kernel collection" = "Kernel-Collection";
+
+/* No comment provided by engineer. */
+"Session" = "Sitzung";
+
+/* No comment provided by engineer. */
+"Compositor and windows" = "Compositor und Fenster";
+
+/* No comment provided by engineer. */
+"Hardware" = "Hardware";
+
+/* No comment provided by engineer. */
+"Displays" = "Displays";
+
+/* No comment provided by engineer. */
+"Resolution" = "Auflösung";
+
+/* No comment provided by engineer. */
+"Network" = "Netzwerk";
+
+/* No comment provided by engineer. */
+"Wireless and Ethernet" = "WLAN und Ethernet";
+
+/* No comment provided by engineer. */
+"Sound" = "Ton";
+
+/* No comment provided by engineer. */
+"Output devices" = "Ausgabegeräte";
+
+/* No comment provided by engineer. */
+"Power" = "Energie";
+
+/* No comment provided by engineer. */
+"Battery and sleep" = "Batterie und Ruhezustand";
+
+/* No comment provided by engineer. */
+"Mouse & Keyboard" = "Maus & Tastatur";
+
+/* No comment provided by engineer. */
+"Pointer and keys" = "Zeiger und Tasten";
+
+/* No comment provided by engineer. */
+"Region" = "Region";
+
+/* No comment provided by engineer. */
+"Date & Time" = "Datum & Uhrzeit";
+
+/* No comment provided by engineer. */
+"Clock and time zone" = "Uhr und Zeitzone";
+
+/* No comment provided by engineer. */
+"About" = "Info";
+
+/* No comment provided by engineer. */
+"Darwin and xnu" = "Darwin und xnu";
+
+/* No comment provided by engineer. */
+
+/* No comment provided by engineer. */
+"%1$@ · %2$@ · %3$@ · build %4$@" = "%1$@ · %2$@ · %3$@ · Build %4$@";
+
+/* No comment provided by engineer. */
+"No settings match “%@”." = "Keine Einstellungen für „%@“.";
+
+/* No comment provided by engineer. */
+"Theme" = "Design";
+
+/* No comment provided by engineer. */
+"Light" = "Hell";
+
+/* No comment provided by engineer. */
+"Dark" = "Dunkel";
+
+/* No comment provided by engineer. */
+"Auto" = "Automatisch";
+
+/* No comment provided by engineer. */
+"Mode" = "Modus";
+
+/* No comment provided by engineer. */
+"Accent" = "Akzentfarbe";
+
+/* No comment provided by engineer. */
+"Wallpaper" = "Hintergrundbild";
+
+/* No comment provided by engineer. */
+"Sunset" = "Sonnenuntergang";
+
+/* No comment provided by engineer. */
+"Lagoon" = "Lagune";
+
+/* No comment provided by engineer. */
+"Dusk" = "Dämmerung";
+
+/* No comment provided by engineer. */
+"Graphite" = "Graphit";
+
+/* No comment provided by engineer. */
+"Dock" = "Dock";
+
+/* No comment provided by engineer. */
+"Size" = "Größe";
+
+/* No comment provided by engineer. */
+"Magnified size" = "Vergrößerte Größe";
+"Icons that grow on each side" = "Symbole, die auf jeder Seite mitwachsen";
+"Magnify on hover" = "Vergrößern beim Darüberfahren";
+
+/* No comment provided by engineer. */
+"Dark mode is saved, apps draw it once AppKit has a dark appearance." = "Der dunkle Modus ist gesichert, Apps zeigen ihn, sobald AppKit ein dunkles Erscheinungsbild hat.";
+
+/* No comment provided by engineer. */
+"Full name" = "Vollständiger Name";
+
+/* No comment provided by engineer. */
+"Account name" = "Accountname";
+
+/* No comment provided by engineer. */
+"Account" = "Account";
+
+/* No comment provided by engineer. */
+"Administrator, uid 0" = "Administrator, uid 0";
+
+/* No comment provided by engineer. */
+"Standard, uid %@" = "Standard, uid %@";
+
+/* No comment provided by engineer. */
+"Home" = "Benutzerordner";
+
+/* No comment provided by engineer. */
+"Shell" = "Shell";
+
+/* No comment provided by engineer. */
+"Arguments passed to xnu at the next start, kept in boot-args.txt on the EFI partition." = "Argumente für xnu beim nächsten Start, gespeichert in boot-args.txt auf der EFI-Partition.";
+
+/* No comment provided by engineer. */
+"Boot arguments" = "Startargumente";
+
+/* No comment provided by engineer. */
+"(none)" = "(keine)";
+
+/* No comment provided by engineer. */
+"Save" = "Sichern";
+
+/* No comment provided by engineer. */
+"Not saved yet." = "Noch nicht gesichert.";
+
+/* No comment provided by engineer. */
+"Matches the running system." = "Entspricht dem laufenden System.";
+
+/* No comment provided by engineer. */
+"Saved, used at the next start." = "Gesichert, wird beim nächsten Start verwendet.";
+
+/* No comment provided by engineer. */
+"Startup" = "Start";
+
+/* No comment provided by engineer. */
+"Startup disk" = "Startvolume";
+
+/* No comment provided by engineer. */
+"Firmware" = "Firmware";
+
+/* No comment provided by engineer. */
+"UEFI, legacy BIOS supported" = "UEFI, Legacy-BIOS unterstützt";
+
+/* No comment provided by engineer. */
+"Daemons launchd starts at boot. Changes apply after a restart." = "Daemons, die launchd beim Start ausführt. Änderungen gelten nach einem Neustart.";
+
+/* No comment provided by engineer. */
+"No launch daemons found" = "Keine Launch-Daemons gefunden";
+
+/* No comment provided by engineer. */
+"Extensions on this system, and whether a driver of theirs is running." = "Erweiterungen auf diesem System und ob einer ihrer Treiber läuft.";
+
+/* No comment provided by engineer. */
+"Name" = "Name";
+
+/* No comment provided by engineer. */
+"Family" = "Familie";
+
+/* No comment provided by engineer. */
+"State" = "Status";
+
+/* No comment provided by engineer. */
+"not running" = "nicht aktiv";
+
+/* No comment provided by engineer. */
+"Compositor" = "Compositor";
+
+/* No comment provided by engineer. */
+"neuswc with pdwm, %@" = "neuswc mit pdwm, %@";
+
+/* No comment provided by engineer. */
+"Window server" = "Fensterserver";
+
+/* No comment provided by engineer. */
+"AppKit over WindowServer" = "AppKit über WindowServer";
+
+/* No comment provided by engineer. */
+"%1$.0f × %2$.0f" = "%1$.0f × %2$.0f";
+
+/* No comment provided by engineer. */
+"%@ Hz" = "%@ Hz";
+
+/* No comment provided by engineer. */
+"The compositor did not accept that resolution." = "Der Compositor hat diese Auflösung nicht akzeptiert.";
+
+/* No comment provided by engineer. */
+"Display" = "Monitor";
+
+/* No comment provided by engineer. */
+"Resolution" = "Auflösung";
+
+/* No comment provided by engineer. */
+"%zu × %zu" = "%zu × %zu";
+
+/* No comment provided by engineer. */
+"%1$.0f × %2$.0f" = "%1$.0f × %2$.0f";
+
+/* No comment provided by engineer. */
+"Larger Text" = "Größerer Text";
+
+/* No comment provided by engineer. */
+"More Space" = "Mehr Platz";
+
+/* No comment provided by engineer. */
+"Display" = "Monitor";
+
+/* No comment provided by engineer. */
+"Resolution" = "Auflösung";
+
+/* No comment provided by engineer. */
+"Refresh rate" = "Bildwiederholrate";
+
+/* No comment provided by engineer. */
+"No wireless hardware" = "Keine WLAN-Hardware";
+
+/* No comment provided by engineer. */
+"Off" = "Aus";
+
+/* No comment provided by engineer. */
+"Connected to %@" = "Verbunden mit „%@“";
+
+/* No comment provided by engineer. */
+"Joining %@…" = "Verbinden mit „%@“ …";
+
+/* No comment provided by engineer. */
+"Not connected" = "Nicht verbunden";
+
+/* No comment provided by engineer. */
+"Connected · %@ Personal" = "Verbunden · %@ Personal";
+
+/* No comment provided by engineer. */
+"Connected" = "Verbunden";
+
+/* No comment provided by engineer. */
+"Hide Details" = "Details ausblenden";
+
+/* No comment provided by engineer. */
+"Details…" = "Details …";
+
+/* No comment provided by engineer. */
+"Disconnect" = "Trennen";
+
+/* No comment provided by engineer. */
+"IP address" = "IP-Adresse";
+
+/* No comment provided by engineer. */
+"Waiting for DHCP" = "Warten auf DHCP";
+
+/* No comment provided by engineer. */
+"Security" = "Sicherheit";
+
+/* No comment provided by engineer. */
+" Personal" = " Personal";
+
+/* No comment provided by engineer. */
+"None" = "Ohne";
+
+/* No comment provided by engineer. */
+"Channel" = "Kanal";
+
+/* No comment provided by engineer. */
+"%1$u (%2$@ GHz)" = "%1$u (%2$@ GHz)";
+
+/* No comment provided by engineer. */
+"Signal" = "Signal";
+
+/* No comment provided by engineer. */
+"%d dBm" = "%d dBm";
+
+/* No comment provided by engineer. */
+"Wireless address" = "WLAN-Adresse";
+
+/* No comment provided by engineer. */
+"Interface" = "Schnittstelle";
+
+/* No comment provided by engineer. */
+"Forget" = "Ignorieren";
+
+/* No comment provided by engineer. */
+"Join" = "Verbinden";
+
+/* No comment provided by engineer. */
+"In range" = "In Reichweite";
+
+/* No comment provided by engineer. */
+"Not in range" = "Nicht in Reichweite";
+
+/* No comment provided by engineer. */
+"Known Networks" = "Bekannte Netzwerke";
+
+/* No comment provided by engineer. */
+"Join" = "Verbinden";
+
+/* No comment provided by engineer. */
+"Looking for networks…" = "Netzwerke werden gesucht …";
+
+/* No comment provided by engineer. */
+"No other networks in range" = "Keine anderen Netzwerke in Reichweite";
+
+/* No comment provided by engineer. */
+"Other Network…" = "Anderes Netzwerk …";
+
+/* No comment provided by engineer. */
+"Other Network…" = "Anderes Netzwerk …";
+
+/* No comment provided by engineer. */
+"Other Networks" = "Andere Netzwerke";
+
+/* No comment provided by engineer. */
+"Ethernet" = "Ethernet";
+
+/* No comment provided by engineer. */
+"No cable connected" = "Kein Kabel angeschlossen";
+
+/* No comment provided by engineer. */
+"Ethernet" = "Ethernet";
+
+/* No comment provided by engineer. */
+"Output" = "Ausgabe";
+
+/* No comment provided by engineer. */
+"No audio device" = "Kein Audiogerät";
+
+/* No comment provided by engineer. */
+"Battery" = "Batterie";
+
+/* No comment provided by engineer. */
+", charging" = ", wird geladen";
+
+/* No comment provided by engineer. */
+"None, on AC power" = "Keine, am Netzteil";
+
+/* No comment provided by engineer. */
+"Sleep after" = "Ruhezustand nach";
+
+/* No comment provided by engineer. */
+"Never" = "Nie";
+"Lock the screen after" = "Bildschirm sperren nach";
+"Sleep on power adapter after" = "Ruhezustand am Netzteil nach";
+"Sleep on battery after" = "Ruhezustand im Batteriebetrieb nach";
+"1 minute" = "1 Minute";
+"%d minutes" = "%d Minuten";
+"1 hour" = "1 Stunde";
+"%d hours" = "%d Stunden";
+
+/* No comment provided by engineer. */
+"Keyboard layout" = "Tastaturbelegung";
+
+/* No comment provided by engineer. */
+"Pointer speed" = "Zeigergeschwindigkeit";
+
+/* No comment provided by engineer. */
+"U.S." = "US";
+
+/* No comment provided by engineer. */
+"German" = "Deutsch";
+
+/* No comment provided by engineer. */
+"French" = "Französisch";
+
+/* No comment provided by engineer. */
+"ISO 8601" = "ISO 8601";
+
+/* No comment provided by engineer. */
+"Dates as 2026-10-10, times as 14:05" = "Datum als 2026-10-10, Uhrzeit als 14:05";
+
+/* No comment provided by engineer. */
+"24-hour clock" = "24-Stunden-Uhr";
+
+/* No comment provided by engineer. */
+"Date in the menu bar" = "Datum in der Menüleiste";
+
+/* No comment provided by engineer. */
+"Time zone" = "Zeitzone";
+
+/* No comment provided by engineer. */
+"Now" = "Jetzt";
+
+/* No comment provided by engineer. */
+"Version" = "Version";
+
+/* No comment provided by engineer. */
+
+/* No comment provided by engineer. */
+"Kernel" = "Kernel";
+
+/* No comment provided by engineer. */
+"Processor" = "Prozessor";
+
+/* No comment provided by engineer. */
+"Memory" = "Speicher";
+
+/* No comment provided by engineer. */
+"Graphics" = "Grafik";
+
+/* No comment provided by engineer. */
+"System Report…" = "Systembericht …";
+"Licences…" = "Lizenzen …";
+
+/* No comment provided by engineer. */
+"Search settings" = "Einstellungen durchsuchen";
+
+/* No comment provided by engineer. */
+"connected" = "verbunden";
+
+/* No comment provided by engineer. */
+"Menu bar" = "Menüleiste";
+
+/* No comment provided by engineer. */
+"MenuBar, %@" = "MenuBar, %@";
+
+/* No comment provided by engineer. */
+"Dock, %@" = "Dock, %@";
+
+
+/* No comment provided by engineer. */
+"Automatic" = "Automatisch";
+
+/* No comment provided by engineer. */
+"Software (llvmpipe)" = "Software (llvmpipe)";
+
+/* No comment provided by engineer. */
+"Virtio GPU (virgl)" = "Virtio-GPU (virgl)";
+
+/* No comment provided by engineer. */
+"Render with" = "Rendern mit";
+
+/* No comment provided by engineer. */
+"Saved. It applies when the session restarts." = "Gespeichert. Gilt nach dem Neustart der Sitzung.";
+
+/* No comment provided by engineer. */
+"Could not write /Library/Preferences." = "/Library/Preferences konnte nicht geschrieben werden.";
+
+/* No comment provided by engineer. */
+"Restart Session" = "Sitzung neu starten";
+
+/* No comment provided by engineer. */
+"Changes apply at the next session start. Open windows close." = "Änderungen gelten ab dem nächsten Sitzungsstart. Offene Fenster werden geschlossen.";
+
+/* No comment provided by engineer. */
+"The compositor is not running." = "Der Compositor läuft nicht.";
+"Users & Groups" = "Benutzer & Gruppen";
+
+/* No comment provided by engineer. */
+"Accounts and passwords" = "Accounts und Passwörter";
+
+/* No comment provided by engineer. */
+"Cancel" = "Abbrechen";
+
+/* No comment provided by engineer. */
+"Working…" = "Einen Moment…";
+
+/* No comment provided by engineer. */
+"Settings wants to make changes." = "Einstellungen möchte Änderungen vornehmen.";
+
+/* No comment provided by engineer. */
+"Enter an administrator's name and password to allow this." = "Gib Name und Passwort eines Administrators ein, um dies zu erlauben.";
+
+/* No comment provided by engineer. */
+"User Name:" = "Benutzername:";
+
+/* No comment provided by engineer. */
+"Password:" = "Passwort:";
+
+/* No comment provided by engineer. */
+"Unlock" = "Entsperren";
+
+/* No comment provided by engineer. */
+"Old password:" = "Altes Passwort:";
+
+/* No comment provided by engineer. */
+"New password:" = "Neues Passwort:";
+
+/* No comment provided by engineer. */
+"Verify:" = "Bestätigen:";
+
+/* No comment provided by engineer. */
+"Change your password." = "Ändere dein Passwort.";
+
+/* No comment provided by engineer. */
+"Reset the password for “%@”." = "Passwort für „%@“ zurücksetzen.";
+
+/* No comment provided by engineer. */
+"You need your old password to set a new one." = "Für ein neues Passwort brauchst du dein altes.";
+
+/* No comment provided by engineer. */
+"Files the user locked with the old password stay locked." = "Dateien, die mit dem alten Passwort geschützt wurden, bleiben geschützt.";
+
+/* No comment provided by engineer. */
+"Change Password" = "Passwort ändern";
+
+/* No comment provided by engineer. */
+"The new passwords don't match." = "Die neuen Passwörter stimmen nicht überein.";
+
+/* No comment provided by engineer. */
+"Choose a picture for “%@”." = "Wähle ein Bild für „%@“.";
+
+/* No comment provided by engineer. */
+"It shows on the login screen. Pictures in your Pictures and Desktop folders are listed after the system's own." = "Es erscheint beim Anmelden. Bilder aus deinen Ordnern Bilder und Schreibtisch folgen nach denen des Systems.";
+
+/* No comment provided by engineer. */
+"Choose" = "Auswählen";
+
+/* No comment provided by engineer. */
+"Click a picture first." = "Klicke zuerst auf ein Bild.";
+
+/* No comment provided by engineer. */
+"That picture can't be read." = "Dieses Bild kann nicht gelesen werden.";
+
+/* No comment provided by engineer. */
+"Delete the account “%@”?" = "Account „%@“ löschen?";
+
+/* No comment provided by engineer. */
+"The user can no longer log in. Their home folder can stay in /Users for later." = "Der Benutzer kann sich nicht mehr anmelden. Sein Benutzerordner kann in /Users bleiben.";
+
+/* No comment provided by engineer. */
+"Keep the home folder" = "Benutzerordner behalten";
+
+/* No comment provided by engineer. */
+"Delete the home folder" = "Benutzerordner löschen";
+
+/* No comment provided by engineer. */
+"Delete User" = "Benutzer löschen";
+
+/* No comment provided by engineer. */
+"Add a new user." = "Neuen Benutzer hinzufügen.";
+
+/* No comment provided by engineer. */
+"The account name is the name of the home folder. It is made from the full name when left empty." = "Der Accountname ist der Name des Benutzerordners. Bleibt er leer, wird er aus dem vollständigen Namen gebildet.";
+
+/* No comment provided by engineer. */
+"Full name:" = "Vollständiger Name:";
+
+/* No comment provided by engineer. */
+"Account name:" = "Accountname:";
+
+/* No comment provided by engineer. */
+"Allow this user to administer this computer" = "Diesem Benutzer erlauben, diesen Computer zu verwalten";
+
+/* No comment provided by engineer. */
+"Create User" = "Benutzer erstellen";
+
+/* No comment provided by engineer. */
+"Enter a full name." = "Gib einen vollständigen Namen ein.";
+
+/* No comment provided by engineer. */
+"The passwords don't match." = "Die Passwörter stimmen nicht überein.";
+
+/* No comment provided by engineer. */
+"Administrator" = "Administrator";
+
+/* No comment provided by engineer. */
+"Standard" = "Standard";
+
+/* No comment provided by engineer. */
+"Lock" = "Sperren";
+
+/* No comment provided by engineer. */
+"Unlock…" = "Entsperren…";
+
+/* No comment provided by engineer. */
+"Unlocked by %@." = "Entsperrt von %@.";
+
+/* No comment provided by engineer. */
+"Unlock to add, delete or change other users." = "Entsperre, um andere Benutzer hinzuzufügen, zu löschen oder zu ändern.";
+
+/* No comment provided by engineer. */
+"Current User" = "Aktueller Benutzer";
+
+/* No comment provided by engineer. */
+"Picture…" = "Bild…";
+
+/* No comment provided by engineer. */
+"Change Password…" = "Passwort ändern…";
+
+/* No comment provided by engineer. */
+"Make Standard" = "Zu Standard machen";
+
+/* No comment provided by engineer. */
+"Make Admin" = "Zum Admin machen";
+
+/* No comment provided by engineer. */
+"Reset Password…" = "Passwort zurücksetzen…";
+
+/* No comment provided by engineer. */
+"Delete…" = "Löschen…";
+
+/* No comment provided by engineer. */
+"No other users" = "Keine weiteren Benutzer";
+
+/* No comment provided by engineer. */
+"Add User…" = "Benutzer hinzufügen…";
+
+/* No comment provided by engineer. */
+"Other Users" = "Weitere Benutzer";
+
+/* No comment provided by engineer. */
+"Users" = "Benutzer";
+
+/* No comment provided by engineer. */
+"no members" = "keine Mitglieder";
+
+/* No comment provided by engineer. */
+"Groups" = "Gruppen";
+
+/* No comment provided by engineer. */
+"Administrators are the members of admin. Other groups are kept with dsuser group." = "Administratoren sind die Mitglieder von admin. Andere Gruppen verwaltet dsuser group.";
+
+/* No comment provided by engineer. */
+"The account service is not running." = "Der Account-Dienst läuft nicht.";
+
+/* No comment provided by engineer. */
+"The account service refused." = "Der Account-Dienst hat abgelehnt.";
+
+/* No comment provided by engineer. */
+"The administrator name or password is incorrect." = "Name oder Passwort des Administrators ist falsch.";
+
+/* No comment provided by engineer. */
+"The request is missing a value." = "In der Anfrage fehlt ein Wert.";
+
+/* No comment provided by engineer. */
+"The new password is too short." = "Das neue Passwort ist zu kurz.";
+
+/* No comment provided by engineer. */
+"The old password is incorrect." = "Das alte Passwort ist falsch.";
+
+/* No comment provided by engineer. */
+"There is no such user." = "Diesen Benutzer gibt es nicht.";
+
+/* No comment provided by engineer. */
+"The password could not be saved." = "Das Passwort konnte nicht gesichert werden.";
+
+/* No comment provided by engineer. */
+"An account name uses letters, digits, '.', '_' and '-' only." = "Ein Accountname besteht nur aus Buchstaben, Ziffern, „.“, „_“ und „-“.";
+
+/* No comment provided by engineer. */
+"The password is too short." = "Das Passwort ist zu kurz.";
+
+/* No comment provided by engineer. */
+"A full name cannot hold ':' or line breaks." = "Ein vollständiger Name darf weder „:“ noch Zeilenumbrüche enthalten.";
+
+/* No comment provided by engineer. */
+"That account name is already taken." = "Dieser Accountname ist schon vergeben.";
+
+/* No comment provided by engineer. */
+"The account could not be created." = "Der Account konnte nicht erstellt werden.";
+
+/* No comment provided by engineer. */
+"You can't delete the account you are logged in with." = "Den Account, mit dem du angemeldet bist, kannst du nicht löschen.";
+
+/* No comment provided by engineer. */
+"The last administrator can't be deleted." = "Der letzte Administrator kann nicht gelöscht werden.";
+
+/* No comment provided by engineer. */
+"The account could not be deleted." = "Der Account konnte nicht gelöscht werden.";
+
+/* No comment provided by engineer. */
+"The admin group could not be changed." = "Die Gruppe admin konnte nicht geändert werden.";
+
+/* No comment provided by engineer. */
+"At least one administrator has to stay." = "Mindestens ein Administrator muss bleiben.";
+
+/* No comment provided by engineer. */
+"That is not one of the system's pictures." = "Das ist keines der Bilder des Systems.";
+
+/* No comment provided by engineer. */
+"The picture could not be saved." = "Das Bild konnte nicht gesichert werden.";
+
+/* No comment provided by engineer. */
+"Pictures can be PNG, JPEG or TIFF files." = "Bilder können PNG-, JPEG- oder TIFF-Dateien sein.";
+
+/* No comment provided by engineer. */
+"The request names no operation." = "Die Anfrage nennt keinen Vorgang.";
+
+/* No comment provided by engineer. */
+"The account service doesn't know that operation." = "Diesen Vorgang kennt der Account-Dienst nicht.";
+
+/* Displays, font smoothing */
+"Text" = "Text";
+
+/* Displays, font smoothing */
+"Font smoothing" = "Schriftglättung";
+
+/* Displays, font smoothing */
+"Grayscale antialiasing" = "Graustufen-Kantenglättung";
+
+/* Displays, font smoothing */
+"RGB subpixel antialiasing" = "RGB-Subpixel-Kantenglättung";
+
+/* Displays, font smoothing */
+"BGR subpixel antialiasing" = "BGR-Subpixel-Kantenglättung";
+
+/* Displays, font smoothing */
+"Applies to apps opened from now on." = "Gilt für Apps, die ab jetzt geöffnet werden.";
+
+/* Desktop & Wallpaper */
+"Theme and dock" = "Design und Dock";
+"Desktop & Wallpaper" = "Schreibtisch & Hintergrundbild";
+"Picture, layout and colour" = "Bild, Anordnung und Farbe";
+"Fill Screen" = "Bildschirm fuellen";
+"Fit to Screen" = "An Bildschirm anpassen";
+"Stretch to Fill Screen" = "Auf Bildschirmgroesse dehnen";
+"Centre" = "Zentriert";
+"Tile" = "Kacheln";
+"Colour Only" = "Nur Farbe";
+"Choose..." = "Auswaehlen...";
+"Any picture file" = "Eine beliebige Bilddatei";
+"Layout" = "Anordnung";
+"Picture" = "Bild";
+"Colour" = "Farbe";
+"%@ is not a picture Settings can read." = "%@ ist kein Bild, das Einstellungen lesen kann.";
+"The colour shows around a fitted or centred picture, and alone with Colour Only." = "Die Farbe erscheint um ein angepasstes oder zentriertes Bild und allein bei Nur Farbe.";
+"Wireless" = "WLAN";
+"Accessibility" = "Bedienungshilfen";
+"Increase contrast" = "Kontrast erhöhen";
+"Controls have outlines and faint text is stronger" = "Bedienelemente haben Umrisse und blasser Text ist kräftiger";
+"Reduce transparency" = "Transparenz reduzieren";
+"Menus, the menu bar and the Dock are solid" = "Menüs, Menüleiste und Dock sind deckend";
+"Reduce motion" = "Bewegung reduzieren";
+"Things change in place instead of moving" = "Dinge ändern sich an Ort und Stelle, statt sich zu bewegen";
+"Differentiate without colour" = "Ohne Farbe unterscheiden";
+"Apps that support it add shapes to colours" = "Apps, die es unterstützen, ergänzen Farben durch Formen";
+"Zoom with the keyboard" = "Mit der Tastatur zoomen";
+"Option-Command-8 turns zoom on and off, Option-Command with = and - changes it" = "Option-Befehl-8 schaltet den Zoom um, Option-Befehl mit + und - ändert ihn";
+"A key counts once it is held for a moment" = "Eine Taste zählt erst, wenn sie kurz gehalten wird";
+"Contrast, zoom and typing" = "Kontrast, Zoom, Tippen";
+"Key repeat" = "Tastenwiederholung";
+"Keyboard" = "Tastatur";
+"Keyboard navigation" = "Tastaturnavigation";
+"Pause before a key repeats" = "Pause vor der Wiederholung";
+"Pointer" = "Zeiger";
+"Pointer size" = "Zeigergröße";
+"Press Shift, Control, Option or Command first and the other key after it, twice keeps it down" = "Umschalt, Control, Option oder Befehl zuerst drücken, dann die andere Taste, zweimal hält sie fest";
+"Slow keys" = "Tastenverzögerung";
+"Sticky keys" = "Einfingerbedienung";
+"Tab moves between controls, Control-F2 goes to the menu bar and Control-F3 to the Dock" = "Tab wechselt zwischen Bedienelementen, Control-F2 führt zur Menüleiste und Control-F3 zum Dock";
+"Time to hold a key" = "Haltezeit einer Taste";
+
+/* Linux: accounts through AccountsService and polkit */
+"The user can no longer log in. Their home folder can stay in /home for later." = "Der Benutzer kann sich nicht mehr anmelden. Sein Benutzerordner kann in /home bleiben.";
+"Unlocked. It locks by itself after a few minutes, then you are asked again." = "Entsperrt. Nach einigen Minuten wird wieder gesperrt und erneut gefragt.";
+"Administrators are the members of wheel. The other groups are kept with groupadd and usermod." = "Administratoren sind die Mitglieder von wheel. Andere Gruppen verwalten groupadd und usermod.";
+"An administrator did not allow this." = "Ein Administrator hat dies nicht erlaubt.";
+"Nothing here can ask for an administrator's password." = "Hier kann nichts nach dem Passwort eines Administrators fragen.";
+"The accounts service (AccountsService) is not installed or does not run." = "Der Kontendienst (AccountsService) ist nicht installiert oder läuft nicht.";
+"The authorization service (polkit) does not answer." = "Der Berechtigungsdienst (polkit) antwortet nicht.";
+"The system bus can't be reached." = "Der Systembus ist nicht erreichbar.";
+"An account name starts with a small letter and uses small letters, digits, '.', '_' and '-' only." = "Ein Accountname beginnt mit einem Kleinbuchstaben und besteht nur aus Kleinbuchstaben, Ziffern, „.“, „_“ und „-“.";
+"Notifications" = "Mitteilungen";
+"Programs and Do Not Disturb" = "Programme und Nicht stören";
+"Do Not Disturb" = "Nicht stören";
+"Notifications wait in Notification Center, only urgent ones are shown" = "Mitteilungen warten in der Mitteilungszentrale, nur dringende werden gezeigt";
+"Turn on by itself" = "Automatisch einschalten";
+"Every day at the same time" = "Jeden Tag zur selben Zeit";
+"From" = "Von";
+"To" = "Bis";
+"Notification Center only" = "Nur Mitteilungszentrale";
+"Banners" = "Banner";
+"Alerts" = "Hinweise";
+"Allow notifications" = "Mitteilungen erlauben";
+"Show as" = "Anzeigen als";
+"Play sounds" = "Töne abspielen";
+"Keep in Notification Center" = "In der Mitteilungszentrale behalten";
+"Show during Do Not Disturb" = "Während Nicht stören zeigen";
+"Programs" = "Programme";
+"A program appears here once it has sent a notification." = "Ein Programm erscheint hier, sobald es eine Mitteilung gesendet hat.";
+
+/* Displays */
+"Built-in Display" = "Eingebauter Bildschirm";
+
+/* Displays */
+"The displays could not be set back." = "Die Bildschirme konnten nicht zurückgesetzt werden.";
+
+/* Displays */
+"The displays cannot be set up like that. Nothing was changed." = "So lassen sich die Bildschirme nicht einrichten. Es wurde nichts geändert.";
+
+/* Displays */
+"%@: off" = "%@: aus";
+
+/* Displays */
+"Which is which?" = "Welcher ist welcher?";
+
+/* Displays */
+"Drag the displays to where they stand" = "Bildschirme dorthin ziehen, wo sie stehen";
+
+/* Displays */
+"Usual" = "Üblich";
+
+/* Displays */
+"Main display" = "Hauptbildschirm";
+
+/* Displays */
+"Extended display" = "Erweiterter Bildschirm";
+
+/* Displays */
+"Same as %@" = "Wie %@";
+
+/* Displays */
+"Use as" = "Verwenden als";
+
+/* Displays */
+"Exact size: %.0f%%" = "Genaue Größe: %.0f %%";
+
+/* Displays */
+"Position: %.0f, %.0f" = "Position: %.0f, %.0f";
+
+/* Displays */
+"Keep the displays like this? Going back in %d s" = "Bildschirme so lassen? Zurück in %d s";
+
+/* Displays */
+"Go back" = "Zurück";
+
+/* Displays */
+"%1$.1f inches, %2$@" = "%1$.1f Zoll, %2$@";
+
+/* Displays */
+"90° to the left" = "90° nach links";
+
+/* Displays */
+"Upside down" = "Auf dem Kopf";
+
+/* Displays */
+"90° to the right" = "90° nach rechts";
+
+/* Displays */
+"Rotation" = "Drehung";
+
+/* Displays */
+"Advanced" = "Erweitert";
+
+/* Displays */
+"Resolution, any size and exact positions" = "Auflösung, jede Größe und genaue Positionen";
+
+/* Displays */
+"This setup comes back whenever these displays are connected." = "Diese Einrichtung kommt wieder, sobald diese Bildschirme angeschlossen sind.";
+
+/* Settings */
+"Forward" = "Vorwärts";
+
+/* Settings */
+"No Results" = "Keine Ergebnisse";
+
+/* Settings */
+"Mouse & Touchpad" = "Maus & Touchpad";
+
+/* Settings */
+"Name servers" = "Nameserver";
+
+/* Settings */
+"Computer" = "Computer";
+
+/* Settings */
+"Snap windows to screen edges" = "Fenster an Bildschirmkanten einrasten";
+"Drag a window to a side, a corner or the top" = "Ein Fenster an eine Seite, eine Ecke oder nach oben ziehen";
+"Rounded window corners" = "Runde Fensterecken";
+
+"Control Center" = "Kontrollzentrum";
+"Compact controls" = "Kompakte Steuerelemente";
+"Dark Mode" = "Dunkelmodus";
+"Show in Control Center" = "Im Kontrollzentrum anzeigen";
+"Connectivity" = "Verbindungen";
+"Display and keyboard brightness" = "Bildschirm- und Tastaturhelligkeit";
+"Now Playing" = "Jetzt läuft";
+"Glass opacity" = "Glasdeckkraft";
+"Menu Bar" = "Menüleiste";
+"Restore Defaults" = "Standardwerte wiederherstellen";
+"Glass" = "Glas";
+"Background blur" = "Hintergrundunschärfe";
+"Favorites" = "Favoriten";
+"Pictures" = "Bilder";
+"Documents" = "Dokumente";
+"Desktop" = "Schreibtisch";
+"Downloads" = "Downloads";
+"Locations" = "Orte";
+"No pictures here" = "Keine Bilder hier";
+"Choose Wallpaper" = "Hintergrundbild wählen";
+"The folder “%@” can’t be opened." = "Der Ordner „%@“ kann nicht geöffnet werden.";
+"Search in:" = "Suchen in:";
+"Searching…" = "Suchen …";
+"Find" = "Suchen";
+"Show in Enclosing Folder" = "Im übergeordneten Ordner zeigen";
+"%@, searching…" = "%@, Suche läuft …";
+"The first %@, type more to narrow it down" = "Die ersten %@, zum Eingrenzen weitertippen";
+"%lu item" = "%lu Objekt";
+"%lu items" = "%lu Objekte";
+"Trash" = "Papierkorb";
+
+"Login & Lock Screen Background" = "Hintergrund von Anmeldung und Sperrbildschirm";
+
+"Follows desktop wallpaper" = "Wie der Schreibtischhintergrund";
+
+"Choose Picture…" = "Bild auswählen …";
+
+"Use Desktop Wallpaper" = "Schreibtischhintergrund verwenden";
+
+"Picture unavailable" = "Bild nicht verfügbar";
+"Americas" = "Amerika";
+"United States and Canada" = "USA und Kanada";
+"Choose…" = "Auswählen …";
+"Set the time from the internet" = "Uhrzeit aus dem Internet";
+"The clock is right" = "Die Uhr geht richtig";
+"Waiting for the internet" = "Wartet auf das Internet";
+"Set the time zone from where I am" = "Zeitzone nach dem Standort";
+"Found by the address of the internet connection" = "Über die Adresse der Internetverbindung bestimmt";
+"Eastern Time (New York, Toronto)" = "Ostküstenzeit (New York, Toronto)";
+"Central Time (Chicago, Dallas, Winnipeg)" = "Zentralzeit (Chicago, Dallas, Winnipeg)";
+"Mountain Time (Denver, Calgary)" = "Gebirgszeit (Denver, Calgary)";
+"Pacific Time (Los Angeles, Vancouver)" = "Pazifikzeit (Los Angeles, Vancouver)";
+"Atlantic Time (Halifax)" = "Atlantikzeit (Halifax)";
+"Newfoundland (St. John's)" = "Neufundland (St. John's)";
+"Startup & Snapshots" = "Start & Schnappschüsse";
+"Delete the snapshot of %@?" = "Den Schnappschuss vom %@ löschen?";
+"It cannot be brought back. The system as it is now stays as it is." = "Er lässt sich nicht zurückholen. Das jetzige System bleibt, wie es ist.";
+"Go Back…" = "Zurückgehen …";
+"Go Back" = "Zurückgehen";
+"Go back to %@?" = "Zurück zum %@?";
+"Going back…" = "Der frühere Stand wird eingesetzt …";
+"Programs and system settings are as they were then, from the next restart on. Your files stay as they are, and the system of now is kept as a snapshot. Restart right afterwards." = "Ab dem nächsten Neustart sind Programme und Systemeinstellungen wie damals. Deine Dateien bleiben, wie sie sind, und das jetzige System bleibt als Schnappschuss erhalten. Starte gleich danach neu.";
+"The package argonix-boot is not installed." = "Das Paket argonix-boot ist nicht installiert.";
+"Startup picker" = "Startauswahl";
+"Turn On" = "Einschalten";
+"Choose what to start, and go back to earlier states" = "Auswählen, was startet, und zu früheren Ständen zurückgehen";
+"Setting up the startup picker…" = "Die Startauswahl wird eingerichtet …";
+"This is an earlier state" = "Das ist ein früherer Stand";
+"Stay With This One…" = "Dabei bleiben …";
+"Changes to the system are gone after a restart" = "Änderungen am System sind nach einem Neustart weg";
+"Stay with this state?" = "Bei diesem Stand bleiben?";
+"From the next restart on, Argonix starts with it. The newer system is kept as a snapshot." = "Ab dem nächsten Neustart startet Argonix damit. Das neuere System bleibt als Schnappschuss erhalten.";
+"Stay" = "Bleiben";
+"Snapshots" = "Schnappschüsse";
+"Make a Snapshot" = "Schnappschuss machen";
+"Keep the system as it is now" = "Das System behalten, wie es jetzt ist";
+"Made by hand" = "Von Hand gemacht";
+"Making a snapshot…" = "Ein Schnappschuss wird gemacht …";
+"One is made before every update too. To start from one, press the down arrow under Argonix in the startup picker." = "Auch vor jeder Aktualisierung entsteht einer. Um einen zu starten, drücke in der Startauswahl unter Argonix die Pfeiltaste nach unten.";
+"Delete" = "Löschen";
+"Open folders as" = "Ordner öffnen als";
+"Stack" = "Stapel";
+"Match the menu bar" = "Wie die Menüleiste";
+"Notifications are as clear as the menu bar" = "Mitteilungen sind so durchsichtig wie die Menüleiste";
+"Sound Effects" = "Toneffekte";
+"Alert sound" = "Warnton";
+"Alert volume" = "Warntonlautstärke";
+"Play sound on startup" = "Ton beim Starten abspielen";
+"Play user interface sound effects" = "Toneffekte der Benutzeroberfläche";
+"Trash, screenshots, sent mail, power adapter" = "Papierkorb, Bildschirmfotos, gesendete E-Mails, Netzteil";
+"Play feedback when volume is changed" = "Ton beim Ändern der Lautstärke";
+"Security" = "Sicherheit";
+"Firewall" = "Firewall";
+"Other computers cannot start connections to this one" = "Andere Computer können keine Verbindung zu diesem aufbauen";
+"Let the local network in" = "Lokales Netzwerk zulassen";
+"For sharing files and games with computers near you" = "Um Dateien und Spiele mit Computern in der Nähe zu teilen";
+"The package nftables is not installed." = "Das Paket nftables ist nicht installiert.";
+"Disk encryption" = "Festplattenverschlüsselung";
+"This disk" = "Diese Festplatte";
+"Encrypted" = "Verschlüsselt";
+"Not encrypted. The installer can do that" = "Nicht verschlüsselt. Das Installationsprogramm kann das";
+"Change Disk Password…" = "Festplattenpasswort ändern …";
+"Startup asks for it" = "Der Start fragt danach";
+"New Recovery Key…" = "Neuer Wiederherstellungsschlüssel …";
+"For when the password is forgotten" = "Falls das Passwort vergessen wurde";
+"Recovery key" = "Wiederherstellungsschlüssel";
+"Change the disk's password." = "Festplattenpasswort ändern.";
+"Startup asks for it. The password of your account stays as it is." = "Der Start fragt danach. Das Passwort deines Accounts bleibt, wie es ist.";
+"It needs at least 8 characters." = "Es braucht mindestens 8 Zeichen.";
+"Make a new recovery key." = "Neuen Wiederherstellungsschlüssel erstellen.";
+"It opens the disk when the password is forgotten. The key you have now stops working." = "Er öffnet die Festplatte, wenn das Passwort vergessen wurde. Der bisherige Schlüssel gilt dann nicht mehr.";
+"Disk password:" = "Festplattenpasswort:";
+"Make Key" = "Schlüssel erstellen";
+"This is the new recovery key. Write it down and keep it away from this computer. It is not shown again." = "Das ist der neue Wiederherstellungsschlüssel. Schreib ihn auf und bewahre ihn nicht beim Computer auf. Er wird nicht noch einmal gezeigt.";
+"I Wrote It Down" = "Ich habe ihn notiert";
+"That is neither the disk's password nor its recovery key." = "Das ist weder das Festplattenpasswort noch der Wiederherstellungsschlüssel.";
+"That is not the disk's password." = "Das ist nicht das Festplattenpasswort.";
+"Automatically hide and show the Dock" = "Dock automatisch ein- und ausblenden";
+"It comes back when the pointer is at the bottom edge. ⌥⌘D turns this on and off." = "Es erscheint wieder, wenn der Zeiger am unteren Rand ist. ⌥⌘D schaltet es auch um.";
+"Automatic graphics switching" = "Automatischer Wechsel der Grafikkarten";
+"The faster graphics wake up for games and rest otherwise" = "Die schnellere Grafik wacht für Spiele auf und ruht sonst";
+"The faster graphics draw everything, which uses more battery" = "Die schnellere Grafik zeichnet alles, das braucht mehr Akku";
+"Keep This Setting" = "Einstellung behalten";
+"Otherwise the next start goes back" = "Sonst nimmt der nächste Start sie zurück";
+"Restart the computer for this change." = "Starten Sie den Computer für diese Änderung neu.";
+"If the display stays dark, turn the computer off and on again: it goes back." = "Bleibt der Bildschirm dunkel: aus- und wieder einschalten, dann geht es zurück.";
+"Nobody logged in after the last change, so it was taken back." = "Nach der letzten Änderung hat sich niemand angemeldet, deshalb wurde sie zurückgenommen.";
+"A monitor on a port that belongs to the faster graphics shows nothing in this mode." = "Ein Monitor an einem Anschluss der schnelleren Grafik zeigt in dieser Einstellung nichts.";
+"Address" = "Adresse";
+"Always" = "Immer";
+"Answer quickly" = "Schnell antworten";
+"Ask, and it opens, finds, writes and sets things for you" = "Es öffnet, findet, schreibt und stellt ein, worum Sie bitten";
+"An API key from your account at %@. It is billed there by use. Leave it empty to forget the one that is kept." = "Ein API-Schlüssel aus Ihrem Konto bei %@. Abgerechnet wird dort nach Verbrauch. Leer lassen, um den gespeicherten zu vergessen.";
+"Asking the server…" = "Der Server wird gefragt …";
+"Change…" = "Ändern …";
+"Claude keeps what it was sent for 30 days, to look for misuse." = "Claude bewahrt Gesendetes 30 Tage auf, um Missbrauch zu erkennen.";
+"Download" = "Laden";
+"Downloading" = "Wird geladen";
+"Say “Hey Argonix”, or click its icon in the menu bar." = "Sag „Hey Argonix“ oder klicke auf das Symbol in der Menüleiste.";
+"Intelligence" = "Intelligenz";
+"It asks before it sends mail, changes or deletes something, runs a command, or shuts down." = "Es fragt, bevor es Mail sendet, etwas ändert oder löscht, einen Befehl ausführt oder ausschaltet.";
+"Its address, such as https://desktop.example.net/v1. Ollama, llama.cpp, LM Studio, vLLM and others work." = "Die Adresse, etwa https://desktop.example.net/v1. Ollama, llama.cpp, LM Studio, vLLM und andere funktionieren.";
+"Its voice" = "Stimme";
+"Kept, encrypted" = "Verschlüsselt gespeichert";
+"Key" = "Schlüssel";
+"Key for %@" = "Schlüssel für %@";
+"Key for your server" = "Schlüssel für Ihren Server";
+"Key, if it wants one" = "Schlüssel, falls nötig";
+"Leave it empty when it needs none." = "Leer lassen, wenn keiner nötig ist.";
+"Listen for “Hey Argonix”" = "Auf „Hey Argonix“ hören";
+"Talk back and forth" = "Im Gespräch bleiben";
+"It listens on after an answer, and stops when you talk over it" = "Es hört nach einer Antwort weiter zu und verstummt, wenn du dazwischenredest";
+"Model" = "Modell";
+"My own server" = "Mein eigener Server";
+"None yet" = "Noch keine";
+"Not while the screen is locked" = "Nicht bei gesperrtem Bildschirm";
+"Off, it thinks longer before it answers" = "Aus: es denkt länger nach, bevor es antwortet";
+"One moment…" = "Einen Moment …";
+"Read answers aloud" = "Antworten vorlesen";
+"Remove" = "Entfernen";
+"Speaking speed" = "Sprechtempo";
+"Stop" = "Stoppen";
+"The voice’s files" = "Die Dateien der Stimme";
+"Thinks with" = "Denkt mit";
+"Access" = "Zugang";
+"%@, with your plan" = "%@, mit Ihrem Abo";
+"API key" = "API-Schlüssel";
+"Not installed" = "Nicht installiert";
+"Signed in" = "Angemeldet";
+"Not signed in" = "Nicht angemeldet";
+"How to Install…" = "Installation …";
+"Check Again" = "Erneut prüfen";
+"Sign In…" = "Anmelden …";
+"Its usual one" = "Das übliche";
+"To speak with it, %d MB are needed once" = "Zum Sprechen werden einmalig %d MB gebraucht";
+"Try Again" = "Erneut versuchen";
+"Voice" = "Sprache";
+"Voice %d" = "Stimme %d";
+"Assistant" = "Assistent";
+"What it may do" = "Was es darf";
+"What it remembers" = "Was es sich merkt";
+"What you ask goes to %@, with the mail, files or events it needs to answer." = "Ihre Fragen gehen an %@, mit den Mails, Dateien oder Terminen, die zur Antwort nötig sind.";
+"What you ask goes to your own server, with the mail, files or events it needs to answer." = "Ihre Fragen gehen an Ihren eigenen Server, mit den Mails, Dateien oder Terminen, die zur Antwort nötig sind.";
+"What you say is turned into words on this computer, and how your voice sounds is kept only here. Only the words go to the AI. It understands English." = "Gesprochenes wird auf diesem Computer zu Text, und wie die Stimme klingt, bleibt nur hier. Nur der Text geht an die KI. Verstanden wird Englisch.";
+"A more human voice, and knowing yours: %d MB" = "Menschlichere Stimme, und sie kennt deine: %d MB";
+"Not quite. Say “Hey Argonix” again (%d of %d)" = "Nicht ganz. Noch einmal „Hey Argonix“ sagen (%d von %d)";
+"Say “Hey Argonix” (%d of %d)" = "„Hey Argonix“ sagen (%d von %d)";
+"Forget Voice" = "Vergessen";
+"It knows your voice" = "Deine Stimme ist bekannt";
+"Teach…" = "Beibringen …";
+"Let it learn how you say “Hey Argonix”" = "Lernen lassen, wie du „Hey Argonix“ sagst";
+"Only answer to my voice" = "Nur auf meine Stimme hören";
+"A convenience, not a lock" = "Eine Bequemlichkeit, kein Schloss";
+"Download the new voice files first." = "Zuerst die neuen Stimmdateien laden.";
+"The voice is not there yet." = "Die Stimme ist noch nicht da.";
+"When I speak" = "Wenn ich spreche";
+"Where is the AI server?" = "Wo ist der KI-Server?";
+"You see exactly what will happen and decide with a click or a spoken yes." = "Sie sehen genau, was geschehen wird, und entscheiden mit einem Klick oder einem gesprochenen Ja (auf Englisch).";
+"For the weather it asks Open-Meteo, for facts Wikipedia." = "Für das Wetter fragt es Open-Meteo, für Wissen Wikipedia.";
+"Filter out background noise" = "Hintergrundgeräusche herausfiltern";
+"Takes fans and other steady noise out of the microphone, in every app" = "Nimmt Lüfter und andere gleichmäßige Geräusche in jeder App aus dem Mikrofon";
+"Remote Login" = "Entfernte Anmeldung";
+"Log in with SSH, from your local network or over Tailscale only" = "Mit SSH anmelden, nur aus dem lokalen Netzwerk oder über Tailscale";
+"On the local network" = "Im lokalen Netzwerk";
+"Over Tailscale" = "Über Tailscale";
+"The package openssh is not installed." = "Das Paket openssh ist nicht installiert.";
+
+/* Software Update */
+"Software Update" = "Softwareupdate";
+"The update servers can't be reached. Check your internet connection." = "Die Update-Server sind nicht erreichbar. Prüfe deine Internetverbindung.";
+"The Argonix update server can't be reached." = "Der Update-Server von Argonix ist nicht erreichbar.";
+"There isn't enough free space on the disk." = "Auf der Festplatte ist nicht genug Platz frei.";
+"This update needs a newer Argonix that isn't ready yet. Nothing was changed." = "Dieses Update braucht ein neueres Argonix, das noch nicht fertig ist. Es wurde nichts geändert.";
+"Some packages don't fit together right now. Nothing was changed, try again tomorrow." = "Einige Pakete passen gerade nicht zusammen. Es wurde nichts geändert, versuche es morgen noch einmal.";
+"Another program is installing something. Try again in a moment." = "Ein anderes Programm installiert gerade etwas. Versuche es gleich noch einmal.";
+"This is an earlier state of the system. Go back to the newest one to update." = "Dies ist ein früherer Stand des Systems. Kehre zum neuesten zurück, um es zu aktualisieren.";
+"The update is installed, but a last step failed. Don't restart yet." = "Das Update ist installiert, aber ein letzter Schritt schlug fehl. Starte noch nicht neu.";
+"The update didn't work." = "Das Update hat nicht funktioniert.";
+"Last checked %@" = "Zuletzt geprüft %@";
+"You can keep working. Nothing is changed yet." = "Du kannst weiterarbeiten. Noch wird nichts geändert.";
+"Making sure everything fits together" = "Es wird geprüft, ob alles zusammenpasst";
+"You can keep working. Don't turn the computer off." = "Du kannst weiterarbeiten. Schalte den Computer nicht aus.";
+"Downloading…" = "Wird geladen …";
+"Checking the update…" = "Das Update wird geprüft …";
+"Installing…" = "Wird installiert …";
+"Checking for updates…" = "Es wird nach Updates gesucht …";
+"Restart to finish the update" = "Zum Abschließen neu starten";
+"Everything is installed. Restart whenever it suits you." = "Alles ist installiert. Starte neu, wann es dir passt.";
+"Not updated" = "Nicht aktualisiert";
+"Restart…" = "Neu starten …";
+"More" = "Mehr";
+"Less" = "Weniger";
+"%@ is up to date" = "%@ ist auf dem neuesten Stand";
+"Not checked yet" = "Noch nicht geprüft";
+"Check Now" = "Jetzt prüfen";
+"An update is available" = "Ein Update ist verfügbar";
+"%@ to download. Your files and settings stay as they are." = "%@ zu laden. Deine Dateien und Einstellungen bleiben, wie sie sind.";
+"Update Now" = "Jetzt aktualisieren";
+"%lu package" = "%lu Paket";
+"%lu packages" = "%lu Pakete";
+"The system is kept as a snapshot first, so you can always go back." = "Das System wird vorher als Schnappschuss gesichert, du kannst also immer zurück.";
+"Log out to finish the update" = "Zum Abschließen abmelden";
+"Save your work, log out and log back in. No restart is needed." = "Sichere deine Arbeit, melde dich ab und wieder an. Ein Neustart ist nicht nötig.";
+"Log Out…" = "Abmelden …";
+"Web Browsers" = "Webbrowser";
+"From Google" = "Von Google";
+"From Mozilla" = "Von Mozilla";
+"Downloading %@…" = "%@ wird geladen …";
+"They come straight from their makers and are updated together with Argonix." = "Sie kommen direkt vom Hersteller und werden zusammen mit Argonix aktualisiert.";
+
+"Argonix Intelligence" = "Argonix Intelligence";
+"Set Up…" = "Einrichten …";
+"Choose an AI, connect it and try it, step by step" = "Eine KI wählen, verbinden und ausprobieren, Schritt für Schritt";
+"Step %d of 4: %@" = "Schritt %d von 4: %@";
+"Choose an AI" = "KI wählen";
+"Your server" = "Dein Server";
+"your server" = "deinen Server";
+"Connect %@" = "%@ verbinden";
+"Try it" = "Ausprobieren";
+"Your voice" = "Deine Stimme";
+"Ollama, LM Studio, vLLM and others" = "Ollama, LM Studio, vLLM und andere";
+"With your plan, through %@" = "Mit deinem Abo, über %@";
+"What you ask goes to the AI you choose, with the mail, files or events it needs to answer." = "Was du fragst, geht an die gewählte KI, mit den Mails, Dateien oder Terminen, die sie zum Antworten braucht.";
+"With a server of your own it stays with you. You can choose another at any time." = "Mit einem eigenen Server bleibt es bei dir. Du kannst jederzeit wechseln.";
+"The server answers." = "Der Server antwortet.";
+"Enter where your server is. Ollama on this computer is at http://localhost:11434/v1." = "Gib an, wo dein Server ist. Ollama auf diesem Computer: http://localhost:11434/v1";
+"All set. Go on to try it." = "Alles bereit. Weiter zum Ausprobieren.";
+"This takes a minute or two. It is loaded from its maker." = "Das dauert ein bis zwei Minuten. Es wird vom Hersteller geladen.";
+"A window opens and your browser asks you to sign in. Argonix never sees your password." = "Ein Fenster geht auf und du meldest dich im Browser an. Argonix sieht dein Passwort nie.";
+"%@ comes from its maker and goes into your home folder." = "%@ kommt vom Hersteller und liegt in deinem Benutzerordner.";
+"Use an API Key Instead" = "Stattdessen API-Schlüssel";
+"Use My Plan Instead" = "Stattdessen mein Abo";
+"A key is billed by use, apart from a plan you may have." = "Ein Schlüssel wird nach Verbrauch abgerechnet, getrennt von einem Abo.";
+"Continue" = "Weiter";
+"Asking…" = "Fragt …";
+"Ask Again" = "Noch einmal fragen";
+"Say Hello" = "Hallo sagen";
+"Ask %@ one small question" = "%@ eine kleine Frage stellen";
+"It works." = "Es funktioniert.";
+"This shows that everything is connected." = "Das zeigt, ob alles verbunden ist.";
+"Without a voice you type to it. What you say is turned into words on this computer." = "Ohne Stimme schreibst du ihr. Gesprochenes wird auf diesem Computer zu Text.";
+"Install" = "Installieren";
+"Done" = "Fertig";

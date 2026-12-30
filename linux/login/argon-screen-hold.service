@@ -1,0 +1,15 @@
+[Unit]
+Description=Hold the display from the startup picture to the desktop
+DefaultDependencies=no
+After=plymouth-start.service
+Before=plymouth-quit.service
+# stays through a shutdown, whose picture comes from Plymouth again, and ends for the emergency console
+IgnoreOnIsolate=no
+
+[Service]
+Type=notify
+NotifyAccess=main
+# the startup picture goes on until the screen is there
+ExecStartPre=-@argonRoot@/bin/argon-display-wait
+ExecStart=@argonRoot@/bin/argon-screen-hold
+TimeoutStartSec=25

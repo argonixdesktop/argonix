@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
-"""Generate build/build.ninja: Argon for Linux, following upstream's linux/nix/packages.nix.
+"""Generate build/build.ninja: everything of Argonix that is C and Objective-C, as one graph.
 
-Upstream compiles one file at a time in five Nix derivations. This is the same set of sources and
-flags as one graph, so it builds in parallel and incrementally on a plain Arch system."""
+src/ grew from PureDarwin's Argon, linux/ is what Linux needs beside it. The programs in Rust are scripts/rust.sh's."""
 import os, pathlib, re, shlex, shutil, subprocess, sys, hashlib
 
 TOP = pathlib.Path(__file__).resolve().parent.parent
 # the libraries a second time, for processors from about 2013 on (x86-64-v3): build/v3. The loader takes them by itself from
 # lib/glibc-hwcaps where the processor has all they need. Both round alike, so that both draw the same
 FAST = 'fast' in sys.argv[1:]
-S, B = TOP/'build/src', TOP/'build/v3' if FAST else TOP/'build'; D = B/'stage'
+S, B = TOP, TOP/'build/v3' if FAST else TOP/'build'; D = B/'stage'
 ORIGIN = '$$ORIGIN/../..' if FAST else '$$ORIGIN'
 FW, U = S/'src/Frameworks', S/'src/Userspace/Argon'
 INC, LIB = D/'include', D/'lib'
@@ -98,8 +97,8 @@ def lib(name, o, libs, extra_dep=''):
     w(f'  objs = {" ".join(o)}\n  soname = lib{name}.so\n  libs = {libs}')
     libs_built.append(t)
 
-# libobjc2, pinned in upstream/libobjc2
-w(f'build {D}/objc/lib/libobjc.so: run\n  desc = libobjc2\n  cmd = cmake -S {TOP}/upstream/libobjc2 -B {B}/libobjc2 -G Ninja '
+# libobjc2, from GNUstep
+w(f'build {D}/objc/lib/libobjc.so: run\n  desc = libobjc2\n  cmd = cmake -S {S}/src/ThirdParty/libobjc2 -B {B}/libobjc2 -G Ninja '
   f'-DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_OBJC_COMPILER=clang -DCMAKE_OBJCXX_COMPILER=clang++ '
   f'-DGNUSTEP_INSTALL_TYPE=NONE -DTESTS=OFF "-DCMAKE_SHARED_LINKER_FLAGS={HARDLD}" -DCMAKE_INSTALL_PREFIX={D}/objc -DCMAKE_INSTALL_LIBDIR=lib '
   f'> {B}/libobjc2.log 2>&1 && ninja -C {B}/libobjc2 install >> {B}/libobjc2.log 2>&1 && mkdir -p {LIB} && cp -a {D}/objc/lib/libobjc.so* {LIB}/ || (tail -40 {B}/libobjc2.log; false)')
@@ -131,8 +130,7 @@ w(f'build {B}/cf.stamp: run {cfsrc} | {LIB}/libargonobjc.so\n  desc = CoreFounda
   f'cp -a {B}/cf/CoreFoundation.framework/libCoreFoundation.so {LIB}/ && patchelf --set-rpath \'{ORIGIN}\' {LIB}/libCoreFoundation.so '
   f'&& touch {B}/cf.stamp || (grep -E "error|undefined" -A3 {B}/cf.log | head -60; tail -20 {B}/cf.log; false)')
 
-nix = (S/'nix/pkgs/apple/foundation.nix').read_text()
-srcs = re.findall(r'"([^"]*)"', re.search(r'mmSrcs = \[(.*?)\];', nix, re.S).group(1))
+srcs = (FW/'Foundation/SOURCES').read_text().split()
 skip = {'RunLoop.subproj/NSPort', 'RunLoop.subproj/NSPortMessage', 'URL.subproj/NSNetServices'}
 F = objs('Foundation', FW/'Foundation', [s + '.m' for s in srcs if s not in skip] + ['String.subproj/NSConstantString.m'], '-DNSBUILDINGFOUNDATION=1')
 CF = f'{B}/cf.stamp'
@@ -178,9 +176,9 @@ wsrc = [protocol(x, n, ws) for x, n in (
 wl = pc('--libs', 'wayland-client', 'wayland-cursor', 'xkbcommon')
 lib('WindowServer', objs('WindowServer', FW/'WindowServer', ['rpc_wayland.c'] + wsrc, f'-I{ws}'), f'-lCoreGraphics -lCoreFoundation {wl} {core}')
 ak = sorted(str(p.relative_to(FW/'AppKit')) for p in (FW/'AppKit').rglob('*.m') if 'CoreData_/' not in str(p))
-lz = [str(TOP/'upstream/lzfse/src'/f'{n}.c') for n in 'lzfse_decode lzfse_decode_base lzfse_fse lzvn_decode_base lzfse_encode lzfse_encode_base lzvn_encode_base'.split()]
+lz = [str(S/'src/ThirdParty/lzfse/src'/f'{n}.c') for n in 'lzfse_decode lzfse_decode_base lzfse_fse lzvn_decode_base lzfse_encode lzfse_encode_base lzvn_encode_base'.split()]
 allfw = '-lWindowServer -lQuartzCore -lCoreVideo -lCGL -lCoreServices -lCoreText -lCoreGraphics -lOnyx2D'
-lib('AppKit', objs('AppKit', FW/'AppKit', ak + lz, f'-I{TOP}/upstream/lzfse/src'), f'{allfw} {core} {pc("--libs", *"egl gl wayland-client wayland-cursor xkbcommon fontconfig freetype2 zlib".split())}')
+lib('AppKit', objs('AppKit', FW/'AppKit', ak + lz, f'-I{S}/src/ThirdParty/lzfse/src'), f'{allfw} {core} {pc("--libs", *"egl gl wayland-client wayland-cursor xkbcommon fontconfig freetype2 zlib".split())}')
 # what AppKit looks up in its own bundle: translations, key bindings, control images, the colour picker's pictures
 akres = LIB/'AppKit.framework/Resources'; akres.mkdir(parents=True, exist_ok=True)
 shutil.copy(FW/'AppKit/Info.plist', akres)
@@ -190,7 +188,7 @@ for r in (FW/'AppKit').rglob('*'):
     if r.suffix in ('.keyBindings', '.tiff', '.tif', '.png', '.pdf', '.plist', '.txt') and r.name not in ('Info.plist', 'CMakeLists.txt') and '.lproj' not in str(r):
         shutil.copy(r, akres/r.name)
 
-# compositor: neuwld and neuswc are upstream Meson projects, pdwm is Argon's policy on top
+# compositor: neuwld and neuswc are Meson projects, pdwm is Argon's policy on top
 W = D/'wm'
 mes = sorted(str(p) for t in ('neuwld', 'neuswc') for p in (S/'src/ThirdParty'/t).rglob('*') if p.is_file() and p.suffix in ('.c', '.h', '.xml', '.build', '.options'))
 mes += [str(S/"linux/controlcenter/GlassBlur.h"), str(S/"linux/input/InputConf.h")]

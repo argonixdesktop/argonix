@@ -1,0 +1,268 @@
+#!/bin/bash
+# argonix-snapshots - earlier states of the system to go back to, and the startup picker that offers them
+# usage: argonix-snapshots list               one a line: number, time in seconds, "start" if it can be started, why it was made
+#        argonix-snapshots create [WHY]       keeps the system as it is now. Home folders are not part of it
+#        argonix-snapshots remove NUMBER
+#        argonix-snapshots restore NUMBER     the system is that one from the next start on. What was there is kept as a snapshot
+#        argonix-snapshots setup              makes Limine with the startup picker what this computer starts with
+#        argonix-snapshots update             the boot loader's files and its list again. After a change of the kernel
+#        argonix-snapshots state              on, off, or running NUMBER inside a snapshot
+# The system is the btrfs subvolume @, its snapshots are @snapshots/NUMBER/root. Limine reads no btrfs, so /boot, which is the
+# EFI partition, keeps the kernel of each in /argonix/HASH, one copy for all that share it
+# On an encrypted disk the first files are not, the kernel in /boot asks for the password (argonix_unlock)
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+set -uo pipefail
+export PATH=/usr/bin LC_ALL=C.UTF-8
+conf=/etc/argonix/boot share=/usr/share/argonix/boot top=/run/argonix-top esp=/boot keep=8
+die() { echo "$*" >&2; exit 1; }
+running() { sed -n 's/.*\bargonix_snapshot=\([0-9]*\).*/\1/p' /proc/cmdline; }
+value() { sed -n "s/^$2=//p" "$1" 2> /dev/null | head -1; }
+
+case ${1:-} in
+state) n=$(running); if [ -n "$n" ]; then echo "running $n"; elif [ -f "$conf" ]; then echo on; else echo off; fi; exit ;;
+list|create|remove|restore|setup|update|before) ;;
+*) sed -n '2,9s/^# //p' "$0" >&2; exit 2 ;;
+esac
+[ "$(id -u)" = 0 ] || die "Only an administrator can do that."
+# its mounts are nobody else's business
+if [ -z "${ARGONIX_OWN_MOUNTS:-}" ]; then ARGONIX_OWN_MOUNTS=1 exec unshare -m --propagation slave -- "$0" "$@"; fi
+if [ "$1" != setup ] && [ ! -f "$conf" ]; then
+    # the package may be there without being used
+    case $1 in before|update) exit 0 ;; esac
+    die "Snapshots are not set up on this computer."
+fi
+exec 8> /run/argonix-snapshots.lock; flock -w 120 8 || die "Another change of the snapshots is not done yet."
+
+# the encrypted partition / is on, nothing for one that is not
+encrypted() { lsblk -nsro UUID,FSTYPE "$(findmnt -nro SOURCE / | sed 's/\[.*//')" 2> /dev/null | awk '$2 == "crypto_LUKS" { print $1; exit }'; }
+
+open_top() {
+    local uuid
+    uuid=$(value "$conf" root)
+    mkdir -p "$top"; mount -t btrfs -o subvolid=5,noatime "UUID=$uuid" "$top" || die "The disk could not be opened."
+    [ -d "$top/@snapshots" ] || btrfs subvolume create "$top/@snapshots" > /dev/null || die "The disk is full."
+    snaps=$top/@snapshots
+}
+numbers() { find "$snaps" -mindepth 1 -maxdepth 1 -name '[0-9]*' -printf '%f\n' | sort -n; }
+kernel() { if [ -f "$esp/vmlinuz-linux-cachyos" ]; then echo linux-cachyos; else find "$esp" -maxdepth 1 -name 'vmlinuz-*' -printf '%f\n' | sort | head -1 | sed 's/^vmlinuz-//'; fi; }
+# FAT has no safe way to change a file but the exchange for a finished one
+# FAT changes a name in several steps: until those are on the disk too, a power cut leaves an empty file
+place() { cp "$1" "$2.new" && sync "$2.new" && mv -f "$2.new" "$2" && sync -f "$2"; }
+
+# the start files of now, into the folder of their hash. Says the hash
+keep_start() {
+    local k hash size free
+    k=$(kernel); [ -n "$k" ] && [ -s "$esp/initramfs-$k.img" ] || return 1
+    hash=$(cat "$esp/vmlinuz-$k" "$esp/initramfs-$k.img" | sha256sum | cut -c1-16)
+    if [ ! -f "$esp/argonix/$hash/done" ]; then
+        size=$(( $(stat -c %s "$esp/vmlinuz-$k") + $(stat -c %s "$esp/initramfs-$k.img") + (96 << 20) ))
+        # the oldest make room, there has to stay some for the next kernel
+        while free=$(( $(stat -f -c '%a * %S' "$esp") )); [ "$free" -lt "$size" ]; do drop_oldest || return 1; done
+        rm -rf "$esp/argonix/$hash"; mkdir -p "$esp/argonix/$hash" &&
+            cp "$esp/vmlinuz-$k" "$esp/argonix/$hash/vmlinuz" && cp "$esp/initramfs-$k.img" "$esp/argonix/$hash/initramfs.img" &&
+            sync -f "$esp" && touch "$esp/argonix/$hash/done" || { rm -rf "$esp/argonix/$hash"; return 1; }
+    fi
+    echo "$hash"
+}
+unused_start() {
+    local d
+    for d in "$esp"/argonix/*/; do
+        [ -d "$d" ] && ! grep -qsx "start=$(basename "$d")" "$snaps"/*/about && rm -rf "$d"
+    done
+    return 0
+}
+drop() {
+    # one that is running, or was replaced and still runs, cannot go
+    [ "$1" != "$(running)" ] && [ "$(findmnt -nro FSROOT /)" != "/@snapshots/$1/root" ] || return 1
+    if [ -d "$snaps/$1/root" ]; then btrfs subvolume delete -R "$snaps/$1/root" > /dev/null 2>&1 || btrfs subvolume delete "$snaps/$1/root" > /dev/null || return 1; fi
+    rm -rf "${snaps:?}/$1"; unused_start
+}
+automatic() { local n; for n in $(numbers); do [ "$(value "$snaps/$n/about" by)" = person ] || echo "$n"; done; }
+drop_oldest() { local n; for n in $(automatic); do drop "$n" && return 0; done; return 1; }
+
+# WHY, "person" or "system"
+create() {
+    local n start
+    [ -z "$(running)" ] || die "This is a snapshot already."
+    start=$(keep_start) || start=
+    n=$(( $(numbers | tail -1) + 1 )); mkdir "$snaps/$n" || die "The disk is full."
+    btrfs subvolume snapshot -r "$top/@" "$snaps/$n/root" > /dev/null || { rmdir "$snaps/$n"; die "The snapshot could not be made."; }
+    printf 'time=%s\nby=%s\nstart=%s\nkernel=%s\nwhy=%s\n' "$(date +%s)" "$2" "$start" "$(kernel)" "$(tr -d '\n' <<< "$1" | cut -c1-120)" > "$snaps/$n/about"
+    while [ "$(automatic | wc -l)" -gt "$keep" ]; do drop_oldest || break; done
+    echo "$n"
+}
+
+# other systems, by the EFI partitions of all disks: "ICON|NAME|PATH"
+others() {
+    local own dev uuid d n f at=/run/argonix-esp
+    own=$(findmnt -nro PARTUUID "$esp"); mkdir -p "$at"
+    lsblk -nrpo PATH,PARTTYPE,PARTUUID | while read -r dev type uuid; do
+        [ "$type" = c12a7328-f81f-11d2-ba4b-00a0c93ec93b ] && [ -n "$uuid" ] || continue
+        if [ "$uuid" = "$own" ]; then d=$esp; else mount -t vfat -o ro,umask=0077 "$dev" "$at" 2> /dev/null || continue; d=$at; fi
+        for n in "$d"/EFI/*/ "$d"/efi/*/; do
+            [ -d "$n" ] || continue
+            f=
+            case $(basename "$n" | tr '[:upper:]' '[:lower:]') in
+            microsoft) f=$(cd "$n" && find . -ipath './boot/bootmgfw.efi' | head -1); [ -z "$f" ] || echo "windows|Windows|guid($uuid):/EFI/$(basename "$n")/${f#./}" ;;
+            boot|argonix|tools|dell|hp|lenovo|asus|memtest*) ;;
+            *)
+                # what this computer started with before
+                [ "$d" != "$esp" ] || [ "$(basename "$n" | tr '[:upper:]' '[:lower:]')" != systemd ] || continue
+                for f in shimx64.efi grubx64.efi limine.efi limine_x64.efi limine-uefi-x64.efi systemd-bootx64.efi refind_x64.efi; do
+                    f=$(cd "$n" && find . -maxdepth 1 -iname "$f" | head -1); [ -z "$f" ] || break
+                done
+                [ -n "$f" ] || continue
+                case $(basename "$n" | tr '[:upper:]' '[:lower:]') in
+                fedora) n2="Fedora Linux" ;; systemd) n2=Linux ;; opensuse) n2=openSUSE ;; cachyos) n2=CachyOS ;; arch*) n2="Arch Linux" ;; pop*) n2="Pop!_OS" ;; linuxmint) n2="Linux Mint" ;;
+                *) n2=$(basename "$n"); n2=${n2^} ;;
+                esac
+                echo "linux|$n2|guid($uuid):/EFI/$(basename "$n")/${f#./}" ;;
+            esac
+        done
+        [ "$d" = "$esp" ] || umount "$at"
+    done | sort -u
+}
+
+# what the picker shows
+menu() {
+    local uuid common k n other start when why list=() c=$esp/limine/limine.conf base crypt
+    uuid=$(value "$conf" root); common=$(value "$conf" options); k=$(kernel); other=$(others)
+    [ -n "$k" ] || die "There is no kernel in /boot."
+    crypt=$(value "$conf" encrypted); [ -z "$crypt" ] || crypt="cryptdevice=UUID=$crypt:argonix:allow-discards "
+    base="${crypt}root=UUID=$uuid rootflags=subvol=@ rw"
+    {
+        echo "# made by argonix-snapshots, a change is lost with the next kernel. The options for the kernel are in $conf"
+        # alone on the computer it stays behind the logo, until a key is pressed or Alt held
+        hidden=$(value "$conf" hidden)
+        [ -n "$hidden" ] || { if [ -n "$other" ]; then hidden=no; else hidden=yes; fi; }
+        if [ "$hidden" = yes ]; then echo "timeout: 1.5"; else echo "timeout: $(value "$conf" timeout | grep -x '[0-9]*' || echo 6)"; fi
+        printf 'picker: boot():/EFI/argonix/startup.bin\npicker_hidden: %s\ndefault_entry: 1\nterse: yes\ninterface_branding: Argonix\ninterface_branding_colour: ffffff\n' "$hidden"
+        printf '\n/Argonix\n    icon: argonix\n    protocol: linux\n    path: boot():/vmlinuz-%s\n    module_path: boot():/initramfs-%s.img\n    cmdline: %s %s\n' "$k" "$k" "$base" "$common"
+        for n in $(numbers | sort -rn); do
+            start=$(value "$snaps/$n/about" start)
+            [ -n "$start" ] && [ -f "$esp/argonix/$start/done" ] && [ -d "$snaps/$n/root" ] && list+=("$n")
+        done
+        if [ ${#list[@]} -gt 0 ]; then
+            # the picker shows them under Argonix, by the down arrow
+            printf '/Snapshots\n    below: yes\n'
+            for n in "${list[@]}"; do
+                start=$(value "$snaps/$n/about" start); when=$(date -d "@$(value "$snaps/$n/about" time)" '+%b %-d, %H:%M'); why=$(value "$snaps/$n/about" why)
+                printf '//%s\n    icon: snapshot\n    comment: %s\n    protocol: linux\n    path: boot():/argonix/%s/vmlinuz\n    module_path: boot():/argonix/%s/initramfs.img\n    cmdline: %sroot=UUID=%s rootflags=subvol=@snapshots/%s/root ro argonix_snapshot=%s %s\n' \
+                    "$when" "$why" "$start" "$start" "$crypt" "$uuid" "$n" "$n" "$common"
+            done
+        fi
+        while IFS='|' read -r icon name path; do
+            [ -n "$path" ] && printf '/%s\n    icon: %s\n    protocol: efi\n    path: %s\n' "$name" "$icon" "$path"
+        done <<< "$other"
+        printf '/Repair\n    icon: tools\n    comment: For when Argonix does not start as it should\n'
+        printf '//Show what happens\n    icon: tools\n    comment: Starts Argonix with its messages on the screen\n    protocol: linux\n    path: boot():/vmlinuz-%s\n    module_path: boot():/initramfs-%s.img\n    cmdline: %s\n' "$k" "$k" "$base"
+        printf '//Without NVIDIA\n    icon: tools\n    comment: Starts Argonix without the NVIDIA driver\n    protocol: linux\n    path: boot():/vmlinuz-%s\n    module_path: boot():/initramfs-%s.img\n    cmdline: %s module_blacklist=nvidia,nvidia_drm,nvidia_modeset,nvidia_uvm\n' "$k" "$k" "$base"
+        # what this computer started with before keeps working
+        if [ -f "$esp/EFI/systemd/systemd-bootx64.efi" ] && [ -d "$esp/loader/entries" ]; then
+            printf '//Previous boot loader\n    icon: tools\n    comment: Starts Argonix the way it did before the startup picker\n    protocol: efi\n    path: boot():/EFI/systemd/systemd-bootx64.efi\n'
+        fi
+        for n in "$esp"/vmlinuz-*; do
+            n=${n##*/vmlinuz-}; [ "$n" != "$k" ] && [ -s "$esp/initramfs-$n.img" ] || continue
+            printf '//%s\n    icon: argonix\n    comment: Another kernel\n    protocol: linux\n    path: boot():/vmlinuz-%s\n    module_path: boot():/initramfs-%s.img\n    cmdline: %s %s\n' "$n" "$n" "$n" "$base" "$common"
+        done
+    } > /run/argonix-limine.conf || die "The list for the start could not be written."
+    # the loader finds it there from both of its places, EFI/argonix and EFI/BOOT
+    # A spare lies in the root folder, which the loader takes when the first is empty or gone. At any moment one of the two is whole
+    mkdir -p "$esp/limine"; rm -f "$esp/EFI/argonix/limine.conf"
+    for c in "$esp/limine.conf" "$c"; do
+        cmp -s /run/argonix-limine.conf "$c" || place /run/argonix-limine.conf "$c" || die "The list for the start could not be written."
+    done
+    # and a new kernel with what belongs to it
+    sync -f "$esp"
+    # for Settings, which is nobody's administrator
+    mkdir -p "$top/@/var/lib/argonix"; listing > "$top/@/var/lib/argonix/snapshots.new" && mv "$top/@/var/lib/argonix/snapshots.new" "$top/@/var/lib/argonix/snapshots"
+}
+listing() {
+    local n s
+    for n in $(numbers | sort -rn); do
+        s=$(value "$snaps/$n/about" start); if [ -n "$s" ] && [ -f "$esp/argonix/$s/done" ]; then s=start; else s=-; fi
+        echo "$n $(value "$snaps/$n/about" time) $s $(value "$snaps/$n/about" why)"
+    done
+}
+
+loader() {
+    mkdir -p "$esp/EFI/argonix" "$esp/EFI/BOOT"
+    cmp -s "$share/startup.bin" "$esp/EFI/argonix/startup.bin" || place "$share/startup.bin" "$esp/EFI/argonix/startup.bin" || die "The boot loader could not be written."
+    cmp -s "$share/argonix.efi" "$esp/EFI/argonix/argonix.efi" || place "$share/argonix.efi" "$esp/EFI/argonix/argonix.efi" || die "The boot loader could not be written."
+    # the one every computer looks at, where it is this loader's already
+    if grep -aqs "Earlier states" "$esp/EFI/BOOT/BOOTX64.EFI" && ! cmp -s "$share/argonix.efi" "$esp/EFI/BOOT/BOOTX64.EFI"; then place "$share/argonix.efi" "$esp/EFI/BOOT/BOOTX64.EFI" || die "The boot loader could not be written."; fi
+}
+
+# whether this computer would start from what lies on the EFI partition now. The switch to it waits for this
+complete() {
+    local f c=$esp/limine/limine.conf
+    cmp -s "$share/argonix.efi" "$esp/EFI/argonix/argonix.efi" && cmp -s "$share/startup.bin" "$esp/EFI/argonix/startup.bin" || return 1
+    grep -q '^/Argonix$' "$c" && grep -q "root=UUID=$(value "$conf" root) " "$c" || return 1
+    [ -b "/dev/disk/by-uuid/$(value "$conf" root)" ] || [ "$(findmnt -nro UUID /)" = "$(value "$conf" root)" ] || return 1
+    while read -r f; do [ -s "$esp$f" ] || return 1; done < <(sed -n 's/^ *\(module_\)\?path: boot():\(.*\)/\2/p' "$c")
+    f=$(lsinitcpio "$esp/initramfs-$(kernel).img" 2> /dev/null); grep -q '^hooks/argonix_snapshot$' <<< "$f" || return 1
+    # without the question for the password nobody would get in
+    [ -z "$(encrypted)" ] || { [ "$(value "$conf" encrypted)" = "$(encrypted)" ] && grep -q '^hooks/argonix_unlock$' <<< "$f" && grep -q '^usr/bin/cryptsetup$' <<< "$f" && grep -q 'cryptdevice=UUID=' "$c"; }
+}
+
+setup() {
+    local uuid part disk number options f
+    [ -d /sys/firmware/efi ] || die "Argonix's boot loader needs a computer that starts with UEFI."
+    [ "$(findmnt -nro FSTYPE /)" = btrfs ] && [ "$(findmnt -nro FSROOT /)" = /@ ] || die "Snapshots need Argonix as its installer puts it on a disk."
+    [ "$(findmnt -nro FSTYPE "$esp")" = vfat ] || die "/boot is not the partition this computer starts from."
+    uuid=$(findmnt -nro UUID /); part=$(findmnt -nro SOURCE "$esp")
+    if [ ! -f "$conf" ]; then
+        options=${ARGONIX_BOOT_OPTIONS:-$(tr ' ' '\n' < /proc/cmdline | grep -vE '^(BOOT_IMAGE|initrd|cryptdevice|root|rootflags|rw|ro)(=|$)' | paste -sd' ')}
+        mkdir -p /etc/argonix
+        printf '# Argonix starts with this. "argonix-snapshots update" puts a change into effect\n# hidden=yes or no: whether the startup picker waits behind the logo. Without it, it is shown where there are other systems\nroot=%s\noptions=%s\n' "$uuid" "$options" > "$conf.new"
+        [ -z "$(encrypted)" ] || echo "encrypted=$(encrypted)" >> "$conf.new"
+        mv "$conf.new" "$conf"
+    fi
+    # what lets a snapshot be started without changing it
+    f=/etc/mkinitcpio.conf.d/argonix.conf
+    if ! grep -qs '^HOOKS=.*argonix_snapshot' "$f"; then
+        grep -qs '^HOOKS=.* filesystems' "$f" || die "$f is not as Argonix's installer writes it."
+        sed -i '/^HOOKS=/s/ filesystems/ filesystems argonix_snapshot/' "$f"
+        mkinitcpio -P || die "The start files could not be made."
+    fi
+    open_top; loader; menu; sync -f "$esp"
+    complete || die "The new boot loader is not complete. Nothing was switched, this computer starts as before."
+    # only where nothing else has the place every computer looks at
+    if [ ! -e "$esp/EFI/BOOT/BOOTX64.EFI" ] || cmp -s "$esp/EFI/BOOT/BOOTX64.EFI" "$esp/EFI/systemd/systemd-bootx64.efi"; then place "$share/argonix.efi" "$esp/EFI/BOOT/BOOTX64.EFI"; fi
+    disk=/dev/$(lsblk -nro PKNAME "$part" | head -1); number=$(lsblk -nro PARTN "$part" | head -1)
+    efibootmgr | sed -n 's/^Boot\([0-9A-F]\{4\}\)\*\? Argonix\t.*/\1/p' | while read -r f; do efibootmgr -q -b "$f" -B; done
+    efibootmgr -q -c -d "$disk" -p "$number" -L Argonix -l '\EFI\argonix\argonix.efi' || echo "The computer did not take the new entry, it starts from EFI/BOOT." >&2
+}
+
+restore() {
+    local n=$1 old m start k
+    [ -d "$snaps/$n/root" ] || die "There is no such snapshot."
+    k=$(value "$snaps/$n/about" kernel); start=$(value "$snaps/$n/about" start)
+    [ -n "$start" ] && [ -f "$esp/argonix/$start/done" ] || die "The kernel of that snapshot is gone."
+    old=$(keep_start) || old=
+    [ -f "$esp/argonix/$start/done" ] || die "The kernel of that snapshot is gone."
+    m=$(( $(numbers | tail -1) + 1 )); mkdir "$snaps/$m" || die "The disk is full."
+    btrfs subvolume snapshot "$snaps/$n/root" "$top/@new" > /dev/null || { rmdir "$snaps/$m"; die "The disk is full."; }
+    printf 'time=%s\nby=system\nstart=%s\nkernel=%s\nwhy=Before going back to %s\n' "$(date +%s)" "$old" "$(kernel)" "$(date -d "@$(value "$snaps/$n/about" time)" '+%b %-d, %H:%M')" > "$snaps/$m/about"
+    # how this computer starts is newer than the snapshot
+    cp "$conf" "$top/@new/etc/argonix/boot"
+    mv "$top/@" "$snaps/$m/root" || { btrfs subvolume delete "$top/@new" > /dev/null; rm -rf "${snaps:?}/$m"; die "The system could not be exchanged."; }
+    mv "$top/@new" "$top/@" || { mv "$snaps/$m/root" "$top/@"; die "The system could not be exchanged."; }
+    place "$esp/argonix/$start/initramfs.img" "$esp/initramfs-$k.img" && place "$esp/argonix/$start/vmlinuz" "$esp/vmlinuz-$k" || die "The start files could not be written, start the snapshot itself."
+    menu; sync
+}
+
+case $1 in
+setup) setup ;;
+list) open_top; listing ;;
+create) open_top; create "${2:-Made by hand}" person > /dev/null; menu ;;
+# from pacman's hook, the packages come on standard input
+before)
+    [ -z "$(running)" ] || exit 0
+    mapfile -t p; new=1; for n in "${p[@]:0:50}"; do pacman -Qq -- "$n" > /dev/null 2>&1 && new= && break; done
+    if [ ${#p[@]} = 1 ]; then what=${p[0]}; else what="${#p[@]} packages"; fi
+    open_top; if [ -n "$new" ]; then verb=installing; else verb=changing; fi; create "Before $verb $what" system > /dev/null; menu ;;
+remove) [[ ${2:-} =~ ^[0-9]+$ ]] || exit 2; open_top; [ -d "$snaps/$2" ] || die "There is no such snapshot."; drop "$2" || die "It is in use. Restart first."; menu ;;
+restore) [[ ${2:-} =~ ^[0-9]+$ ]] || exit 2; open_top; restore "$2" ;;
+update) [ -z "$(running)" ] || exit 0; open_top; loader; menu ;;
+esac

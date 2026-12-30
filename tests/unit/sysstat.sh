@@ -44,4 +44,4 @@ int main(void)
 	return failed;
 }
 C
-gcc -Wall -Wextra -fsanitize=address,undefined -g -D_GNU_SOURCE -I"$top/build/src/linux/monitor" "$t/m.c" "$top/build/src/linux/monitor/sysstat.c" -o "$t/m" -lm -ldl && ASAN_OPTIONS=detect_leaks=1 "$t/m"
+gcc -Wall -Wextra -fsanitize=address,undefined -g -D_GNU_SOURCE -I"$top/linux/monitor" "$t/m.c" "$top/linux/monitor/sysstat.c" -o "$t/m" -lm -ldl && ASAN_OPTIONS=detect_leaks=1 "$t/m"

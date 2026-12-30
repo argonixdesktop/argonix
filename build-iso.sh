@@ -16,12 +16,10 @@ free=$(df --output=avail -BG . | tail -1 | tr -dc 0-9); [ "$free" -ge 20 ] || st
 git rev-parse HEAD > /dev/null 2>&1 || stop "Get this folder with git clone, the version is taken from there."
 n=0
 step() {
-    local said=$1; shift; n=$((n + 1)); printf '%d of 8  %s... ' "$n" "$said"; local s=$SECONDS
+    local said=$1; shift; n=$((n + 1)); printf '%d of 6  %s... ' "$n" "$said"; local s=$SECONDS
     if "$@" > "build/step-$n.log" 2>&1; then echo "done ($((SECONDS - s)) s)"; else echo "failed"; tail -15 "build/step-$n.log" >&2; stop "All it said is in build/step-$n.log"; fi
 }
-step "Fetching the source it grew from" scripts/fetch.sh
 step "Fetching the tools for building" scripts/deps.sh
-if [ -d build/src ]; then step "The source is there" true; else step "Putting Argonix's changes on" scripts/prepare.sh; fi
 step "Building the desktop" env JOBS="$(nproc)" scripts/build.sh
 step "Putting it together" scripts/stage.sh
 step "Making the packages" scripts/package.sh

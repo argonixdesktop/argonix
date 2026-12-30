@@ -1,0 +1,15 @@
+#!/bin/sh
+# argonix-gpu-later - whether Intel's graphics can wait until the disk is open. Yes on a laptop whose screen the firmware gave to
+# its other GPU: the driver would look for that screen for seconds, and the disk would only be opened after it. Asked at each
+# start, for the screen can be moved. It says "later" then and nothing everywhere else. Once the disk is open the driver is loaded in any case
+# Copyright (c) 2026 The Argonix contributors, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+sys=${1:-/sys}
+read -r chassis 2> /dev/null < "$sys/class/dmi/id/chassis_type" || exit 1
+# portable, laptop, notebook, hand held, sub notebook, tablet, convertible, detachable
+case $chassis in 8|9|10|11|14|30|31|32) ;; *) exit 1 ;; esac
+for d in "$sys"/bus/pci/devices/*; do
+    read -r boot 2> /dev/null < "$d/boot_vga" || continue
+    read -r vendor < "$d/vendor" || continue
+    [ "$boot" != 1 ] || [ "$vendor" = 0x8086 ] || { echo later; exit 0; }
+done
+exit 1

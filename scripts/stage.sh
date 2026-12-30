@@ -1,7 +1,7 @@
 #!/bin/bash
-# Add the artwork, fonts, wallpapers and session files to build/stage, as upstream's linux/nix/packages.nix does.
+# Add the artwork, fonts, wallpapers and session files to build/stage.
 set -euo pipefail
-top=$(cd "$(dirname "$0")/.." && pwd); src=$top/build/src; out=$top/build/stage; u=$src/src/Userspace/Argon
+top=$(cd "$(dirname "$0")/.." && pwd); src=$top; out=$top/build/stage; u=$src/src/Userspace/Argon
 cs=$out/System/Library/CoreServices; tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 jobs=$tmp/jobs
 r() { printf '%s\0' "$*" >> "$jobs"; }
@@ -13,7 +13,7 @@ sha256sum -c --quiet <<< "$(cat "$top/scripts/inter.sha256")  $zip"
 bsdtar -xf "$zip" -C "$tmp" extras/otf LICENSE.txt
 echo "<fontconfig><dir>$tmp/extras/otf</dir><cachedir>$tmp/fontcache</cachedir></fontconfig>" > "$tmp/fonts.conf"; export FONTCONFIG_FILE=$tmp/fonts.conf
 [ "$(fc-match -f '%{family[0]}' Inter)" = Inter ] || { echo "stage.sh: the font Inter is not found" >&2; exit 1; }
-# the logo of Argonix takes the place of upstream's bird everywhere
+# the logo of Argonix takes the place of PureDarwin's bird everywhere
 black=$top/icons/argonix-symbol-black.svg white=$top/icons/argonix-symbol-white.svg
 res() { echo "$1.app/Contents/Resources"; }
 d=$(res "$cs/Dock"); for s in "$u"/Dock/Resources/*.svg; do r -w 96 -h 96 "$s" -o "$d/$(basename "$s" .svg).png"; done
@@ -112,11 +112,9 @@ rm -f "$tmp"/extras/otf/InterDisplay*; cp "$tmp"/extras/otf/Inter-*.otf "$tmp/LI
 find "$top/build/deps/usr/share/fonts" -iname 'SourceCodePro*.otf' -exec cp {} "$out/System/Library/Fonts/SourceCodePro/" \;
 
 # the page of licences in Settings, linux/settings/licences.tsv lists them
-l=$(res "$out/Applications/Settings")/licences; mkdir -p "$l"; fw=$src/src/Frameworks up=$top/upstream
+l=$(res "$out/Applications/Settings")/licences; mkdir -p "$l"; fw=$src/src/Frameworks up=$top/src/ThirdParty
 cp "$src/linux/settings/licences.tsv" "$l/list.tsv"
-# the folder is not among those build/src checks out
-pinned() { git -C "$src" show "$(cat "$up/PIN"):LICENSES/$1.txt"; }
-{ cat "$src/linux/settings/argonix-licence.txt"; pinned BSD-2-Clause; printf '\n%s\n\n' "$(printf -- '-%.0s' {1..76})"; pinned MPL-2.0; } > "$l/argonix.txt"
+{ cat "$src/linux/settings/argonix-licence.txt"; cat "$top/LICENSES/BSD-2-Clause.txt"; printf '\n%s\n\n' "$(printf -- '-%.0s' {1..76})"; cat "$top/LICENSES/MPL-2.0.txt"; } > "$l/argonix.txt"
 cp "$src/NOTICE" "$l/puredarwin-notice.txt"; cp "$src/PUREDARWIN_LICENSE.txt" "$l/puredarwin.txt"; cp "$src/APPLE_LICENSE.txt" "$l/apple.txt"
 cp "$fw/AppKit/LICENSE" "$l/appkit.txt"; cp "$fw/QuartzCore/LICENSE" "$l/quartzcore.txt"; cp "$up/libobjc2/COPYING" "$l/libobjc2.txt"; cp "$up/lzfse/LICENSE" "$l/lzfse.txt"
 cp "$src/src/ThirdParty/neuswc/LICENSE" "$l/neuswc.txt"; cp "$src/src/ThirdParty/neuwld/COPYING" "$l/neuwld.txt"
@@ -132,7 +130,7 @@ cat > "$out/etc/fonts/argon.conf" <<'FC'
   <cachedir prefix="xdg">argon-fontconfig</cachedir>
 </fontconfig>
 FC
-version=$(sed -n 's/^ *version = "\(.*\)";/\1/p' "$src/nix/version.nix" | head -1)
+version=$(cat "$top/VERSION")
 cat > "$cs/SystemVersion.plist" <<PL
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

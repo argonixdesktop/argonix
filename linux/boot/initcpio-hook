@@ -1,0 +1,13 @@
+#!/usr/bin/ash
+# argonix_snapshot - starts a snapshot without changing it: what is written goes to memory and is gone after a restart
+# SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+run_latehook() {
+    local d=/run/argonix-snapshot what where rest
+    [ -n "$argonix_snapshot" ] || return 0
+    modprobe -q overlay
+    mkdir -p $d && mount -t tmpfs -o mode=755,size=50% argonix $d && mkdir $d/system $d/changes $d/work || return 1
+    mount --move /new_root $d/system || return 1
+    if ! mount -t overlay -o lowerdir=$d/system,upperdir=$d/changes,workdir=$d/work overlay /new_root; then mount --move $d/system /new_root; return 1; fi
+    # the line for / names the system on the disk, not this
+    while read -r what where rest; do [ "$where" = / ] || echo "$what $where $rest"; done < $d/system/etc/fstab > /new_root/etc/fstab
+}

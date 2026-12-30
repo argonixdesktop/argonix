@@ -1,0 +1,63 @@
+#!/bin/bash
+# argonix-firewall - what other computers may start with this one
+# usage: argonix-firewall on | off     from now on
+#        argonix-firewall lan on | off whether computers of the local network may
+#        argonix-firewall ssh on | off whether remote login may be reached, from the local network and over Tailscale only.
+#                                      Others are kept from it while the firewall is off too
+#        argonix-firewall apply        puts into effect what was chosen. The start of the computer does this
+#        argonix-firewall state        three lines, on or off: the firewall, the local network, remote login
+# What this computer starts itself always works, answers included. Chosen is kept in /etc/argonix/firewall, on without it.
+# It has a table of its own: rules of others (Tailscale, containers) are not touched
+# Copyright (c) 2026 The Argonix contributors, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+set -uo pipefail
+export PATH=/usr/bin LC_ALL=C
+file=/etc/argonix/firewall
+value() { local v; v=$(sed -n "s/^$1=//p" "$file" 2> /dev/null | tail -1); case $v in on|off) echo "$v" ;; *) echo "$2" ;; esac; }
+all=$(value firewall on) lan=$(value lan off) ssh=$(value ssh off)
+keep() { install -d /etc/argonix && printf 'firewall=%s\nlan=%s\nssh=%s\n' "$all" "$lan" "$ssh" > "$file.new" && chmod 644 "$file.new" && mv "$file.new" "$file"; }
+rules() {
+    # one change for the kernel: either all of it is there or what was before
+    echo 'table inet argonix; delete table inet argonix'
+    [ "$all$ssh" != offoff ] || return 0
+    printf 'table inet argonix {\n    chain input {\n        type filter hook input priority filter; policy %s;\n' "$([ "$all" = on ] && echo drop || echo accept)"
+    cat << 'N'
+        ct state established,related accept
+        ct state invalid drop
+        iif lo accept
+N
+    # not from containers and other tunnels, which may bring somebody from far away
+    [ "$ssh" != on ] || cat << 'N'
+        iifname "tailscale0" tcp dport 22 accept
+        iifname { "wg*", "tun*", "tap*", "ppp*", "virbr*", "docker*", "br-*", "podman*", "waydroid*" } tcp dport 22 drop
+        ip saddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } tcp dport 22 accept
+        ip6 saddr { fe80::/10, fc00::/7 } tcp dport 22 accept
+        tcp dport 22 drop
+N
+    [ "$all" = on ] || { printf '    }\n}\n'; return 0; }
+    cat << 'N'
+        # a private network of the person's own, and what runs in containers and virtual machines here
+        iifname { "tailscale0", "wg*", "virbr*", "docker*", "br-*", "podman*", "waydroid*" } accept
+        # without these addresses, names and path sizes are not found
+        meta l4proto { icmp, ipv6-icmp } accept
+        meta l4proto igmp accept
+        udp sport 67 udp dport 68 accept
+        ip6 saddr fe80::/10 udp dport 546 accept
+        # Tailscale's direct way in, only its own encrypted packets get an answer
+        udp dport 41641 accept
+        # names of printers and speakers nearby
+        ip daddr 224.0.0.251 udp dport 5353 accept
+        ip6 daddr ff02::fb udp dport 5353 accept
+N
+    [ "$lan" != on ] || printf '        ip saddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } accept\n        ip6 saddr { fe80::/10, fc00::/7 } accept\n'
+    printf '    }\n}\n'
+}
+apply() { rules | nft -f - || { echo "The firewall could not be changed." >&2; return 1; }; }
+
+case "${1:-} ${2:-}" in
+'state ') echo "$all"; echo "$lan"; echo "$ssh"; exit ;;
+'apply ') apply ;;
+'on '|'off ') all=$1; apply && keep ;;
+'lan on'|'lan off') lan=$2; apply && keep ;;
+'ssh on'|'ssh off') ssh=$2; apply && keep ;;
+*) sed -n '2,10s/^# //p' "$0" >&2; exit 2 ;;
+esac

@@ -1,0 +1,57 @@
+#!/bin/bash
+# argonix-mic - the microphone without the computer's fans, for every program
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+#
+# usage: argonix-mic run     offers it as a microphone of its own until it is ended or turned off. The session does this
+#        argonix-mic on|off  what Settings asks for      again   with other files
+#        argonix-mic which   the name of the microphone itself, for the assistant, which cleans on its own
+here=$(dirname "$(readlink -f "$0")")
+off=${XDG_CONFIG_HOME:-$HOME/.config}/argonix/plain-microphone
+mark=${XDG_RUNTIME_DIR:?}/argonix-mic.pid
+
+case $1 in
+run)
+    [ -e "$off" ] && exit
+    exec 9> "$XDG_RUNTIME_DIR/argonix-mic.lock"
+    flock -n 9 || exit 0
+    child=
+    trap 'kill $child 2> /dev/null; rm -f "$mark"; exit 0' TERM INT
+    echo $$ > "$mark"
+    # USR1 only ends the one that runs
+    trap 'kill $child 2> /dev/null' USR1
+    while [ ! -e "$off" ]; do
+        start=$SECONDS
+        sed "s#@LIB@#$here/../lib#" "$here/../lib/argonix-mic.conf" > "$XDG_RUNTIME_DIR/argonix-mic.conf"
+        pipewire -c "$XDG_RUNTIME_DIR/argonix-mic.conf" 9>&- &
+        child=$!
+        while kill -0 "$child" 2> /dev/null; do wait "$child"; done
+        [ $((SECONDS - start)) -lt 5 ] && { sleep 5 9>&- & child=$!; wait "$child"; }
+    done
+    rm -f "$mark"
+    ;;
+on)
+    rm -f "$off"
+    setsid "$0" run > /dev/null 2>&1 &
+    ;;
+off)
+    mkdir -p "$(dirname "$off")"
+    : > "$off"
+    [ -s "$mark" ] && kill "$(cat "$mark")" 2> /dev/null
+    ;;
+again)
+    [ -s "$mark" ] && kill -USR1 "$(cat "$mark")" 2> /dev/null
+    ;;
+which)
+    name=$(LC_ALL=C pactl get-default-source) || exit 1
+    [ "$name" = argonix-mic ] && name=$(LC_ALL=C pactl list sources | awk '
+        function done() { if (name != "" && name != "argonix-mic" && !monitor && rank >= best) { best = rank; found = name } }
+        /^Source #/ { done(); name = ""; monitor = 0; rank = 0 }
+        $1 == "Name:" { name = $2 }
+        $1 == "Monitor" && $4 != "n/a" { monitor = 1 }
+        $1 == "priority.session" { gsub(/"/, "", $3); rank = $3 + 0 }
+        END { done(); print found }')
+    echo "$name"
+    ;;
+*) sed -n 's/^# usage: //p' "$0" >&2; exit 2 ;;
+esac
+exit 0

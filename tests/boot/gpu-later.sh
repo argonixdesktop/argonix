@@ -1,7 +1,7 @@
 #!/bin/bash
 # When Intel's graphics wait until the disk is open: the answer for made-up computers, and what udev makes of the rule for a
 # device of this one. Nothing is loaded or changed, no root needed
-b=$(realpath "$(dirname "$0")/../../build/src/linux/boot"); T=$(mktemp -d); trap 'rm -rf "$T"' EXIT; bad=0
+b=$(realpath "$(dirname "$0")/../../linux/boot"); T=$(mktemp -d); trap 'rm -rf "$T"' EXIT; bad=0
 say() { if [ "$2" = "$3" ]; then echo "PASS $1: $2"; else echo "FAIL $1: $2, not $3"; bad=1; fi; }
 # CHASSIS, then VENDOR:BOOT_VGA for each graphics card, - where it has no such file
 pc() { rm -rf "$T/s"; mkdir -p "$T"/s/class/dmi/id "$T"/s/bus/pci/devices; echo "$1" > "$T/s/class/dmi/id/chassis_type"; shift; local n=0 g d; for g; do d=$T/s/bus/pci/devices/$((n++)); mkdir "$d"; echo "${g%:*}" > "$d/vendor"; [ "${g#*:}" = - ] || echo "${g#*:}" > "$d/boot_vga"; done; }

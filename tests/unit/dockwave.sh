@@ -37,4 +37,4 @@ int main(void)
 	return 0;
 }
 E
-gcc -fsanitize=address,undefined -g -D_GNU_SOURCE -I"$top/build/src/linux/dock" "$t/w.c" -o "$t/w" -lm && "$t/w"
+gcc -fsanitize=address,undefined -g -D_GNU_SOURCE -I"$top/linux/dock" "$t/w.c" -o "$t/w" -lm && "$t/w"

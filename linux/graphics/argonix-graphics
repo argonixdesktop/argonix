@@ -1,0 +1,87 @@
+#!/bin/bash
+# argonix-graphics - which GPU the built-in display of a laptop with two hangs on, for those with a switch for it (ASUS)
+# usage: argonix-graphics state             automatic, fast or none, then restart, trial and returned where they apply
+#        argonix-graphics automatic | fast  from the next start on: the processor's GPU with the other one asleep until it is
+#                                           needed, or the fast one for everything
+#        argonix-graphics keep              no longer a trial
+#        argonix-graphics boot              at the start of the computer, argonix-graphics.service does this
+# A display that stays dark cannot be asked. So the first start after a change is a trial, which ends well when somebody logs
+# in with a password at this computer. If that start ends without it, the next one changes back and starts once more
+# Copyright (c) 2026 The Argonix contributors, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+set -uo pipefail
+export PATH=/usr/bin LC_ALL=C
+trial=/etc/argonix/graphics-trial returned=/etc/argonix/graphics-returned chosen=/run/argonix-graphics
+mux=
+for f in /sys/class/firmware-attributes/asus-armoury/attributes/gpu_mux_mode/current_value /sys/devices/platform/asus-nb-wmi/gpu_mux_mode; do
+    [ -r "$f" ] && mux=$f && break
+done
+# the live system forgets that there is a trial
+[ -d /run/archiso ] && mux=
+now() { cat "$mux" 2> /dev/null; }
+name() { case $1 in 1) echo automatic ;; 0) echo fast ;; *) echo none ;; esac; }
+fail() { echo "$1" >&2; exit 1; }
+value() { sed -n "s/^$1=//p" "$trial" 2> /dev/null | tail -1; }
+keep() { install -d /etc/argonix && printf 'before=%s\nnew=%s\ntried=%s\n' "$1" "$2" "$3" > "$trial.new" && sync "$trial.new" && mv "$trial.new" "$trial" && sync /etc/argonix; }
+# somebody typed a password at the display of this computer, not over the network, and did not come in without one
+somebody() {
+    local s u p
+    for s in $(loginctl list-sessions --no-legend | awk '{ print $1 }'); do
+        p=$(loginctl show-session "$s" -p Class -p Seat -p User -p State)
+        grep -q '^Class=user$' <<< "$p" && grep -q '^Seat=seat0$' <<< "$p" || continue
+        u=$(sed -n 's/^User=//p' <<< "$p"); [ "$u" -ge 1000 ] || continue
+        case $(getent shadow "$(id -un "$u")" | cut -d: -f2) in ''|'!'*|'*'*) ;; *) return 0 ;; esac
+    done
+    return 1
+}
+
+case ${1:-} in
+state)
+    if [ -z "$mux" ]; then echo none; exit 0; fi
+    read -r start want 2> /dev/null < "$chosen" || { start=$(now); want=$start; }
+    name "$want"
+    [ "$start" = "$want" ] || echo restart
+    [ ! -e "$trial" ] || echo trial
+    [ ! -e "$returned" ] || echo returned
+    exit 0 ;;
+automatic|fast)
+    [ "$(id -u)" = 0 ] || fail 'This needs an administrator.'
+    [ -n "$mux" ] || fail 'This computer has no such switch.'
+    want=0; [ "$1" = automatic ] && want=1
+    # what this start of the computer came up with. The switch may show the new value at once or only after the restart
+    read -r start old 2> /dev/null < "$chosen" || { start=$(now); old=$start; }
+    [ "$old" = "$want" ] && exit 0
+    [[ $start =~ ^[01]$ ]] || fail 'The switch of this computer cannot be read.'
+    # the way back is there before the change is
+    if [ "$want" != "$start" ]; then keep "$start" "$want" '' || fail 'The change could not be kept.'; fi
+    if ! { echo "$want" > "$mux"; } 2> /dev/null; then
+        [ "$want" = "$start" ] || rm -f "$trial"
+        fail 'The firmware of this computer refused.'
+    fi
+    echo "$start $want" > "$chosen"
+    [ "$want" != "$start" ] || rm -f "$trial"
+    rm -f "$returned" ;;
+keep)
+    [ "$(id -u)" = 0 ] || fail 'This needs an administrator.'
+    # not before the start it is about
+    [ -n "$(value tried)" ] && rm -f "$trial"
+    exit 0 ;;
+boot)
+    [ -e "$trial" ] || exit 0
+    id=$(cat /proc/sys/kernel/random/boot_id) before=$(value before) new=$(value new) tried=$(value tried)
+    # the switch is gone or was changed in the firmware's own settings
+    if [ -z "$mux" ] || [ "$(now)" != "$new" ] || ! [[ $before =~ ^[01]$ ]]; then rm -f "$trial"; exit 0; fi
+    if [ -n "$tried" ] && [ "$tried" != "$id" ]; then
+        # first of all the trial ends, so that this happens once whatever comes next
+        rm -f "$trial" && sync /etc/argonix && [ ! -e "$trial" ] || exit 1
+        echo 'argonix-graphics: nobody logged in after the change, going back'
+        { echo "$before" > "$mux"; } 2> /dev/null || fail 'The firmware of this computer refused.'
+        : > "$returned"; sync /etc/argonix
+        exec systemctl reboot
+    fi
+    keep "$before" "$new" "$id" || exit 1
+    while [ -e "$trial" ]; do
+        if somebody; then rm -f "$trial"; echo 'argonix-graphics: somebody logged in, the change stays'; break; fi
+        sleep 3
+    done ;;
+*) sed -n '3,7s/^# //p' "$0" >&2; exit 2 ;;
+esac

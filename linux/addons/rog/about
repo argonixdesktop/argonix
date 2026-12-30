@@ -1,0 +1,5 @@
+name=ROG Control Center
+packages=rog-control-center asusctl
+services=asusd.service
+vendor=ASUS
+family=TUF|ROG|Zephyrus|Strix|ProArt|TX Air|TX Gaming

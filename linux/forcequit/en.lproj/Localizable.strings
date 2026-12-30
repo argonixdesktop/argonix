@@ -1,0 +1,10 @@
+/* the Force Quit window */
+"Force Quit\U2026" = "Force Quit\U2026";
+"Force Quit Applications" = "Force Quit Applications";
+"If an app doesn't respond, select it and click Force Quit." = "If an app doesn't respond, select it and click Force Quit.";
+"Control-Alt-Delete opens this window." = "Control-Alt-Delete opens this window.";
+"Force Quit" = "Force Quit";
+"Do you want to force “%@” to quit?" = "Do you want to force “%@” to quit?";
+"You will lose any unsaved changes." = "You will lose any unsaved changes.";
+"“%@” could not be ended." = "“%@” could not be ended.";
+"System Monitor" = "System Monitor";

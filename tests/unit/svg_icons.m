@@ -1,5 +1,5 @@
-#import "../../build/src/linux/desktop-apps/ArgonDesktopApps.m"
-#include "../../build/src/linux/gpu/argon_gpu.c"
+#import "../../linux/desktop-apps/ArgonDesktopApps.m"
+#include "../../linux/gpu/argon_gpu.c"
 #include <assert.h>
 #include <png.h>
 

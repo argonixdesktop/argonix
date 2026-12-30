@@ -1,0 +1,3 @@
+# only in the start files, where argonix_snapshot puts it. 80-drivers.rules has just asked for the driver to be loaded, and
+# RUN= in place of RUN+= forgets that. Only the program's word counts, not how it ended. See argonix-gpu-later
+ACTION=="add", SUBSYSTEM=="pci", ATTR{vendor}=="0x8086", ATTR{class}=="0x03*", PROGRAM=="/usr/lib/udev/argonix-gpu-later", RESULT=="later", RUN="/usr/bin/true"

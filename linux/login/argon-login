@@ -1,0 +1,57 @@
+#!/bin/sh
+# argon-login: the login screen. greetd runs it as its greeter: a compositor with loginwindow and nothing else.
+# It ends when loginwindow does, then greetd starts the session of whoever logged in
+root=@argonRoot@
+export ARGON_ROOT="$root" ARGON_SESSION="$root/bin/argon-session"
+export XDG_CURRENT_DESKTOP=Argonix XDG_SESSION_TYPE=wayland
+export FONTCONFIG_FILE="$root/etc/fonts/argon.conf"
+: "${XDG_RUNTIME_DIR:=/run/user/$(id -u)}"
+state=$XDG_RUNTIME_DIR/argon
+logs=${ARGON_LOG_DIR:-$state}
+mkdir -p "$state" "$logs" 2> /dev/null
+( : >> "$logs/login-neuswc.log" ) 2> /dev/null || logs=$state
+# the greeter's own folder keeps who logged in last, its account has no home
+HOME=/var/lib/argon-login; [ -w "$HOME" ] || HOME=$state
+export HOME ARGON_DISPLAY_FILE="$state/display"
+unset ARGON_LOCK_FILE WAYLAND_DISPLAY DISPLAY
+# the startup picture stays until the login screen covers it, and its last picture until the session does
+export ARGON_HOLD_PICTURE=1 ARGON_KEEP_PICTURE=1
+# once a start, not after a log out: may somebody without a password go straight in
+[ -e "$HOME/boot" ] && [ "$(cat "$HOME/boot")" = "$(cat /proc/sys/kernel/random/boot_id)" ] || export ARGON_FIRST_LOGIN=1
+cat /proc/sys/kernel/random/boot_id > "$HOME/boot"
+
+# usually over by now, argon-screen-hold waited before the startup picture went. Without a screen every try would fail, and after
+# five systemd gives up on greetd
+"$root/bin/argon-display-wait"
+
+trap 'kill "$compositor" 2> /dev/null; exit 0' TERM INT HUP
+for try in 1 2 3; do
+    rm -f "$ARGON_DISPLAY_FILE"
+    "$root/bin/neuswc" >> "$logs/login-neuswc.log" 2>&1 &
+    compositor=$!
+    for i in $(seq 300); do
+        [ -f "$ARGON_DISPLAY_FILE" ] && break
+        kill -0 "$compositor" 2> /dev/null || break
+        sleep 0.05
+    done
+    if [ -f "$ARGON_DISPLAY_FILE" ]; then
+        # loginwindow again when it fails on a compositor that runs on. Status 0: somebody logged in
+        while kill -0 "$compositor" 2> /dev/null; do
+            ( set -a; . "$ARGON_DISPLAY_FILE"; set +a
+              exec "$root/System/Library/CoreServices/loginwindow.app/Contents/MacOS/loginwindow" ) >> "$logs/loginwindow.log" 2>&1
+            status=$?
+            if [ "$status" -eq 0 ]; then
+                rm -f "$ARGON_DISPLAY_FILE"
+                kill "$compositor" 2> /dev/null; wait "$compositor"
+                exit 0
+            fi
+            echo "argon-login: loginwindow ended with status $status" >> "$logs/loginwindow.log"
+            sleep 1
+        done
+    fi
+    kill -KILL "$compositor" 2> /dev/null
+    # what fails may be the graphics driver
+    export ARGON_GPU=cpu
+done
+echo "argon-login: the login screen did not start, see $logs/login-neuswc.log" >&2
+exit 1

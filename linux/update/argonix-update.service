@@ -1,0 +1,25 @@
+[Unit]
+Description=Looks for updates
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/argonix/bin/argonix-update check
+# offline is no failure of the system, Settings says it
+SuccessExitStatus=1 3
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=10min
+# it looks and changes nothing but its own folder
+ProtectSystem=strict
+ReadWritePaths=/var/lib/argonix /run
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictRealtime=yes

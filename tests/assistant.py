@@ -6,7 +6,7 @@ usage: assistant.py [real ADDRESS MODEL]   with "real" a true AI answers instead
        assistant.py program SERVICE [MODEL [QUESTION...]]   the same with Claude Code (claude), Codex (gpt), Grok Build (grok) or Antigravity (gemini) as it is signed in here"""
 import sys; sys.dont_write_bytecode = True
 import http.server, json, os, pathlib, queue, re, shutil, signal, socket, subprocess, tempfile, threading, time
-TOP = pathlib.Path(__file__).resolve().parent.parent; SRC = TOP / 'build/src/linux/assistant'; OTHER = os.environ.get('ARGONIX_ASSISTANT')
+TOP = pathlib.Path(__file__).resolve().parent.parent; SRC = TOP / 'linux/assistant'; OTHER = os.environ.get('ARGONIX_ASSISTANT')
 T = pathlib.Path(tempfile.mkdtemp(prefix='assistant-')); fails = 0
 def check(name, ok, more=''):
     global fails; fails += not ok; print(('ok    ' if ok else 'FAIL  ') + name, '' if ok else more, flush=True)

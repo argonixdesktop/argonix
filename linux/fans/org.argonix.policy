@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN" "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>Argonix</vendor>
+  <action id="org.argonix.fans">
+    <description>Set the fans and the power mode</description>
+    <message>A password is needed to change the fans</message>
+    <defaults><allow_any>auth_admin</allow_any><allow_inactive>auth_admin</allow_inactive><allow_active>yes</allow_active></defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/argonix/bin/argon-fans</annotate>
+  </action>
+  <action id="org.argonix.addon">
+    <description>Install or remove an add-on</description>
+    <message>An administrator's password is needed to change the add-ons</message>
+    <defaults><allow_any>auth_admin</allow_any><allow_inactive>auth_admin</allow_inactive><allow_active>auth_admin</allow_active></defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/argonix/bin/argonix-addon</annotate>
+  </action>
+  <action id="org.argonix.timezone">
+    <description>Set the time zone</description>
+    <message>An administrator's password is needed to change the time zone</message>
+    <defaults><allow_any>auth_admin</allow_any><allow_inactive>auth_admin</allow_inactive><allow_active>auth_admin_keep</allow_active></defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/argonix/bin/argonix-timezone</annotate>
+  </action>
+  <action id="org.argonix.snapshots">
+    <description>Keep the system as it is, or go back to an earlier state</description>
+    <message>An administrator's password is needed to change the snapshots</message>
+    <defaults><allow_any>auth_admin</allow_any><allow_inactive>auth_admin</allow_inactive><allow_active>auth_admin_keep</allow_active></defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/argonix/bin/argonix-snapshots</annotate>
+  </action>
+  <action id="org.argonix.update">
+    <description>Install updates</description>
+    <message>An administrator's password is needed to install the update</message>
+    <defaults><allow_any>auth_admin</allow_any><allow_inactive>auth_admin</allow_inactive><allow_active>auth_admin</allow_active></defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/argonix/bin/argonix-update</annotate>
+  </action>
+  <action id="org.argonix.update-check">
+    <description>Look for updates</description>
+    <message>A password is needed to look for updates</message>
+    <defaults><allow_any>auth_admin</allow_any><allow_inactive>auth_admin</allow_inactive><allow_active>yes</allow_active></defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/argonix/bin/argonix-update-check</annotate>
+  </action>
+  <action id="org.argonix.browser">
+    <description>Add or remove a web browser</description>
+    <message>An administrator's password is needed to add or remove a web browser</message>
+    <defaults><allow_any>auth_admin</allow_any><allow_inactive>auth_admin</allow_inactive><allow_active>auth_admin_keep</allow_active></defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/argonix/bin/argonix-browser</annotate>
+  </action>
+  <action id="org.argonix.graphics">
+    <description>Change which graphics draw the desktop</description>
+    <message>An administrator's password is needed to change the graphics</message>
+    <defaults><allow_any>auth_admin</allow_any><allow_inactive>auth_admin</allow_inactive><allow_active>auth_admin_keep</allow_active></defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/argonix/bin/argonix-graphics</annotate>
+  </action>
+  <action id="org.argonix.firewall">
+    <message>An administrator's password is needed to change the firewall</message>
+    <defaults><allow_any>auth_admin</allow_any><allow_inactive>auth_admin</allow_inactive><allow_active>auth_admin_keep</allow_active></defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/argonix/bin/argonix-firewall</annotate>
+  </action>
+  <action id="org.argonix.remotelogin">
+    <message>An administrator's password is needed to change remote login</message>
+    <defaults><allow_any>auth_admin</allow_any><allow_inactive>auth_admin</allow_inactive><allow_active>auth_admin_keep</allow_active></defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/argonix/bin/argonix-remote-login</annotate>
+  </action>
+  <action id="org.argonix.disk">
+    <message>An administrator's password is needed to change how the disk is opened</message>
+    <defaults><allow_any>auth_admin</allow_any><allow_inactive>auth_admin</allow_inactive><allow_active>auth_admin</allow_active></defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/argonix/bin/argonix-disk</annotate>
+  </action>
+  <action id="org.argonix.share">
+    <description>Open a shared folder of another computer</description>
+    <message>A password is needed to open a shared folder of another computer</message>
+    <defaults><allow_any>auth_admin</allow_any><allow_inactive>auth_admin</allow_inactive><allow_active>yes</allow_active></defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/argonix/bin/argonix-share</annotate>
+  </action>
+</policyconfig>

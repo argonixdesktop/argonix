@@ -1,6 +1,6 @@
 #!/bin/bash
 # How long argon-display-wait waits for a graphics driver, for made-up computers. No root needed
-l=$(realpath "$(dirname "$0")/../../build/src/linux/login/argon-display-wait"); T=$(mktemp -d); trap 'rm -rf "$T"' EXIT; bad=0
+l=$(realpath "$(dirname "$0")/../../linux/login/argon-display-wait"); T=$(mktemp -d); trap 'rm -rf "$T"' EXIT; bad=0
 sed "s|/sys/class|$T/sys/class|; s|/run/udev|$T/run/udev|; s/seq 150/seq 10/; s/udevadm settle.*sleep 0.5/:/" "$l" > "$T/wait"
 [ "$(grep -c "$T\|seq 10)\|{ :; }" "$T/wait")" = 3 ] || { echo "FAIL: argon-display-wait is not as this test knows it"; exit 1; }
 # NAME, waits or goes, busy or idle for udev, then CONNECTOR:STATUS each

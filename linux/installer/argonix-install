@@ -1,0 +1,323 @@
+#!/bin/bash
+# argonix-install - puts the running live system onto a disk. The Installer runs it as root
+# usage: argonix-install disks     what there is: "disk NAME BYTES boot|removable|fixed MODEL", "part DISK START BYTES KIND", "free DISK START BYTES",
+#                                  "shrink DISK PART BYTES LEAST KIND" for one that can be made smaller, down to LEAST, and "stuck DISK KIND WHY"
+#        argonix-install run       settings come on standard input as lines key=value, then an empty line:
+#                                  disk, mode (erase, free or shrink), part and room (which one gives how many bytes),
+#                                  name, user, password, host, zone, zonemode (automatic or manual),
+#                                  encrypt (yes: the password opens the disk too), browser (chrome, firefox or none)
+# Tells how it goes in lines: "step TEXT", "progress 0..100", "error TEXT", "recovery KEY" (opens an encrypted disk), "done"
+set -uo pipefail
+export PATH=/usr/bin LC_ALL=C.UTF-8
+target=/run/argonix-target
+esp=$((1 << 30)) mib=1048576 need=$((16 << 30))
+source=${ARGONIX_SOURCE:-/run/archiso/airootfs}
+fast=${ARGONIX_FAST:-/run/archiso/bootmnt/argonix/fast}
+
+# the disks the live system runs from, through loops and mappings. Never offered
+own_disks() {
+    local s back
+    for s in $(findmnt -rno SOURCE /run/archiso/bootmnt; findmnt -rno SOURCE /run/argonix/stick; findmnt -rno SOURCE /run/archiso/img_dev); do
+        lsblk -nrso NAME,TYPE "$s" 2> /dev/null | awk '$2 == "disk" { print $1 }'
+        back=$(losetup -nO BACK-FILE "$s" 2> /dev/null)
+        [ -z "$back" ] || lsblk -nrso NAME,TYPE "$(findmnt -nro SOURCE -T "$back")" 2> /dev/null | awk '$2 == "disk" { print $1 }'
+    done | sort -u
+}
+in_use() { lsblk -nro MOUNTPOINTS "/dev/$1" | grep -q .; }
+# the largest free part, in bytes: start and size
+# sfdisk lists free space with all its columns whatever it is asked for, the bytes are the last one
+largest_free() { sfdisk --list-free --bytes -q "/dev/$1" 2> /dev/null | awk -v s="$(blockdev --getss "/dev/$1")" 'NR > 1 && $NF + 0 > b { b = $NF + 0; a = $1 * s } END { if (b) printf "%.0f %.0f\n", a, b }'; }
+
+# the bytes between a place on the disk and the next partition: start and size
+free_at() { sfdisk --list-free --bytes -q "/dev/$1" 2> /dev/null | awk -v s="$(blockdev --getss "/dev/$1")" -v at="$2" 'NR > 1 { a = $1 * s; if (a <= at + 2097152 && a + $NF > at) printf "%.0f %.0f\n", a, $NF }' | head -1; }
+
+# the least a file system could be made, in bytes, with room to go on working. Changes nothing. Fails with a reason
+least() {
+    local dev=$1 type=$2 at=/run/argonix-look n
+    case $type in
+    ntfs)
+        n=$(ntfsresize --info --force --no-progress-bar "$dev" 2>&1)
+        case $n in *hibernat*|*'unsafe state'*|*'Fast Startup'*) echo asleep; return 1 ;; *'scheduled for check'*|*'chkdsk'*'reboot'*|*nconsistent*) echo check; return 1 ;; esac
+        n=$(sed -n 's/.*You might resize at \([0-9]*\) bytes.*/\1/p' <<< "$n"); [ -n "$n" ] || { echo check; return 1; } ;;
+    ext4|ext3)
+        e2fsck -n "$dev" > /dev/null 2>&1 || { echo check; return 1; }
+        n=$(resize2fs -P "$dev" 2> /dev/null | sed -n 's/.*: *\([0-9]*\)$/\1/p'); [ -n "$n" ] || { echo check; return 1; }
+        n=$((n * $(dumpe2fs -h "$dev" 2> /dev/null | sed -n 's/^Block size: *//p'))) ;;
+    btrfs)
+        mkdir -p "$at"; mount -t btrfs -o ro,rescue=nologreplay "$dev" "$at" 2> /dev/null || { echo check; return 1; }
+        if [ "$(btrfs filesystem show "$at" 2> /dev/null | grep -c ' devid ')" = 1 ]; then n=$(btrfs inspect-internal min-dev-size "$at" 2> /dev/null | awk '{ print $1 }'); else n=; fi
+        umount "$at"; [ -n "$n" ] || { echo several; return 1; } ;;
+    BitLocker) echo locked; return 1 ;;
+    *) echo unknown; return 1 ;;
+    esac
+    # a tenth more, and never less than 4 GiB of air
+    echo $(((n + n / 10 + (4 << 30)) / mib * mib))
+}
+
+disks() {
+    local own name size ro rm model kind
+    own=$(own_disks)
+    while read -r name size ro rm model; do
+        case $name in zram*|loop*|sr*|fd*|ram*|md*|dm-*) continue ;; esac
+        [ "$ro" = 1 ] || [ "$size" = 0 ] && continue
+        kind=fixed; [ "$rm" = 1 ] && kind=removable
+        if grep -qx "$name" <<< "$own" || in_use "$name"; then kind=boot; fi
+        echo "disk $name $size $kind ${model:-Disk}"
+        lsblk -nrbo TYPE,START,SIZE,PARTTYPENAME,FSTYPE "/dev/$name" | while read -r t start bytes type fs; do
+            [ "$t" = part ] || continue
+            type=$(printf '%b' "$type")
+            case $type in
+                *EFI*) k=EFI ;; *Microsoft*|*Windows*) k=Windows ;; *Apple*) k=macOS ;; *Linux*) k=Linux ;; *) k=${fs:-Other} ;;
+            esac
+            echo "part $name $((start * 512)) $bytes $k"
+        done
+        [ "$(lsblk -dnro PTTYPE "/dev/$name")" = gpt ] || continue
+        set -- $(largest_free "$name")
+        [ -z "${2:-}" ] || echo "free $name $1 $2"
+        set --
+        [ "$kind" != boot ] || continue
+        lsblk -nrbo KNAME,TYPE,SIZE,FSTYPE,PARTTYPE "/dev/$name" | while read -r part t bytes fs type; do
+            [ "$t" = part ] && [ "$bytes" -ge "$need" ] || continue
+            # not Windows' own places for starting and repairing
+            case $type in c12a7328-*|de94bba4-*|e3c9e316-*) continue ;; esac
+            case $fs in ntfs|BitLocker) k=Windows ;; ext4|ext3|btrfs) k=Linux ;; *) continue ;; esac
+            if n=$(least "/dev/$part" "$fs"); then
+                if [ $((bytes - n)) -ge "$need" ]; then echo "shrink $name $part $bytes $n $k"; else echo "stuck $name $k full"; fi
+            else
+                echo "stuck $name $k $n"
+            fi
+        done
+    done < <(lsblk -dnbo NAME,SIZE,RO,RM,MODEL)
+}
+
+fail() { echo "error $*"; exit 1; }
+undo() { umount -R "$target" 2> /dev/null; [ ! -e /dev/mapper/argonix ] || cryptsetup close argonix 2> /dev/null; rmdir "$target" 2> /dev/null; }
+in_target() { arch-chroot "$target" "$@"; }
+
+# Argonix's two partitions into the gap start, size
+fill() {
+    [ "${size:-0}" -ge $((need - 16 * mib)) ] || stop "There is not enough free space."
+    # inside the gap, on whole MiB
+    size=$((start + size)); start=$(( (start + mib - 1) / mib * mib )); size=$(( (size - start) / mib * mib - 2 * mib ))
+    printf 'start=%s, size=%s, type=U, name="Argonix Start"\nstart=%s, size=%s, type=L, name="Argonix"\n' \
+        $((start / sector)) $((esp / sector)) $(((start + esp) / sector)) $(((size - esp) / sector)) |
+        sfdisk --append --wipe-partitions always "$dev" || stop "The free space could not be used."
+}
+
+# makes the partition part smaller by room bytes, first what is in it, then itself, and uses what that leaves
+shrink() {
+    local p=/dev/$part fs min bytes to number begin at=/run/argonix-look
+    [[ $part =~ ^[a-zA-Z0-9]+$ && $room =~ ^[0-9]{1,18}$ ]] && [ -b "$p" ] && [ "$(lsblk -dnro PKNAME "$p")" = "$disk" ] || stop "The partition is gone."
+    fs=$(lsblk -dnro FSTYPE "$p"); bytes=$(blockdev --getsize64 "$p"); number=$(lsblk -dnro PARTN "$p"); begin=$(($(lsblk -dnro START "$p") * 512))
+    say "step Making room"
+    min=$(least "$p" "$fs") || stop "That system cannot be made smaller. Nothing was changed."
+    to=$(( (bytes - room) / mib * mib ))
+    [ "$room" -ge "$need" ] && [ "$to" -ge "$min" ] || stop "There is not enough free space."
+    # what the partitions were, in case somebody has to put them back
+    sfdisk --dump "$dev" > /run/argonix-partitions-before.txt; cat /run/argonix-partitions-before.txt
+    case $fs in
+    ntfs)
+        # the whole thing once without writing
+        ntfsresize --force --no-progress-bar --no-action --size "$to" "$p" || stop "That system cannot be made smaller. Nothing was changed."
+        # yes ends by a broken pipe, that is no failure of the resizing
+        ntfsresize --force --force --no-progress-bar --size "$to" "$p" < <(yes 2> /dev/null) || stop "Windows could not be made smaller. Start Windows once, it checks its disk." ;;
+    ext4|ext3) e2fsck -fp "$p"; [ $? -le 1 ] || stop "That system cannot be made smaller. Nothing was changed."
+        resize2fs "$p" "$((to / 1024))K" || stop "That system could not be made smaller." ;;
+    btrfs) mkdir -p "$at"; mount -t btrfs "$p" "$at" && btrfs filesystem resize "$to" "$at" || { umount "$at"; stop "That system could not be made smaller."; }
+        umount "$at" || stop "That system could not be made smaller." ;;
+    *) stop "That system cannot be made smaller. Nothing was changed." ;;
+    esac
+    sync
+    # only the size changes, its place, name and number stay
+    echo ", $((to / sector))" | sfdisk --no-reread -N "$number" "$dev" || stop "The partition could not be made smaller."
+    partprobe "$dev" 2> /dev/null || blockdev --rereadpt "$dev"; udevadm settle -t 10
+    [ "$(blockdev --getsize64 "$p")" = "$to" ] || stop "The partition could not be made smaller."
+    read -r start size < <(free_at "$disk" $((begin + to)))
+    fill
+}
+
+# the stick starts everywhere, its packages for x86_64_v3 are for processors from about 2013 on
+fast_processor() { [ -d "$fast" ] && /usr/lib/ld-linux-x86-64.so.2 --help | grep -q '^ *x86-64-v3 (supported'; }
+
+# puts the faster packages in place of the ones that run everywhere
+faster() {
+    local line hook h=$target/etc/pacman.d/hooks
+    say "step Fitting it to this processor"
+    cp "$target/usr/share/argonix/pacman-fast.conf" "$target/etc/pacman.conf"
+    # the start files and the picker are made once, further down
+    mkdir -p "$h"
+    for hook in 60-mkinitcpio-remove 90-mkinitcpio-install 91-argonix-startup-picture 95-argonix-boot; do ln -s /dev/null "$h/$hook.hook"; done
+    mount --bind "$fast" "$target/mnt" || stop "The packages for this processor could not be read."
+    in_target sh -c 'pacman -U --noconfirm --noprogressbar /mnt/*.pkg.tar.zst < /dev/null; echo "ended $?"' 2>&1 | while read -r line; do
+        echo "$line"
+        [[ $line =~ ^\(\ *([0-9]+)/([0-9]+)\)\ (upgrading|installing|reinstalling|downgrading) ]] && say "progress $((66 + BASH_REMATCH[1] * 20 / BASH_REMATCH[2]))"
+        [[ $line != ended* ]] || echo "${line#ended }" > /run/argonix-fast
+    done
+    [ "$(cat /run/argonix-fast)" = 0 ] || stop "The packages for this processor could not be installed. The stick may have errors."
+    umount "$target/mnt"
+    for hook in 60-mkinitcpio-remove 90-mkinitcpio-install 91-argonix-startup-picture 95-argonix-boot; do rm "$h/$hook.hook"; done
+    rmdir --ignore-fail-on-non-empty "$h"
+}
+
+run() {
+    local line key disk= mode= part= room= name= user= password= host= zone= zonemode= encrypt= browser= recovery=
+    while IFS= read -r line && [ -n "$line" ]; do
+        key=${line%%=*}
+        case $key in disk|mode|part|room|name|user|password|host|zone|zonemode|encrypt|browser) printf -v "$key" '%s' "${line#*=}" ;; esac
+    done
+    [ "$(id -u)" = 0 ] || fail "Only an administrator can install."
+    [ -d "$source/usr" ] || fail "This is not the live system."
+    [[ $disk =~ ^[a-zA-Z0-9]+$ && -b /dev/$disk ]] || fail "The disk is gone."
+    [ "$(lsblk -dnro TYPE "/dev/$disk")" = disk ] || fail "That is not a disk."
+    if own_disks | grep -qx "$disk" || in_use "$disk"; then fail "The disk is in use."; fi
+    [[ $user =~ ^[a-z_][a-z0-9_-]{0,30}$ ]] || fail "The account name is not allowed."
+    ! grep -q "^$user:" "$source/etc/passwd" || [ "$user" = live ] || fail "The account name is taken by the system."
+    [ "$user" != live ] || fail "The account name is taken by the system."
+    [ -n "$password" ] || fail "A password is needed."
+    [[ $host =~ ^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$ ]] || fail "The computer's name is not allowed."
+    [[ $zone =~ ^[A-Za-z0-9_+/-]+$ && -f /usr/share/zoneinfo/$zone ]] || zone=UTC
+    name=${name//[:,]/ }
+    [ -d /sys/firmware/efi ] || fail "Argonix needs a computer that starts with UEFI."
+
+    trap undo EXIT
+    local dev=/dev/$disk start size before made boot root sector
+    exec 9>&1
+    say() { echo "$*" >&9; }
+    # what the tools have to say goes to the log beside it
+    exec > /run/argonix-install.log 2>&1
+    set -x; { set +x; } 2> /dev/null
+    stop() { say "error $*"; tail -n 5 /run/argonix-install.log | sed 's/^/log /' >&9; exit 1; }
+
+    say "step Preparing the disk"; say "progress 1"
+    sector=$(blockdev --getss "$dev")
+    if [ "$mode" = erase ]; then
+        [ "$(blockdev --getsize64 "$dev")" -ge "$need" ] || stop "The disk is too small."
+        wipefs -af "$dev"
+        printf 'label: gpt\nsize=%s, type=U, name="Argonix Start"\ntype=L, name="Argonix"\n' "$((esp / sector))" | sfdisk --wipe always --wipe-partitions always "$dev" || stop "The disk could not be divided."
+    elif [ "$mode" = free ]; then
+        read -r start size < <(largest_free "$disk")
+        fill
+    elif [ "$mode" = shrink ]; then
+        shrink
+    else
+        stop "Neither the whole disk nor its free space was chosen."
+    fi
+    partprobe "$dev" 2> /dev/null || blockdev --rereadpt "$dev"; udevadm settle -t 10
+    # the two that begin where they were put, there may be another Argonix on the disk
+    made=$(lsblk -nrbo PATH,PARTLABEL,START "$dev" | awk -v from="$((${start:-0} / 512))" '$2 ~ /^Argonix/ && $3 >= from { print $3, $1, $2 }' | sort -n | head -2)
+    boot=$(awk 'NR == 1 { print $2 }' <<< "$made"); root=$(awk 'NR == 2 { print $2 }' <<< "$made")
+    [ -b "$boot" ] && [ -b "$root" ] || stop "The new partitions did not show up."
+
+    if [ "$encrypt" = yes ]; then
+        say "step Encrypting the disk"; say "progress 2"
+        [ ! -e /dev/mapper/argonix ] || cryptsetup close argonix || stop "The disk is in use."
+        printf '%s' "$password" | cryptsetup luksFormat --batch-mode --type luks2 --label Argonix --key-file=- "$root" || stop "The disk could not be encrypted."
+        recovery=$(printf '%s\n' "$password" | ARGONIX_DISK=$root /usr/lib/argonix/bin/argonix-disk recovery) && [ ${#recovery} = 29 ] || stop "The recovery key could not be made."
+        printf '%s' "$password" | cryptsetup open --type luks2 --allow-discards --key-file=- "$root" argonix || stop "The disk could not be encrypted."
+        udevadm settle -t 10; root=/dev/mapper/argonix
+    fi
+    say "step Making the file systems"; say "progress 3"
+    mkfs.vfat -F 32 -n ARGONIXBOOT "$boot" && mkfs.btrfs -f -L Argonix "$root" || stop "The file systems could not be made."
+    mkdir -p "$target"
+    mount "$root" "$target" && btrfs subvolume create "$target/@" && btrfs subvolume create "$target/@home" && umount "$target" || stop "The disk could not be prepared."
+    mount -o compress=zstd:1,noatime,subvol=@ "$root" "$target" && mkdir -p "$target"/{home,boot} &&
+        mount -o compress=zstd:1,noatime,subvol=@home "$root" "$target/home" && mount -o umask=0077 "$boot" "$target/boot" || stop "The disk could not be opened."
+
+    say "step Copying Argonix"
+    local bytes at last=4 share=78
+    fast_processor && share=62
+    bytes=$(du -sxb "$source" | cut -f1)
+    mkfifo /run/argonix-copy
+    ( cd "$source" && tar --one-file-system --xattrs --xattrs-include='*' --acls --numeric-owner -cf - . 2> /dev/null
+      echo $? > /run/argonix-copied ) | tar --xattrs --xattrs-include='*' --acls --numeric-owner --checkpoint=4000 --checkpoint-action='echo=at %u' -xpf - -C "$target" 2> /run/argonix-copy &
+    local copy=$!
+    while read -r line; do
+        case $line in
+        *' at '[0-9]*|'at '*) at=$((4 + ${line##* } * 10240 * share / bytes)); [ "$at" -gt $((share + 4)) ] && at=$((share + 4)); [ "$at" -gt "$last" ] && last=$at && say "progress $at" ;;
+        *) echo "$line" ;;
+        esac
+    done < /run/argonix-copy
+    wait "$copy" && [ "$(cat /run/argonix-copied)" = 0 ] || { rm -f /run/argonix-copy; stop "Copying stopped. The disk or the stick may have errors."; }
+    rm -f /run/argonix-copy
+
+    say "step Making it yours"; say "progress $((share + 5))"
+    # what only a live system has
+    rm -f "$target"/etc/{sysusers.d/argon-live.conf,mkinitcpio.conf.d/argon-live.conf,systemd/journald.conf.d/volatile.conf} \
+        "$target/etc/systemd/system-generators/systemd-gpt-auto-generator" "$target"/etc/systemd/system/graphical.target.wants/argonix-{live-addons,keyring}.service
+    sed -i '/Install Argonix/d;/argonix-get-browser/d' "$target/etc/argonix/dock"
+    : > "$target/etc/machine-id"; systemd-machine-id-setup --root="$target"
+    in_target pacman -Rdd --noconfirm argonix-installer mkinitcpio-archiso
+    in_target userdel -r live
+    echo "$host" > "$target/etc/hostname"
+    printf '127.0.0.1 localhost\n::1 localhost\n127.0.1.1 %s\n' "$host" > "$target/etc/hosts"
+    ln -sf "/usr/share/zoneinfo/$zone" "$target/etc/localtime"
+    mkdir -p "$target/etc/argonix"; case $zonemode in automatic|manual) echo "$zonemode" > "$target/etc/argonix/timezone" ;; esac
+    # Windows keeps the computer's clock in local time, both are right only when Argonix does too
+    if lsblk -nro FSTYPE | grep -qx -e ntfs -e BitLocker; then printf '0.0 0 0.0\n0\nLOCAL\n' > "$target/etc/adjtime"; else rm -f "$target/etc/adjtime"; fi
+    sed -i 's/^#\(en_US.UTF-8 UTF-8\)/\1/' "$target/etc/locale.gen"; in_target locale-gen
+    echo 'LANG=en_US.UTF-8' > "$target/etc/locale.conf"
+    in_target useradd -m -G wheel -s /usr/bin/fish -c "$name" "$user" || stop "The account could not be made."
+    # on a pipe, a program's arguments can be read by everybody
+    printf '%s:%s\n' "$user" "$password" | in_target chpasswd || stop "The password could not be set."
+    password=
+    # networks joined while trying it out
+    cp -a /etc/NetworkManager/system-connections/. "$target/etc/NetworkManager/system-connections/" 2> /dev/null
+    in_target pacman-key --init; in_target pacman-key --populate
+    fast_processor && faster
+
+    local bid rid
+    bid=$(blkid -s UUID -o value "$boot"); rid=$(blkid -s UUID -o value "$root")
+    cat > "$target/etc/fstab" <<F
+# made by the Argonix installer
+UUID=$rid / btrfs compress=zstd:1,noatime,subvol=@ 0 0
+UUID=$rid /home btrfs compress=zstd:1,noatime,subvol=@home 0 0
+UUID=$bid /boot vfat umask=0077 0 2
+F
+    in_target systemctl enable argon-fans.service fstrim.timer
+
+    say "step Making it start"; say "progress 87"
+    mkdir -p "$target/etc/mkinitcpio.conf.d"
+    local hooks='autodetect microcode modconf kms keyboard keymap block filesystems'
+    # the password can be typed on any keyboard, not only on one that was there today
+    [ "$encrypt" != yes ] || hooks='keyboard autodetect microcode modconf kms keymap block argonix_unlock filesystems'
+    printf 'HOOKS=(base udev plymouth %s argonix_snapshot fsck)\nCOMPRESSION="zstd"\n' "$hooks" > "$target/etc/mkinitcpio.conf.d/argonix.conf"
+    local modules kernel
+    for modules in "$target"/usr/lib/modules/*/pkgbase; do
+        kernel=$(cat "$modules")
+        install -m600 "$(dirname "$modules")/vmlinuz" "$target/boot/vmlinuz-$kernel"
+        printf 'ALL_kver="/boot/vmlinuz-%s"\nPRESETS=("default")\ndefault_image="/boot/initramfs-%s.img"\n' "$kernel" "$kernel" > "$target/etc/mkinitcpio.d/$kernel.preset"
+        in_target mkinitcpio -p "$kernel"
+        [ -s "$target/boot/initramfs-$kernel.img" ] || stop "The start files could not be made."
+        [ "$kernel" = linux-cachyos ] && break
+    done
+    # started without a driver that makes trouble here, it stays without
+    ARGONIX_BOOT_OPTIONS="quiet splash loglevel=3 systemd.show_status=false rd.udev.log_level=3 vt.global_cursor_default=0$(grep -o ' module_blacklist=[^ ]*' /proc/cmdline)" \
+        in_target argonix-snapshots setup || stop "The computer's start menu could not be changed."
+
+    say "step Finishing"; say "progress 95"
+    # programs this very computer needs. Without them it starts just as well
+    ARGONIX_ROOT=$target /usr/lib/argonix/bin/argonix-addon install --matching || say "log The add-on for this computer was not installed"
+    # from who makes it. Without the internet it comes as soon as the new system has some
+    case $browser in
+    chrome|firefox)
+        [ "$browser" = chrome ] && say "step Getting Google Chrome" || say "step Getting Firefox"
+        echo "$browser" > "$target/etc/argonix/browser-wanted"
+        in_target timeout 900 /usr/lib/argonix/bin/argonix-browser wanted || say "log The browser comes later"
+        ;;
+    *) echo /usr/share/applications/argonix-get-browser.desktop >> "$target/etc/argonix/dock" ;;
+    esac
+    say "progress 98"
+    # the first one to go back to
+    in_target argonix-snapshots create "As it was installed" || say "log The first snapshot was not made"
+    sync; umount -R "$target" || stop "The disk could not be closed."
+    [ "$encrypt" != yes ] || cryptsetup close argonix || say "log The encrypted disk was not closed"
+    trap - EXIT; rmdir "$target"
+    [ -z "$recovery" ] || say "recovery $recovery"
+    say "progress 100"; say "done"
+}
+
+case ${1:-} in
+disks) disks ;;
+run) run ;;
+*) sed -n '2,9s/^# //p' "$0" >&2; exit 2 ;;
+esac

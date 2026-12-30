@@ -33,7 +33,7 @@ package_argonix() {
     install -m644 "$s"/bin/argonix-name{.bin,s.txt} "$r/bin/"
     # AppKit looks for its key bindings and pictures in the framework beside its library
     cp -dR --preserve=mode,timestamps "$s"/lib/*.so* "$s"/lib/*.framework "$s"/lib/glibc-hwcaps "$s/lib/argonix-mic.conf" "$r/lib/"
-    local l=$ARGON_TOP/build/src/linux
+    local l=$ARGON_TOP/linux
     install -Dm644 "$l/fans/argon-fans.service" "$pkgdir/usr/lib/systemd/system/argon-fans.service"
     install -Dm755 "$l/power/argon-power" "$r/bin/argon-power"
     install -Dm644 "$l/power/argon-power.service" "$pkgdir/usr/lib/systemd/system/argon-power.service"
@@ -84,9 +84,9 @@ package_argonix() {
     install -Dm644 "$config/argonix-portals.conf" "$pkgdir/usr/share/xdg-desktop-portal/argonix-portals.conf"
     install -Dm644 "$ARGON_TOP/packaging/argon/argonix.desktop" "$pkgdir/usr/share/wayland-sessions/argonix.desktop"
     install -Dm644 "$ARGON_TOP/icons/argonix-symbol-black.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/argonix.svg"
-    install -Dm644 -t "$pkgdir/usr/share/licenses/argonix" "$ARGON_TOP"/build/src/{NOTICE,APPLE_LICENSE.txt,PUREDARWIN_LICENSE.txt}
+    install -Dm644 -t "$pkgdir/usr/share/licenses/argonix" "$ARGON_TOP"/{NOTICE,APPLE_LICENSE.txt,PUREDARWIN_LICENSE.txt}
     install -Dm644 "$ARGON_TOP/build/rust/LICENSES-crates.txt" "$pkgdir/usr/share/licenses/argonix/LICENSES-crates.txt"
-    [ ! -d "$ARGON_TOP/build/src/LICENSES" ] || cp -r "$ARGON_TOP/build/src/LICENSES" "$pkgdir/usr/share/licenses/argonix/"
+    cp -r "$ARGON_TOP/LICENSES" "$pkgdir/usr/share/licenses/argonix/"
     chmod -R u=rwX,go=rX "$r"
 }
 
@@ -119,7 +119,7 @@ package_argonix-login() {
 package_argonix-release() {
     pkgdesc='Name of the Argonix distribution'
     depends=(fastfetch argonix-keyring)
-    local l=$ARGON_TOP/build/src/linux/greeting
+    local l=$ARGON_TOP/linux/greeting
     install -Dm644 -t "$pkgdir/usr/share/argonix" "$l/logo.txt" "$l/fastfetch.jsonc"
     install -Dm644 -t "$pkgdir/usr/share/fish/vendor_functions.d" "$l/fish_greeting.fish"
     # kernel addresses are for administrators, and nobody is led into a file somebody else put into /tmp
@@ -141,7 +141,7 @@ package_argonix-boot() {
     pkgdesc='Startup picker and snapshots of the Argonix system'
     depends=(bash btrfs-progs coreutils cryptsetup efibootmgr findutils mkinitcpio util-linux)
     license=('MPL-2.0 OR BSD-2-Clause' BSD-2-Clause)
-    local l=$ARGON_TOP/build/src/linux/boot s=$ARGON_TOP/build/stage/share/boot
+    local l=$ARGON_TOP/linux/boot s=$ARGON_TOP/build/stage/share/boot
     install -Dm755 "$l/argonix-snapshots" "$pkgdir/usr/lib/argonix/bin/argonix-snapshots"
     install -d "$pkgdir/usr/bin"; ln -s ../lib/argonix/bin/argonix-snapshots "$pkgdir/usr/bin/argonix-snapshots"
     install -Dm644 -t "$pkgdir/usr/share/argonix/boot" "$s/argonix.efi" "$s/startup.bin"
@@ -161,7 +161,7 @@ package_argonix-boot() {
 package_argonix-installer() {
     pkgdesc='Puts the running live system of Argonix onto a disk'
     depends=("argonix=$pkgver" arch-install-scripts "argonix-boot=$pkgver" btrfs-progs dosfstools e2fsprogs ntfsprogs parted polkit mkinitcpio)
-    local s=$ARGON_TOP/build/stage r=$pkgdir/usr/lib/argonix l=$ARGON_TOP/build/src/linux
+    local s=$ARGON_TOP/build/stage r=$pkgdir/usr/lib/argonix l=$ARGON_TOP/linux
     install -d "$r/Applications" "$pkgdir/usr/share/licenses"
     cp -dR --preserve=mode,timestamps "$s/Applications/Install Argonix.app" "$r/Applications/"
     install -Dm755 "$s/bin/argonix-install" "$r/bin/argonix-install"

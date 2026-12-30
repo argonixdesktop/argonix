@@ -1,0 +1,4 @@
+#!/bin/sh
+# argonix-update-check - looks for updates now, for Settings. Its own program, as polkit lets everybody at the computer do that
+# Copyright (c) 2026 The Argonix contributors, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+exec /usr/bin/systemctl start argonix-update.service

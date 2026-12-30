@@ -1,0 +1,30 @@
+[Unit]
+Description=The person's fan curves and power mode
+After=power-profiles-daemon.service asusd.service
+ConditionPathExists=/etc/argonix/fans
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/argonix/bin/argon-fans apply
+# the rest of the system is none of its business
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+
+[Install]
+WantedBy=graphical.target

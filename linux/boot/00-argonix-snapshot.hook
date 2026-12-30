@@ -1,0 +1,12 @@
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Operation = Remove
+Type = Package
+Target = *
+
+[Action]
+Description = Keeping the system as it is, to go back to...
+When = PreTransaction
+Exec = /usr/bin/argonix-snapshots before
+NeedsTargets

@@ -1,0 +1,14 @@
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Operation = Remove
+Type = Path
+Target = usr/lib/modules/*/vmlinuz
+Target = usr/share/argonix/boot/*
+Target = usr/lib/initcpio/*
+Target = usr/lib/firmware/*
+
+[Action]
+Description = Updating the startup picker...
+When = PostTransaction
+Exec = /usr/bin/argonix-snapshots update

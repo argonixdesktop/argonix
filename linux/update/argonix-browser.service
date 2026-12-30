@@ -1,0 +1,16 @@
+[Unit]
+Description=Gets the browser that was chosen while installing
+After=network-online.target
+ConditionPathExists=/etc/argonix/browser-wanted
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/argonix/bin/argonix-browser wanted
+# until there is a way to the internet
+Restart=on-failure
+RestartSec=20
+RestartSteps=6
+RestartMaxDelaySec=5min
+Nice=10
+IOSchedulingClass=idle

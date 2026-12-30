@@ -1,0 +1,10 @@
+/* the Force Quit window */
+"Force Quit\U2026" = "Sofort beenden\U2026";
+"Force Quit Applications" = "Programme sofort beenden";
+"If an app doesn't respond, select it and click Force Quit." = "Reagiert ein Programm nicht, wähle es aus und klicke auf „Sofort beenden“.";
+"Control-Alt-Delete opens this window." = "Strg-Alt-Entf öffnet dieses Fenster.";
+"Force Quit" = "Sofort beenden";
+"Do you want to force “%@” to quit?" = "Möchtest du „%@“ sofort beenden?";
+"You will lose any unsaved changes." = "Nicht gesicherte Änderungen gehen verloren.";
+"“%@” could not be ended." = "„%@“ konnte nicht beendet werden.";
+"Cancel" = "Abbrechen";

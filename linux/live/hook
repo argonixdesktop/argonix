@@ -1,0 +1,49 @@
+#!/usr/bin/ash
+# argonix_stick - finds the live image where it lies as a file on a stick, as with Ventoy, and says so when it is nowhere
+# SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+
+run_hook() {
+    # a way to it was given already, in GRUB's loopback configuration for one
+    [ "$mount_handler" = archiso_mount_handler ] && [ -n "$archisosearchuuid" ] && export mount_handler=argonix_mount_handler
+}
+
+# looks through one partition, two folders deep
+_argonix_look() {
+    local iso
+    mount --mkdir -r -o x-initrd.mount "$1" /run/argonix/stick 2> /dev/null || return 1
+    for iso in /run/argonix/stick/*.iso /run/argonix/stick/*/*.iso /run/argonix/stick/*/*/*.iso; do
+        [ -f "$iso" ] || continue
+        [ "$(blkid -p -s UUID -o value "$iso" 2> /dev/null)" = "$archisosearchuuid" ] || continue
+        archisodevice=$(losetup --find --show --read-only -- "$iso") && return 0
+    done
+    umount /run/argonix/stick
+    return 1
+}
+
+argonix_mount_handler() {
+    local tries=0 dev type found=
+    modprobe -qa loop exfat ntfs3 vfat ext4 btrfs 2> /dev/null
+    while [ $tries -lt 45 ]; do
+        dev=$(blkid -U "$archisosearchuuid" 2> /dev/null)
+        [ -b "$dev" ] && { archisodevice=$dev; found=1; break; }
+        # sticks need a moment, and one written directly is found above by then
+        if [ $tries -ge 3 ]; then
+            for dev in $(lsblk -rpno NAME,TYPE | awk '$2 == "part" { print $1 }'); do
+                type=$(blkid -p -s TYPE -o value "$dev" 2> /dev/null)
+                case $type in exfat|ntfs|vfat|ext4|btrfs) _argonix_look "$dev" && { found=1; break 2; } ;; esac
+            done
+        fi
+        sleep 1
+        tries=$((tries + 1))
+    done
+    if [ -z "$found" ]; then
+        plymouth quit 2> /dev/null
+        echo
+        echo "  Argonix was not found on any stick or disk."
+        echo "  Try another USB port, or write the image to the stick again."
+        echo
+        launch_interactive_shell
+    fi
+    archisosearchfilename=
+    archiso_mount_handler "$@"
+}

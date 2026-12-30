@@ -2,7 +2,7 @@
 # What argonix-firewall lets through, between two private networks: nothing of this computer's own is touched. No root needed
 set -u
 if [ -z "${1:-}" ]; then
-    d=$(mktemp -d); sed "s#/etc/argonix#$d/etc#g" "$(dirname "$0")/../build/src/linux/firewall/argonix-firewall" > "$d/fw"
+    d=$(mktemp -d); sed "s#/etc/argonix#$d/etc#g" "$(dirname "$0")/../linux/firewall/argonix-firewall" > "$d/fw"
     exec timeout 100 unshare -r -n bash "$0" "$d/fw"
 fi
 fw=$1; bad=0

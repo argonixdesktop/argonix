@@ -1,0 +1,14 @@
+#!/usr/bin/ash
+# argonix-unlock DEVICE NAME [OPTION]   opens an encrypted disk with what comes on standard input. A recovery key may be typed
+# in small letters and without its hyphens
+# Only what mkinitcpio's busybox has may be used here, tr is not in it
+# SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+pw=$(cat)
+try() { printf '%s' "$1" | cryptsetup open --type luks2 --tries 1 --key-file=- $discard "$dev" "$name" > /dev/null 2>&1; }
+dev=$1 name=$2 discard=$3
+[ -n "$pw" ] || exit 1
+try "$pw" && exit 0
+key=$(printf '%s' "$pw" | sed 's/[ -]//g;y/abcdefghijklmnopqrstuvwxyz/ABCDEFGHIJKLMNOPQRSTUVWXYZ/')
+case $key in *[!A-Z2-9]*) exit 1 ;; esac
+[ ${#key} = 24 ] || exit 1
+try "$(printf '%s' "$key" | sed 's/..../&-/g;s/-$//')"

@@ -1,0 +1,83 @@
+/* No comment provided by engineer. */
+"Files" = "Files";
+
+/* No comment provided by engineer. */
+"Web" = "Web";
+
+/* No comment provided by engineer. */
+"Calculator" = "Calculator";
+
+/* No comment provided by engineer. */
+"Maps" = "Maps";
+
+/* No comment provided by engineer. */
+"Settings" = "Settings";
+
+/* No comment provided by engineer. */
+"Terminal" = "Terminal";
+
+/* No comment provided by engineer. */
+"Trash" = "Trash";
+
+/* No comment provided by engineer. */
+"Text Editor" = "Text Editor";
+
+/* No comment provided by engineer. */
+"Activity" = "Activity";
+
+/* No comment provided by engineer. */
+"Logs" = "Logs";
+
+/* No comment provided by engineer. */
+"Image Viewer" = "Image Viewer";
+
+/* No comment provided by engineer. */
+"Screenshot" = "Screenshot";
+
+/* No comment provided by engineer. */
+"Disks" = "Disks";
+
+
+/* No comment provided by engineer. */
+"Open" = "Open";
+
+/* No comment provided by engineer. */
+"Empty Trash" = "Empty Trash";
+
+/* No comment provided by engineer. */
+"Show in Finder" = "Show in Finder";
+
+/* No comment provided by engineer. */
+"Keep in Dock" = "Keep in Dock";
+
+/* No comment provided by engineer. */
+"Remove from Dock" = "Remove from Dock";
+
+/* No comment provided by engineer. */
+"Quit" = "Quit";
+
+/* No comment provided by engineer. */
+"Are you sure you want to permanently erase the items in the Trash?" = "Are you sure you want to permanently erase the items in the Trash?";
+
+/* No comment provided by engineer. */
+"You can't undo this action." = "You can't undo this action.";
+
+/* No comment provided by engineer. */
+"\"%@\" couldn't be deleted." = "\"%@\" couldn't be deleted.";
+
+/* No comment provided by engineer. */
+"Cancel" = "Cancel";
+
+"Downloads" = "Downloads";
+
+"Open in Files" = "Open in Files";
+
+"Empty folder" = "Empty folder";
+
+"Folder unavailable" = "Folder unavailable";
+
+"Applications" = "Applications";
+
+"Search Applications" = "Search Applications";
+
+"No applications found" = "No applications found";

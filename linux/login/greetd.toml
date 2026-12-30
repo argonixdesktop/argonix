@@ -1,0 +1,7 @@
+# greetd's settings with Argon's login screen, as /etc/greetd/config.toml
+[terminal]
+vt = 1
+
+[default_session]
+command = "@argonRoot@/bin/argon-login"
+user = "greeter"

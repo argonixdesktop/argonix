@@ -1,0 +1,39 @@
+#!/bin/sh
+# argon-power - full speed on computers without a battery. With one, balanced at the mains and saving power on the battery.
+# Runs as root at startup and when the charger comes or goes. A power mode chosen in Settings stays.
+# PROFILE=performance|balanced|power-saver in /etc/argonix/power decides for it
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+sys=${ARGON_SYS:-/sys} etc=${ARGON_ETC:-/etc/argonix}
+
+wanted() {
+    battery= mains=
+    for s in "$sys"/class/power_supply/*; do
+        [ -r "$s/type" ] || continue
+        # a mouse or a headset has a battery too
+        [ "$(cat "$s/scope" 2> /dev/null)" = Device ] && continue
+        case $(cat "$s/type") in
+        Battery) battery=1 ;;
+        Mains | USB*) [ "$(cat "$s/online" 2> /dev/null)" = 1 ] && mains=1 ;;
+        esac
+    done
+    if [ -z "$battery" ]; then echo performance; elif [ -n "$mains" ]; then echo balanced; else echo power-saver; fi
+}
+
+profile=$(sed -n 's/^PROFILE=\(performance\|balanced\|power-saver\)$/\1/p' "$etc/power" 2> /dev/null | tail -1)
+if [ -z "$profile" ]; then
+    grep -q '^profile' "$etc/fans" 2> /dev/null && exit 0
+    profile=$(wanted)
+fi
+[ "$1" = show ] && { echo "$profile"; exit 0; }
+
+# it saves the profile and tells the programs that show it
+busctl --timeout=5 set-property net.hadess.PowerProfiles /net/hadess/PowerProfiles net.hadess.PowerProfiles ActiveProfile s "$profile" 2> /dev/null && exit 0
+# not there, or the computer has no such profile: the processors themselves
+case $profile in performance) governor=performance hint=performance ;; balanced) governor=powersave hint=balance_performance ;; *) governor=powersave hint=power ;; esac
+for c in "$sys"/devices/system/cpu/cpufreq/policy*; do
+    # only drivers that also know a hint pick the speed themselves with powersave, others would stay at the lowest
+    [ "$governor" = powersave ] && [ ! -e "$c/energy_performance_preference" ] && governor=schedutil
+    grep -qw "$governor" "$c/scaling_available_governors" 2> /dev/null && echo "$governor" > "$c/scaling_governor"
+    [ "$governor" = performance ] || echo "$hint" > "$c/energy_performance_preference" 2> /dev/null
+done
+exit 0

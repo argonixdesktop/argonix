@@ -1,0 +1,31 @@
+# Argonix
+Argonix	The Linux side of this desktop: Settings, Control Center, System Monitor, login, packages	MPL-2.0 or BSD-2-Clause	argonix.txt
+Argon	The desktop Argonix grew from. © The PureDarwin Project and its contributors	MPL-2.0 or BSD-2-Clause	puredarwin-notice.txt
+PureDarwin	Terms of the project	BSD-style	puredarwin.txt
+
+# Frameworks and desktop
+CoreFoundation, Foundation	© Apple Inc., from Apple's open source releases	APSL 2.0	apple.txt
+AppKit, CoreGraphics, CoreText, Onyx2D	Cocotron, ravynOS and PureDarwin	MIT	appkit.txt
+QuartzCore	ravynOS and PureDarwin	MIT	quartzcore.txt
+neuswc	The compositor library. © Michael Forney and contributors	MIT	neuswc.txt
+neuwld	Drawing for the compositor. © Michael Forney and contributors	MIT	neuwld.txt
+libobjc2	The Objective-C runtime of the GNUstep project	MIT	libobjc2.txt
+LZFSE	Compression. © Apple Inc.	BSD-3-Clause	lzfse.txt
+
+# Pictures and type
+Trenta icons	© Kevin Doyle for Trenta.io, some changed in size and markup	CC BY-SA 4.0	trenta.txt
+Inter	The interface typeface. © The Inter Project Authors	OFL 1.1	inter.txt
+Source Code Pro	The terminal typeface. © Adobe	OFL 1.1	sourcecodepro.txt
+
+# Used from the system
+Linux	The kernel, with the patches of CachyOS	GPL 2.0	
+systemd, polkit, D-Bus	Services, sessions and permissions	LGPL 2.1 and others	
+Mesa, libdrm, Wayland, libinput	Graphics and input	MIT	
+FreeType, HarfBuzz, FriBidi, Fontconfig	Text	FTL, MIT, LGPL 2.1	
+ICU, libxml2, libffi, libdispatch	Languages, data and tasks	Unicode, MIT, Apache 2.0	
+NetworkManager, BlueZ, PipeWire	Networks, Bluetooth and sound	GPL 2.0, LGPL 2.1, MIT	
+GLib, libvterm, grim	Building blocks of the programs	LGPL 2.1, MIT	
+espeak-ng, sherpa-onnx interface	The assistant’s pronunciation, and the way to its voice files	GPL 3.0, Apache 2.0	
+Parakeet TDT-CTC 110M by NVIDIA and Suno, DPDFNet by Ceva	Understand speech and clean the microphone, fetched when the voice is turned on	CC BY 4.0, Apache 2.0	
+LibriTTS, LibriSpeech, Piper	Voices the ear for “Hey Argonix” was trained with	CC BY 4.0, MIT	
+Arch Linux and CachyOS packages	Each keeps its terms in /usr/share/licenses	Various	

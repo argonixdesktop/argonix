@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+build() {
+    local of f fonts=/usr/lib/argonix/System/Library/Fonts
+    add_module overlay; add_module btrfs; add_runscript
+    # some computers open the disk before they look at Intel's graphics
+    add_file /usr/share/argonix/boot/argonix-gpu-later /usr/lib/udev/argonix-gpu-later 755
+    add_file /usr/share/argonix/boot/81-argonix-gpu-later.rules /usr/lib/udev/rules.d/81-argonix-gpu-later.rules
+    # the startup picture begins on the firmware's display, a slow graphics driver takes it over. Plymouth would wait eight seconds
+    f=$BUILDROOT/etc/plymouth/plymouthd.conf
+    if [ -f "$f" ] && ! grep -q '^UseSimpledrm' "$f"; then sed -i '/^\[Daemon\]/a UseSimpledrm=1' "$f"; fi
+    # Plymouth's own part asks fontconfig for fonts, and with some versions it is told of none. Without one the startup picture crashes
+    # and an encrypted computer asks for its password among error messages
+    [ -e "$BUILDROOT/usr/lib/plymouth/script.so" ] || return 0
+    for of in Plymouth=Inter/Inter-Regular Plymouth-monospace=SourceCodePro/SourceCodePro-Regular Plymouth-monospace-bold=SourceCodePro/SourceCodePro-Bold; do
+        f=/usr/share/fonts/${of%%=*}.ttf
+        [ -e "$BUILDROOT$f" ] || [ ! -f "$fonts/${of#*=}.otf" ] || add_file "$fonts/${of#*=}.otf" "$f"
+    done
+}
+help() { echo "Starts a snapshot of Argonix without changing it, and gives the startup picture its fonts."; }

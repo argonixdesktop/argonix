@@ -1,0 +1,23 @@
+// what a new terminal says. ~/.config/fastfetch is for the command fastfetch itself
+{
+    "logo": { "type": "file", "source": "/usr/share/argonix/logo.txt", "color": { "1": "default" }, "padding": { "top": 1, "left": 1, "right": 3 } },
+    "display": { "separator": "  ", "color": { "keys": "blue", "title": "blue" }, "key": { "width": 12 } },
+    "modules": [
+        "break",
+        "title",
+        "break",
+        { "type": "os", "key": "System", "format": "{name}" },
+        { "type": "host", "key": "Computer", "format": "{name}" },
+        { "type": "kernel", "key": "Kernel" },
+        { "type": "uptime", "key": "Up for" },
+        { "type": "packages", "key": "Packages" },
+        { "type": "shell", "key": "Shell" },
+        { "type": "cpu", "key": "Processor", "format": "{name}" },
+        { "type": "gpu", "key": "Graphics", "format": "{name}" },
+        { "type": "memory", "key": "Memory" },
+        { "type": "disk", "key": "Disk", "folders": "/" },
+        { "type": "battery", "key": "Battery" },
+        "break",
+        { "type": "colors", "symbol": "circle" }
+    ]
+}

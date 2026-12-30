@@ -1,0 +1,22 @@
+#!/bin/bash
+# argonix-remote-login - whether people with an account here may log in from other computers, over SSH
+# usage: argonix-remote-login on | off   from now on
+#        argonix-remote-login state      on or off
+# Only the local network and Tailscale get that far: argonix-firewall sees to it, also while the firewall is off, and so does the
+# server by itself, see 20-argonix.conf. Off ends the server, not the connections that are open
+# Copyright (c) 2026 The Argonix contributors, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+set -uo pipefail
+export PATH=/usr/bin LC_ALL=C
+firewall=$(dirname "$(readlink -f "$0")")/argonix-firewall
+
+case "${1:-}" in
+state) if systemctl -q is-enabled sshd.service 2> /dev/null && grep -qx 'ssh=on' /etc/argonix/firewall 2> /dev/null; then echo on; else echo off; fi ;;
+# nobody is let in before it is settled who may
+on)
+    "$firewall" ssh on || exit 1
+    # the server reads its settings again if it ran already
+    systemctl -q enable sshd.service && systemctl restart sshd.service && exit 0
+    systemctl -q disable --now sshd.service; "$firewall" ssh off; echo "The server for remote login could not be started." >&2; exit 1 ;;
+off) systemctl -q disable --now sshd.service; bad=$?; "$firewall" ssh off || bad=1; exit $bad ;;
+*) sed -n '2,6s/^# //p' "$0" >&2; exit 2 ;;
+esac

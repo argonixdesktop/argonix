@@ -1,7 +1,7 @@
 #!/bin/bash
 # The boot loader: Limine, unchanged but for Argonix's startup picker in front of its text menu (linux/boot). Into build/stage/share/boot
 set -euo pipefail
-top=$(cd "$(dirname "$0")/.." && pwd); b=$top/build; src=$b/src/linux/boot; out=$b/stage/share/boot; v=12.12.0
+top=$(cd "$(dirname "$0")/.." && pwd); b=$top/build; src=$top/linux/boot; out=$b/stage/share/boot; v=12.12.0
 tar=$b/pkgcache/limine-$v.tar.xz; mkdir -p "$b/pkgcache" "$out"
 [ -s "$tar" ] || { curl -fsSL --retry 3 -o "$tar.part" "https://github.com/limine-bootloader/limine/releases/download/v$v/limine-$v.tar.xz"; mv "$tar.part" "$tar"; }
 sha256sum -c --quiet <<< "5c33bcdccdf7bba02cd0be2d9621bb7db09187a0d9ed988d3babed6715ccb49d  $tar"

@@ -1,0 +1,9 @@
+[Unit]
+Description=Looks for updates once a day
+
+[Timer]
+OnCalendar=daily
+# one that was off then looks soon after its start, and not all computers at the same time
+Persistent=yes
+RandomizedDelaySec=2h
+OnBootSec=5min

@@ -32,7 +32,7 @@ own() {
 	"$top/scripts/env.sh" sh -c "clang -x objective-c $base -w -c $v/notifier.m -o $tmp/n.o" && "$top/scripts/env.sh" clang -o "$tmp/notifier" "$tmp/n.o" \
 		-L"$top/build/stage/lib" -L"$top/build/stage/objc/lib" -Wl,--no-as-needed -lAppKit -lFoundation -lCoreFoundation -largonobjc -lobjc -ldispatch \
 		-lBlocksRuntime -Wl,-rpath-link,"$top/build/stage/lib" || return
-	sed 's/NotificationCenter</Notifier</; s/Notification Center/Notifier/; /LSUIElement/,+1d' "$top/build/src/linux/notifications/Info.plist" > "$tmp/Info.plist"
+	sed 's/NotificationCenter</Notifier</; s/Notification Center/Notifier/; /LSUIElement/,+1d' "$top/linux/notifications/Info.plist" > "$tmp/Info.plist"
 	vm own own --file "$tmp/pw-play" --env 'PATH=/out:$PATH' --file "$tmp/notifier" --file "$tmp/Info.plist" "${start[@]}" \
 		wait:2.5 click:1300,900 wait:.3 move:1700,60 wait:.6 shot:own click:1860,95 wait:.6 type:hi key:ret wait:1 shot:answered wait:7 shot:settings click:633,809 wait:.8 shot:page \
 		click:800,610 wait:.4 click:1320,652 wait:.5 click:800,566 wait:.5 shot:open click:1320,688 wait:.5 click:1280,648 wait:.6 shot:menu \

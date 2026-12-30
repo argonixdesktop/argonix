@@ -35,7 +35,7 @@ if [ -n "$offline" ]; then
     printf '[inputs]\nServer = file://%s\n' "$o" >> "$profile/pacman.conf"
 fi
 # add-ons lie on the image as packages, only computers they are for install them
-for a in "$b"/src/linux/addons/*/about; do
+for a in "$top"/linux/addons/*/about; do
     n=$(basename "$(dirname "$a")"); d=$profile/airootfs/usr/share/argonix/addons/$n; db=$b/iso-addons-db
     mkdir -p "$d" "$db"
     unshare --map-auto --map-root-user pacman --config "$profile/pacman.conf" --dbpath "$db" --cachedir "$b/iso-cache" --logfile /dev/null --noconfirm -Syw --nodeps --nodeps $(sed -n 's/^packages=//p' "$a")

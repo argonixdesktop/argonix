@@ -1,0 +1,14 @@
+#!/bin/sh
+# argon-display-wait: ends when a graphics driver has its screen. Intel's waits for the disk on some laptops, see argonix-gpu-later,
+# and NVIDIA's comes after it. Whatever is on the screen goes when the driver takes it from the firmware, so Plymouth still has to
+# be drawing then. No longer than udev is at work, so a computer without a display does not wait for one, and 15 seconds at most
+# SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+waited=
+for i in $(seq 150); do
+    # Unknown-1 is the firmware's picture
+    grep -qsx connected /sys/class/drm/card[0-9]-[!U]*/status || [ ! -e /run/udev/queue ] && break
+    waited=1; sleep 0.1
+done
+# Plymouth hears of the new screen from udev and draws on it. argon-screen-hold has to find that picture, not the one before
+[ -z "$waited" ] || { udevadm settle -t 2; sleep 0.5; }
+exit 0

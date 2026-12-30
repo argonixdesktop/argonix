@@ -1,9 +1,4 @@
 /build/
-/upstream/pdlinux/
-/upstream/gershwin-desktop/
-/upstream/tracker/
-/packaging/**/src/
 /packaging/**/pkg/
 *.pkg.tar.zst
-upstream/*/
 __pycache__/

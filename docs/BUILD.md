@@ -15,14 +15,12 @@
 
 | Step | Script | What it does |
 |---|---|---|
-| 1 | `scripts/fetch.sh` | gets the pinned upstream sources into `upstream/` |
-| 2 | `scripts/deps.sh` | gets the build tools, checks their signatures, unpacks them into `build/deps` |
-| 3 | `scripts/prepare.sh` | makes `build/src`: upstream with `patches/` on top |
-| 4 | `scripts/build.sh` | compiles everything, logs in `build/ninja.log` and `build/rust.log` |
-| 5 | `scripts/stage.sh` | adds icons, fonts and wallpapers, in `build/stage` |
-| 6 | `scripts/package.sh` | makes signed packages, in `build/packages` |
-| 7 | | checks the signatures |
-| 8 | `scripts/iso.sh` | makes the image, in `build/iso` |
+| 1 | `scripts/deps.sh` | gets the build tools, checks their signatures, unpacks them into `build/deps` |
+| 2 | `scripts/build.sh` | compiles everything, logs in `build/ninja.log` and `build/rust.log` |
+| 3 | `scripts/stage.sh` | adds icons, fonts and wallpapers, in `build/stage` |
+| 4 | `scripts/package.sh` | makes signed packages, in `build/packages` |
+| 5 | | checks the signatures |
+| 6 | `scripts/iso.sh` | makes the image, in `build/iso` |
 
 Each step writes `build/step-N.log`. Stop whenever you like: a new run keeps what is finished.
 
@@ -33,12 +31,10 @@ it. Keep that folder private, and keep it if you want to make updates for those 
 
 ## Updates
 
-Settings > Software Update brings the updates of CachyOS and Arch. There is no public source for Argonix's own packages yet:
-get the newer source and build again.
+Settings > Software Update brings the updates of CachyOS, Arch and Argonix. To build a newer one yourself:
 
 ```sh
 git pull
-git -C upstream/PureDarwin worktree remove --force ../../build/src   # this throws away changes of your own in build/src
 ./build-iso.sh
 ```
 

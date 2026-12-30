@@ -1,0 +1,16 @@
+[Unit]
+Description=Full speed without a battery, saving power on one
+After=power-profiles-daemon.service argon-fans.service
+Wants=power-profiles-daemon.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/argonix/bin/argon-power
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+SystemCallArchitectures=native

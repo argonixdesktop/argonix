@@ -1,6 +1,6 @@
 // which GPU a program from a desktop entry is started on, seen in the environment it gets
-#import "../../build/src/linux/desktop-apps/ArgonDesktopApps.m"
-#include "../../build/src/linux/gpu/argon_gpu.c"
+#import "../../linux/desktop-apps/ArgonDesktopApps.m"
+#include "../../linux/gpu/argon_gpu.c"
 #include <assert.h>
 
 static NSString *environmentOf(NSString *name, NSString *extra)

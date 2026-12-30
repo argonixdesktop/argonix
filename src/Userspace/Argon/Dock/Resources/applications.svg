@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<!-- drawn for Argonix, MPL-2.0 OR BSD-2-Clause -->
+<defs><linearGradient id="b" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fdfdfd"/><stop offset="1" stop-color="#d5d8dc"/></linearGradient>
+<linearGradient id="c0" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff6b5e"/><stop offset="1" stop-color="#e5392f"/></linearGradient>
+<linearGradient id="c1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffb340"/><stop offset="1" stop-color="#f28a12"/></linearGradient>
+<linearGradient id="c2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffd84d"/><stop offset="1" stop-color="#f2b90f"/></linearGradient>
+<linearGradient id="c3" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6fdc72"/><stop offset="1" stop-color="#2fae45"/></linearGradient>
+<linearGradient id="c4" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5fd3e8"/><stop offset="1" stop-color="#1ba3c6"/></linearGradient>
+<linearGradient id="c5" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5aa9ff"/><stop offset="1" stop-color="#1c6fe8"/></linearGradient>
+<linearGradient id="c6" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8f86ff"/><stop offset="1" stop-color="#5b4be0"/></linearGradient>
+<linearGradient id="c7" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#d284f5"/><stop offset="1" stop-color="#a044d6"/></linearGradient>
+<linearGradient id="c8" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff86ad"/><stop offset="1" stop-color="#e8437a"/></linearGradient>
+</defs>
+<rect x="62" y="72" width="900" height="900" rx="205" fill="#000" opacity=".16"/>
+<rect x="62" y="62" width="900" height="900" rx="205" fill="url(#b)"/>
+<rect x="66" y="66" width="892" height="892" rx="201" fill="none" stroke="#fff" stroke-width="8" opacity=".9"/>
+<rect x="202" y="202" width="180" height="180" rx="50" fill="url(#c0)"/>
+<rect x="422" y="202" width="180" height="180" rx="50" fill="url(#c1)"/>
+<rect x="642" y="202" width="180" height="180" rx="50" fill="url(#c2)"/>
+<rect x="202" y="422" width="180" height="180" rx="50" fill="url(#c3)"/>
+<rect x="422" y="422" width="180" height="180" rx="50" fill="url(#c4)"/>
+<rect x="642" y="422" width="180" height="180" rx="50" fill="url(#c5)"/>
+<rect x="202" y="642" width="180" height="180" rx="50" fill="url(#c6)"/>
+<rect x="422" y="642" width="180" height="180" rx="50" fill="url(#c7)"/>
+<rect x="642" y="642" width="180" height="180" rx="50" fill="url(#c8)"/>
+</svg>

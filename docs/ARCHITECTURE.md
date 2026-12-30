@@ -4,7 +4,7 @@ Argon is PureDarwin's desktop. This project builds its source as native Linux pr
 
 | Layer | Source | Linux side |
 |---|---|---|
-| Apps: Finder, Dock, MenuBar, Settings, Terminal, Calculator, System Information, pddecor | `src/Userspace/Argon` | unchanged except where noted in `patches/` |
+| Apps: Finder, Dock, MenuBar, Settings, Terminal, Calculator, System Information, pddecor | `src/Userspace/Argon` | with `linux/` beside it |
 | Frameworks: AppKit, QuartzCore, CoreGraphics, Onyx2D, CoreText, Foundation, CoreFoundation and others | `src/Frameworks` | GNUstep libobjc2, libdispatch, FreeType, fontconfig, HarfBuzz, ICU |
 | Darwin calls | `linux/objc-compat` | statx, mountinfo, xattrs, /proc; `/System`, `/Library`, `/Applications` map under `ARGON_ROOT` |
 | Hardware and services | `linux/iokit`, `linux/coreaudio`, `linux/pd*.c` | sysfs, kernel uevents, PipeWire (libpulse), NetworkManager (nmcli), timedatectl, UDisks |
@@ -20,8 +20,8 @@ Argon is PureDarwin's desktop. This project builds its source as native Linux pr
 IPC that used Mach ports runs over Unix sockets: CFMessagePort (menus) and OpenItems (files handed to a running app,
 checked with SO_PEERCRED).
 
-Repository: `upstream/PIN` pins PureDarwin, `scripts/fetch.sh` fetches it, `patches/` holds every change to it,
-`build/` is generated. Licences: PureDarwin MPL-2.0 OR BSD-2-Clause, neuswc/neuwld MIT, lzfse BSD-3.
+Repository: `src/` grew from PureDarwin (commit 00839fa2) and holds only what Argonix uses, `src/ThirdParty` has the compositor,
+GNUstep's libobjc2 (dd9128ad) and lzfse (88e2d278), `build/` is generated. Licences: PureDarwin MPL-2.0 OR BSD-2-Clause, neuswc/neuwld MIT, lzfse BSD-3.
 
 ## Displays
 

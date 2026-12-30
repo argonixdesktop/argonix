@@ -1,0 +1,12 @@
+[Unit]
+Description=Add-ons for this computer's hardware
+ConditionKernelCommandLine=archisobasedir
+After=graphical.target argonix-keyring.service
+Wants=argonix-keyring.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/argonix/bin/argonix-addon install --matching
+
+[Install]
+WantedBy=graphical.target

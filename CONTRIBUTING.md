@@ -4,13 +4,11 @@ Bug reports, ideas and code are welcome.
 
 ## Changing the desktop
 
-`build/src` is a git worktree with upstream and Argonix's changes on the branch `argon-linux`.
-
 1. Build once, see [the build guide](docs/BUILD.md).
-2. Change code in `build/src` and commit there.
+2. Change the code: `src/` has the desktop, its frameworks and the compositor, `linux/` what Linux needs beside them, `linux/rust` the programs in Rust.
 3. Run `scripts/build.sh` and `scripts/stage.sh`.
 4. Try it: `scripts/nested.sh` runs the desktop in a window, `tests/vm/run.py` in a virtual machine, neither touches your system.
-5. `scripts/export-patches.sh` writes your commits to `patches/`. Send those in a pull request.
+5. Send your commits in a pull request.
 
 ## House rules
 

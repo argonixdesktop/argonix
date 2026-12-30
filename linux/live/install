@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+build() {
+    local m
+    for m in loop exfat ntfs3 vfat ext4 btrfs nls_utf8 nls_cp437 nls_iso8859-1 nls_ascii; do add_module "$m"; done
+    add_binary blkid; add_binary losetup; add_binary lsblk; add_binary awk
+    add_runscript
+}
+help() { echo "Finds the live image where it lies as a file on a stick."; }

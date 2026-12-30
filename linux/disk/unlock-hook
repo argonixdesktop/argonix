@@ -1,0 +1,26 @@
+#!/usr/bin/ash
+# argonix_unlock - opens the encrypted disk with the password of its person, or the recovery key. Asks until one is right:
+# mkinitcpio's own hook gives up after three and leaves a black screen
+# SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+run_hook() {
+    local dev name options discard=
+    [ -n "$cryptdevice" ] || return 0
+    modprobe -a -q dm-crypt > /dev/null 2>&1
+    IFS=: read -r dev name options << EOF
+$cryptdevice
+EOF
+    [ ! -e "/dev/mapper/$name" ] || return 0
+    case ",$options," in *,allow-discards,*) discard=--allow-discards ;; esac
+    dev=$(resolve_device "$dev") || { err "The encrypted disk was not found."; return 1; }
+    while [ ! -e "/dev/mapper/$name" ]; do
+        if plymouth --ping 2> /dev/null; then
+            plymouth ask-for-password --prompt="Enter Password" --number-of-tries=1 --command="/usr/bin/argonix-unlock $dev $name $discard" > /dev/null 2>&1
+            [ -e "/dev/mapper/$name" ] || { plymouth update --status=argon-wrong; sleep .3; }
+        else
+            printf '\nThis computer is encrypted. Password or recovery key: '
+            IFS= read -rs pw; echo
+            printf '%s' "$pw" | /usr/bin/argonix-unlock "$dev" "$name" $discard || echo "That was not right."
+            pw=
+        fi
+    done
+}

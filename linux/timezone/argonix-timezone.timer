@@ -1,0 +1,7 @@
+[Unit]
+Description=Looks where the computer is, for its time zone
+
+[Timer]
+OnBootSec=8
+OnUnitInactiveSec=3h
+AccuracySec=5

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<!-- drawn for Argonix, MPL-2.0 OR BSD-2-Clause. AppKit writes the month and the day of today on it, PDDatedApplicationIcon -->
+<defs><linearGradient id="p" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#eceef2"/></linearGradient>
+<linearGradient id="r" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff6259"/><stop offset="1" stop-color="#ec3b32"/></linearGradient>
+<clipPath id="c"><rect x="62" y="62" width="900" height="900" rx="205"/></clipPath></defs>
+<rect x="62" y="74" width="900" height="900" rx="205" fill="#000" opacity=".2"/>
+<g clip-path="url(#c)"><rect x="62" y="62" width="900" height="900" fill="url(#p)"/><rect x="62" y="62" width="900" height="250" fill="url(#r)"/></g>
+<text x="512" y="242" text-anchor="middle" font-family="Inter" font-weight="600" font-size="150" letter-spacing="10" fill="#fff">@MONTH@</text>
+<text x="512" y="800" text-anchor="middle" font-family="Inter" font-weight="300" font-size="500" fill="#2a2a2e">@DAY@</text>
+</svg>

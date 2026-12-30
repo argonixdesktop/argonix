@@ -1,0 +1,15 @@
+#!/bin/sh
+# The RTL8723DE has Wi-Fi and Bluetooth on one chip. The kernel leaves its Bluetooth half running over a restart, and then the
+# Wi-Fi half does not power on until the computer was really off. Taking both drivers out resets the chip.
+# systemd-shutdown runs this last, after bluetoothd and NetworkManager have ended, so nothing holds the drivers
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+grep -qsix 0x10ec:0xd723 <<X || exit 0
+$(for d in /sys/bus/pci/devices/*; do echo "$(cat "$d/vendor"):$(cat "$d/device")"; done 2>/dev/null)
+X
+# Bluetooth first. rmmod and not modprobe, which finds nothing any more once an update has replaced the running kernel's files
+for m in btusb rtw88_8723de; do
+    [ -d "/sys/module/$m" ] || continue
+    if timeout 10 /usr/bin/rmmod "$m"; then r=out; else r='still in'; fi
+    echo "argonix: RTL8723DE, $m is $r" > /dev/kmsg
+done 2>/dev/null
+exit 0

@@ -1,0 +1,108 @@
+--- a/common/menu.c
++++ b/common/menu.c
+@@ -1677,6 +1677,10 @@
+     FOR_TERM(TERM->scroll_enabled = true);
+ }
+ 
++#if defined(UEFI)
++#include "picker.inc"
++#endif
++
+ noreturn void _menu(bool first_run) {
+     size_t data_size = (uintptr_t)data_end - (uintptr_t)data_begin;
+ #if defined(BIOS)
+@@ -2092,6 +2096,22 @@
+             goto autoboot;
+         }
+     }
++
++#if defined(UEFI)
++    // Argonix: the picker with icons. It is left for the text menu with T, or when it cannot be drawn
++    {
++        bool drawn;
++        struct menu_entry *picked = max_entries == 0 ? NULL : picker(selected_menu_entry, timeout_ms, skip_timeout, &drawn);
++        if (picked != NULL) {
++            selected_menu_entry = picked;
++            quiet = true;
++            goto autoboot;
++        }
++        if (max_entries != 0 && drawn) {
++            skip_timeout = true;
++        }
++    }
++#endif
+ 
+     // Without autoboot, a hidden menu would pass for a hang.
+     if (skip_timeout) {
+--- a/common/entry.s3.c
++++ b/common/entry.s3.c
+@@ -70,7 +70,8 @@
+         uint8_t secure_boot = 0;
+         size_t sb_size = sizeof(secure_boot);
+         efi_status sb_status = gRT->get_variable(L"SecureBoot", &global_variable, NULL, &sb_size, &secure_boot);
+-        if (sb_status == EFI_SUCCESS && secure_boot == 1) {
++        // UEFI 2.3.1 brought Secure Boot, what older firmware such as that of old Macs answers here means nothing
++        if (gST->hdr.revision >= ((2 << 16) | 31) && sb_status == EFI_SUCCESS && secure_boot == 1) {
+             uint8_t setup_mode = 0;
+             size_t sm_size = sizeof(setup_mode);
+             efi_status sm_status = gRT->get_variable(L"SetupMode", &global_variable, NULL, &sm_size, &setup_mode);
+--- a/common/drivers/disk.s2.c
++++ b/common/drivers/disk.s2.c
+@@ -363,9 +363,16 @@
+ int disk_read_sectors(struct volume *volume, void *buf, uint64_t block, size_t count) {
+     efi_status status;
+ 
+-    status = volume->block_io->read_blocks(volume->block_io,
+-                               volume->block_io->media->media_id,
+-                               block, count * volume->sector_size, buf);
++    // Argonix: one hiccup of a disk or stick is no reason not to start, so it is asked again after 20, 100 and 500 ms
++    for (size_t wait = 20000; ; wait *= 5) {
++        status = volume->block_io->read_blocks(volume->block_io,
++                                   volume->block_io->media->media_id,
++                                   block, count * volume->sector_size, buf);
++        if ((status != EFI_DEVICE_ERROR && status != EFI_TIMEOUT && status != EFI_MEDIA_CHANGED) || wait > 500000) {
++            break;
++        }
++        gBS->stall(wait);
++    }
+ 
+     switch (status) {
+         case EFI_SUCCESS: return DISK_SUCCESS;
+--- a/common/lib/config.c
++++ b/common/lib/config.c
+@@ -140,6 +140,17 @@
+ }
+ #endif
+ 
++// Argonix: a power cut can leave an empty file behind, the next place has a whole one
++static struct file_handle *fopen_full(struct volume *part, const char *path) {
++    struct file_handle *f = fopen(part, path);
++
++    if (f != NULL && f->size == 0) {
++        fclose(f);
++        f = NULL;
++    }
++    return f;
++}
++
+ int init_config_disk(struct volume *part) {
+ #if defined(UEFI)
+     bool use_default_efi_search_path = false;
+@@ -163,12 +174,12 @@
+     if (
+      false
+ #if defined(UEFI)
+-     || (f = fopen(part, use_default_efi_search_path ? "/EFI/BOOT/limine.conf" : efi_app_path)) != NULL
++     || (f = fopen_full(part, use_default_efi_search_path ? "/EFI/BOOT/limine.conf" : efi_app_path)) != NULL
+ #endif
+-     || (f = fopen(part, "/boot/limine/limine.conf")) != NULL
+-     || (f = fopen(part, "/boot/limine.conf")) != NULL
+-     || (f = fopen(part, "/limine/limine.conf")) != NULL
+-     || (f = fopen(part, "/limine.conf")) != NULL
++     || (f = fopen_full(part, "/boot/limine/limine.conf")) != NULL
++     || (f = fopen_full(part, "/boot/limine.conf")) != NULL
++     || (f = fopen_full(part, "/limine/limine.conf")) != NULL
++     || (f = fopen_full(part, "/limine.conf")) != NULL
+     ) {
+         goto opened;
+     }

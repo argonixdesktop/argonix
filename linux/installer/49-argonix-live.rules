@@ -1,0 +1,5 @@
+// the person of the live system has no password to give. This goes with the package argonix-installer, which stays on the stick
+polkit.addRule(function(action, subject) {
+    if (subject.user == "live" && subject.active && (action.id == "org.argonix.install" || action.id == "org.argonix.addon" || action.id == "org.argonix.browser"))
+        return polkit.Result.YES;
+});

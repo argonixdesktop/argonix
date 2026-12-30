@@ -1,0 +1,215 @@
+#!/bin/sh
+# argon-session for Linux: neuswc with pdwm, the Dock, the menu bar, pddecor and the opening apps.
+# ARGON_ROOT is the install prefix, the frameworks find /System/Library and /Applications under it
+: "${ARGON_ROOT:=@argonRoot@}"
+export ARGON_ROOT
+export XDG_CURRENT_DESKTOP=Argonix XDG_SESSION_DESKTOP=Argonix XDG_SESSION_TYPE=wayland
+: "${XDG_RUNTIME_DIR:=/run/user/$(id -u)}"
+export XDG_RUNTIME_DIR
+# after a crash of the compositor Qt programs come back to the next one with their windows, as AppKit's do
+export QT_WAYLAND_RECONNECT=1
+export FONTCONFIG_FILE="$ARGON_ROOT/etc/fonts/argon.conf"
+logs=${ARGON_LOG_DIR:-$XDG_RUNTIME_DIR/argon}
+# somebody whose log folder cannot be written still gets a desktop
+mkdir -p "$logs" 2> /dev/null
+( : >> "$logs/neuswc.log" ) 2> /dev/null || { logs=$XDG_RUNTIME_DIR/argon; mkdir -p "$logs"; }
+log=$logs/neuswc.log
+
+# the compositor takes the screen and input devices from logind or seatd, as the person logged in.
+# ARGON_LAUNCH=swc-launch uses the setuid launcher instead
+state=$XDG_RUNTIME_DIR/argon
+mkdir -p "$state"
+export ARGON_DISPLAY_FILE=$state/display
+export ARGON_SESSION_PID=$$
+# exists while the screen is locked, so a compositor that crashed starts locked. Whoever starts a session has logged in
+export ARGON_LOCK_FILE=$state/locked
+rm -f "$ARGON_LOCK_FILE"
+# the Dock brings the desktop up from black, the first time only
+# until then the display keeps the login screen's last picture, and the login screen gets ours when the session ends
+: > "$state/rising"
+export ARGON_HOLD_PICTURE="$state/rising" ARGON_KEEP_PICTURE=1
+stopping=
+trap 'stopping=1; kill "$compositor" 2> /dev/null' TERM INT HUP
+
+# the login gives the session a protection from running out of memory that is for the compositor and Force Quit, which take it back
+echo 0 2> /dev/null > /proc/self/oom_score_adj
+
+# each process logs to its own file in $logs
+app() { "$ARGON_ROOT/$1/$2.app/Contents/MacOS/$2" > "$logs/$2.log" 2>&1 & }
+# ends what a helper started and waits for it. One left behind would find the next compositor, and there would be two Docks
+finish() {
+    # a hang up comes right behind the word to end when the session is stopped. It would leave the one below without its end
+    trap : TERM HUP
+    [ -n "$child" ] && kill "$child" 2> /dev/null || exit 0
+    # three seconds at most. This looks ten times a second, so it is not what the session waits for
+    ( trap '' TERM HUP; for i in $(seq 30); do sleep .1; kill -0 "$child" 2> /dev/null || exit; done; kill -KILL "$child" 2> /dev/null ) &
+    while kill -0 "$child" 2> /dev/null; do wait "$child"; done
+    exit 0
+}
+# a pause a signal can end
+rest() { sleep "$1" & child=$!; wait "$child"; child=; }
+# the Dock, pddecor and the menu bar come back when they exit, as launchd's KeepAlive does on PureDarwin
+keep() {
+    (
+        child=
+        trap finish TERM HUP
+        while kill -0 "$compositor" 2> /dev/null; do
+            start=$(date +%s)
+            ARGON_KEPT=1 "$ARGON_ROOT/$1/$2.app/Contents/MacOS/$2" ${3:+"$3"} >> "$logs/$2.log" 2>&1 &
+            child=$!
+            wait "$child"
+            echo "argon-session: $2 exited with status $?" >> "$logs/$2.log"
+            child=
+            # one that dies straight away waits longer each time, so a broken one does not spin
+            if [ $(( $(date +%s) - start )) -lt 5 ]; then delay=$(( ${delay:-1} * 2 > 30 ? 30 : ${delay:-1} * 2 )); else delay=1; fi
+            rest "$delay"
+        done
+    ) &
+    helpers="$helpers $!"
+}
+# a compositor that has not answered for half a minute is stuck in a driver: it is ended, so it can start again
+watch_compositor() {
+    (
+        missed=0
+        while sleep 5; do
+            kill -0 "$compositor" 2> /dev/null || exit
+            timeout 10 "$ARGON_ROOT/bin/argon-gpu" status > /dev/null 2>&1
+            if [ $? -eq 124 ]; then missed=$((missed + 1)); else missed=0; fi
+            [ "$missed" -lt 2 ] && continue
+            echo "argon-session: the compositor does not answer, ending it" >> "$log"
+            kill -KILL "$compositor"
+            exit
+        done
+    ) &
+    helpers="$helpers $!"
+}
+
+start_compositor() {
+    rm -f "$ARGON_DISPLAY_FILE"
+    unset WAYLAND_DISPLAY DISPLAY
+    if [ -n "$ARGON_LAUNCH" ]; then
+        "$ARGON_LAUNCH" -- "$ARGON_ROOT/bin/neuswc" >> "$log" 2>&1 &
+    else
+        "$ARGON_ROOT/bin/neuswc" >> "$log" 2>&1 &
+    fi
+    compositor=$!
+    for i in $(seq 150); do
+        [ -f "$ARGON_DISPLAY_FILE" ] && break
+        kill -0 "$compositor" 2> /dev/null || { echo "argon-session: the compositor did not start, see $log" >&2; return 1; }
+        sleep 0.1
+    done
+    [ -f "$ARGON_DISPLAY_FILE" ] || { echo "argon-session: the compositor gave no display, see $log" >&2; kill "$compositor"; return 1; }
+    set -a; . "$ARGON_DISPLAY_FILE"; set +a
+    # programs that systemd or D-Bus start, portals among them, find the display too
+    if [ -n "$DBUS_SESSION_BUS_ADDRESS" ] && command -v dbus-update-activation-environment > /dev/null; then
+        dbus-update-activation-environment ${INVOCATION_ID:+--systemd} WAYLAND_DISPLAY ${DISPLAY:+DISPLAY} \
+            XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE > /dev/null 2>&1
+    fi
+    keep System/Library/CoreServices Finder -desktop
+    keep System/Library/CoreServices Dock
+    [ -x "$ARGON_ROOT/System/Library/CoreServices/pddecor.app/Contents/MacOS/pddecor" ] && keep System/Library/CoreServices pddecor
+    keep System/Library/CoreServices MenuBar
+    keep System/Library/CoreServices ForceQuit
+    keep System/Library/CoreServices NotificationCenter
+    keep System/Library/CoreServices LockScreen
+    # programs that need an administrator's rights ask through it. Status 2: no login session to answer for
+    (
+        child=
+        trap finish TERM HUP
+        while kill -0 "$compositor" 2> /dev/null; do
+            "$ARGON_ROOT/bin/argon-polkit-agent" "$ARGON_ROOT/System/Library/CoreServices/SecurityAgent.app/Contents/MacOS/SecurityAgent" >> "$logs/polkit-agent.log" 2>&1 &
+            child=$!
+            wait "$child"
+            [ $? -eq 2 ] && exit
+            rest 10
+        done
+    ) &
+    helpers="$helpers $!"
+    # mounts USB drives as they are plugged in. Not beside the installer, a mounted disk is one it cannot use
+    if [ ! -d /run/archiso ] && [ -x "$ARGON_ROOT/bin/argonix-volumes" ]; then
+        (
+            child=
+            trap finish TERM HUP
+            while kill -0 "$compositor" 2> /dev/null; do
+                "$ARGON_ROOT/bin/argonix-volumes" >> "$logs/argonix-volumes.log" 2>&1 &
+                child=$!
+                wait "$child"
+                [ $? -eq 2 ] && exit
+                rest 10
+            done
+        ) &
+        helpers="$helpers $!"
+    fi
+    # mail is fetched and announced from the first account on, Mail itself starts it before that
+    if [ -e "${XDG_DATA_HOME:-$HOME/.local/share}/argonix/mail/mail.db" ] && [ -x "$ARGON_ROOT/bin/argonix-maild" ]; then
+        (
+            child=
+            trap finish TERM HUP
+            while kill -0 "$compositor" 2> /dev/null; do
+                "$ARGON_ROOT/bin/argonix-maild" >> "$logs/argonix-maild.log" 2>&1 &
+                child=$!
+                wait "$child"
+                rest 10
+            done
+        ) &
+        helpers="$helpers $!"
+    fi
+    # the microphone without the fans, unless it was turned off in Settings
+    if [ -x "$ARGON_ROOT/bin/argonix-mic" ] && command -v pipewire > /dev/null; then
+        "$ARGON_ROOT/bin/argonix-mic" run >> "$logs/argonix-mic.log" 2>&1 &
+        helpers="$helpers $!"
+    fi
+    # the assistant from the time it was turned on in Settings, which starts it before that
+    if [ -e "${XDG_CONFIG_HOME:-$HOME/.config}/argonix/assistant/config.json" ] && [ -x "$ARGON_ROOT/bin/argonix-assistant" ]; then
+        (
+            child=
+            trap finish TERM HUP
+            while kill -0 "$compositor" 2> /dev/null; do
+                "$ARGON_ROOT/bin/argonix-assistant" >> "$logs/argonix-assistant.log" 2>&1 &
+                child=$!
+                wait "$child"
+                rest 10
+            done
+        ) &
+        helpers="$helpers $!"
+    fi
+    watch_compositor
+}
+
+: > "$log"
+crashes=0
+# the opening apps as paths under the root, Terminal alone by default as on PureDarwin
+opening=${ARGON_APPS:-Applications/Utilities/Terminal}
+while :; do
+    helpers=
+    started=$(date +%s)
+    if start_compositor; then
+        sleep 1
+        for a in $opening; do
+            app "${a%/*}" "${a##*/}"
+            sleep 0.5
+        done
+        # after a crash the open programs come back themselves or are gone, these are not opened again
+        opening=
+        # a trapped signal ends the first wait early
+        while kill -0 "$compositor" 2> /dev/null; do wait "$compositor"; status=$?; done
+    else
+        wait "$compositor"; status=1
+    fi
+    # the keepers end with what they keep, before another compositor starts. Other programs lose their display and exit
+    # only the first start comes from the logo
+    unset ARGON_HOLD_PICTURE
+    kill $helpers 2> /dev/null
+    for h in $helpers; do while kill -0 "$h" 2> /dev/null; do wait "$h"; done; done
+    [ "$status" -eq 0 ] || [ -n "$stopping" ] && break
+    # a crash after a good while counts as the first
+    [ $(( $(date +%s) - started )) -gt 120 ] && crashes=0
+    crashes=$((crashes + 1))
+    echo "argon-session: the compositor ended with status $status, crash $crashes" | tee -a "$log" >&2
+    [ "$crashes" -gt 3 ] && exit 1
+    # what crashes twice may be the graphics driver
+    [ "$crashes" -ge 2 ] && export ARGON_GPU=cpu
+    sleep 1
+done
+kill $(jobs -p) 2> /dev/null
+exit 0

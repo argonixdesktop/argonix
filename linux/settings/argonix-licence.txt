@@ -1,0 +1,12 @@
+Argonix
+
+The files written for Argonix are offered under the Mozilla Public License 2.0
+or the BSD 2-Clause License, whichever you prefer. Each file says so in its
+first lines (SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause), and that line
+decides where a file differs.
+
+Argonix is built on Argon, the desktop of the PureDarwin Project, and on other
+free software. Those parts keep their authors' terms, listed beside this one.
+
+----------------------------------------------------------------------------
+

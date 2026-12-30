@@ -1,0 +1,212 @@
+/* No comment provided by engineer. */
+"%1$d-core %2$s" = "%1$d-Core %2$s";
+
+/* No comment provided by engineer. */
+"Unknown" = "Unbekannt";
+
+/* No comment provided by engineer. */
+"%llu GB" = "%llu GB";
+
+/* No comment provided by engineer. */
+"Unknown" = "Unbekannt";
+
+/* No comment provided by engineer. */
+"Display controller" = "Display-Controller";
+
+/* No comment provided by engineer. */
+"Unknown" = "Unbekannt";
+
+/* No comment provided by engineer. */
+"Version %1$@ (%2$@)" = "Version %1$@ (%2$@)";
+
+/* No comment provided by engineer. */
+"Kernel" = "Kernel";
+
+/* No comment provided by engineer. */
+"Processor" = "Prozessor";
+
+/* No comment provided by engineer. */
+"Memory" = "Speicher";
+
+/* No comment provided by engineer. */
+"Graphics" = "Grafik";
+
+/* No comment provided by engineer. */
+"Startup Disk" = "Startvolume";
+
+/* No comment provided by engineer. */
+"More Info…" = "Weitere Infos …";
+
+/* No comment provided by engineer. */
+"More Info…" = "Weitere Infos …";
+
+/* No comment provided by engineer. */
+"Based on Argon, © The PureDarwin Project" = "Basiert auf Argon, © The PureDarwin Project";
+
+/* No comment provided by engineer. */
+"About PureDarwin" = "Über PureDarwin";
+
+/* No comment provided by engineer. */
+"Return copies the result" = "Zeilenschalter kopiert das Ergebnis";
+
+/* No comment provided by engineer. */
+"Lookout Search" = "Lookout-Suche";
+
+/* No comment provided by engineer. */
+"Calculator" = "Rechner";
+
+/* No comment provided by engineer. */
+"Calculator" = "Rechner";
+
+/* No comment provided by engineer. */
+"Application" = "Programm";
+
+/* No comment provided by engineer. */
+"System" = "System";
+
+/* No comment provided by engineer. */
+"New Terminal Window" = "Neues Terminal-Fenster";
+
+/* No comment provided by engineer. */
+"Action" = "Aktion";
+
+/* No comment provided by engineer. */
+"New Finder Window" = "Neues Dateien-Fenster";
+
+/* No comment provided by engineer. */
+"Files" = "Dateien";
+
+/* No comment provided by engineer. */
+"Action" = "Aktion";
+
+/* No comment provided by engineer. */
+"Folder" = "Ordner";
+
+/* No comment provided by engineer. */
+"Top Hit" = "Top-Treffer";
+
+/* No comment provided by engineer. */
+"Applications" = "Programme";
+
+/* No comment provided by engineer. */
+"Actions" = "Aktionen";
+
+/* No comment provided by engineer. */
+"Folders" = "Ordner";
+
+/* No comment provided by engineer. */
+"Settings\U2026" = "Einstellungen\U2026";
+
+/* No comment provided by engineer. */
+"Sleep" = "Ruhezustand";
+
+/* No comment provided by engineer. */
+"Restart\U2026" = "Neustart\U2026";
+
+/* No comment provided by engineer. */
+"Shut Down\U2026" = "Ausschalten\U2026";
+
+/* No comment provided by engineer. */
+"No wireless hardware" = "Keine WLAN-Hardware";
+
+/* No comment provided by engineer. */
+"Known Networks" = "Bekannte Netzwerke";
+
+/* No comment provided by engineer. */
+"Other Networks" = "Andere Netzwerke";
+
+/* No comment provided by engineer. */
+"Looking for networks…" = "Netzwerke werden gesucht …";
+
+/* No comment provided by engineer. */
+"No networks in range" = "Keine Netzwerke in Reichweite";
+
+/* No comment provided by engineer. */
+"Other Network…" = "Anderes Netzwerk …";
+
+/* No comment provided by engineer. */
+"Wireless Settings…" = "WLAN-Einstellungen …";
+
+/* beak menu, ends the session of the person named */
+"Log Out %@\U2026" = "%@ abmelden\U2026";
+"Lock Screen" = "Bildschirm sperren";
+
+/* the desktop environment the session runs, from XDG_CURRENT_DESKTOP */
+"Desktop" = "Desktop";
+
+/* battery menu */
+"Charging" = "L\U00e4dt";
+
+/* battery menu */
+"Discharging" = "Entl\U00e4dt";
+
+/* battery menu */
+"Fully Charged" = "Vollst\U00e4ndig geladen";
+
+/* battery menu */
+"Not Charging" = "L\U00e4dt nicht";
+
+/* battery menu */
+"Calculating..." = "Wird berechnet ...";
+
+/* battery menu */
+"%@ remaining" = "Noch %@";
+
+/* battery menu */
+"%@ until full" = "%@ bis voll";
+
+/* battery menu */
+"Power Source: Battery" = "Stromquelle: Batterie";
+
+/* battery menu */
+"Power Source: Power Adapter" = "Stromquelle: Netzteil";
+
+/* battery menu */
+"Show Percentage in Menu Bar" = "Ladezustand in Prozent in der Men\U00fcleiste anzeigen";
+
+/* battery menu */
+"Battery Settings..." = "Batterie-Einstellungen ...";
+"Wireless" = "WLAN";
+"About Argonix" = "Über Argonix";
+
+"Wi-Fi" = "WLAN";
+"Bluetooth" = "Bluetooth";
+"Ethernet" = "Ethernet";
+"On" = "Ein";
+"Off" = "Aus";
+"Connected" = "Verbunden";
+"Disconnected" = "Getrennt";
+"Do Not Disturb" = "Nicht stören";
+"Dark Mode" = "Dunkelmodus";
+"Display" = "Bildschirm";
+"Keyboard" = "Tastatur";
+"Sound" = "Ton";
+"No output devices" = "Keine Ausgabegeräte";
+"Lock" = "Sperren";
+"Settings" = "Einstellungen";
+"Now Playing" = "Jetzt läuft";
+"Done" = "Fertig";
+"Unavailable" = "Nicht verfügbar";
+
+/* the Force Quit window */
+"Force Quit\U2026" = "Sofort beenden\U2026";
+"Force Quit Applications" = "Programme sofort beenden";
+"If an app doesn't respond, select it and click Force Quit." = "Reagiert ein Programm nicht, wähle es aus und klicke auf „Sofort beenden“.";
+"Control-Alt-Delete opens this window." = "Strg-Alt-Entf öffnet dieses Fenster.";
+"Force Quit" = "Sofort beenden";
+"Do you want to force “%@” to quit?" = "Möchtest du „%@“ sofort beenden?";
+"You will lose any unsaved changes." = "Nicht gesicherte Änderungen gehen verloren.";
+"“%@” could not be ended." = "„%@“ konnte nicht beendet werden.";
+"Cancel" = "Abbrechen";
+
+/* Software Update */
+"Update Available…" = "Update verfügbar …";
+"Restart to Finish Update…" = "Zum Abschließen des Updates neu starten …";
+"Log Out to Finish Update…" = "Zum Abschließen des Updates abmelden …";
+"An update is available" = "Ein Update ist verfügbar";
+"The update is installed" = "Das Update ist installiert";
+"Install it whenever you like." = "Installiere es, wann du möchtest.";
+"Restart when it suits you to finish it." = "Starte neu, wann es dir passt, um es abzuschließen.";
+"Save your work, then log out and back in to finish it." = "Sichere deine Arbeit, melde dich ab und wieder an, um es abzuschließen.";
+"Log back in to finish the update." = "Melde dich wieder an, um das Update abzuschließen.";
+"This finishes the update." = "Damit ist das Update abgeschlossen.";

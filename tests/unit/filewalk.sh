@@ -20,7 +20,7 @@ int main(int c, char **v) {
 	asked = v[4];
 	filewalk_run(&w, v[1]); return 0; }
 C
-gcc -fsanitize=address,undefined -g -D_GNU_SOURCE -I"$top/build/src/linux/finder" "$t/w.c" "$top/build/src/linux/finder/filewalk.c" -o "$t/w"
+gcc -fsanitize=address,undefined -g -D_GNU_SOURCE -I"$top/linux/finder" "$t/w.c" "$top/linux/finder/filewalk.c" -o "$t/w"
 h=$t/h; mkdir -p "$h/a/b/c" "$h/.hid" "$h/X.app/in" "$h/shut"; ln -s "$h" "$h/a/loop"
 touch "$h/one bill" "$h/a/b/c/BILL two" "$h/.hid/bill" "$h/.bill" "$h/X.app/in/bill" "$h/shut/bill" "$h/a/Résumé"; chmod 0 "$h/shut"
 is() { [ "$2" = "$3" ] && echo "PASS: $1" || { echo "FAIL: $1"; echo "$2"; bad=1; }; }

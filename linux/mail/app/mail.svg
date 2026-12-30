@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<!-- drawn for Argonix, MPL-2.0 OR BSD-2-Clause -->
+<defs><linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5cc4f7"/><stop offset="1" stop-color="#1b62d6"/></linearGradient>
+<linearGradient id="p" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#dfe8f3"/></linearGradient>
+<linearGradient id="f" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#eef3fa"/></linearGradient></defs>
+<rect x="62" y="74" width="900" height="900" rx="205" fill="#000" opacity=".2"/>
+<rect x="62" y="62" width="900" height="900" rx="205" fill="url(#s)"/>
+<rect x="204" y="314" width="616" height="424" rx="58" fill="#0b2f6b" opacity=".25"/>
+<rect x="204" y="300" width="616" height="424" rx="58" fill="url(#p)"/>
+<path d="M226 700L430 520M798 700L594 520" stroke="#a9bfdc" stroke-width="16" stroke-linecap="round"/>
+<path d="M222 324Q236 300 262 300H762Q788 300 802 324L566 536Q512 582 458 536Z" fill="#8fa9cc" opacity=".55"/>
+<path d="M222 322Q236 300 262 300H762Q788 300 802 322L562 520Q512 560 462 520Z" fill="url(#f)"/>
+</svg>

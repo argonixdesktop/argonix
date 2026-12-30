@@ -1,0 +1,48 @@
+#!/bin/bash
+# argonix-timezone - the computer's time zone, from where it is or by hand
+# usage: argonix-timezone lookup            the zone of this internet connection, changes nothing
+#        argonix-timezone set ZONE          from now on ZONE, chosen by a person
+#        argonix-timezone automatic on|off  whether it follows where the computer is
+#        argonix-timezone update            looks and changes it, if it is automatic. The timer does this
+#        argonix-timezone state             automatic or manual
+# /etc/argonix/timezone says automatic or manual. Without it, only a computer still on UTC is automatic: nobody chose that
+# The lookup sends nothing but the request itself, KDE's server answers with the zone its address belongs to
+set -uo pipefail
+export PATH=/usr/bin LC_ALL=C.UTF-8
+file=/etc/argonix/timezone
+service=${ARGONIX_ZONE_SERVICE:-https://geoip.kde.org/v1/calamares}
+
+known() { [[ $1 =~ ^[A-Za-z0-9_+/-]+$ && $1 != /* && -f /usr/share/zoneinfo/$1 ]]; }
+now() { readlink /etc/localtime | sed 's|.*/zoneinfo/||'; }
+state() {
+    case $(cat "$file" 2> /dev/null) in
+    automatic) echo automatic ;;
+    manual) echo manual ;;
+    *) case $(now) in ''|UTC|Etc/UTC|Universal|Zulu) echo automatic ;; *) echo manual ;; esac ;;
+    esac
+}
+lookup() {
+    local zone
+    zone=$(curl -fsS --proto '=https' --max-time 10 -A argonix "$service" | head -c 4096 | sed -n 's/.*"time_zone" *: *"\([^"]*\)".*/\1/p')
+    # some servers write the slash as \/
+    zone=${zone//\\/}
+    known "$zone" && echo "$zone"
+}
+keep() { install -d /etc/argonix && echo "$1" > "$file"; }
+change() { [ "$(now)" = "$1" ] || timedatectl set-timezone "$1"; }
+update() { local zone; zone=$(lookup) || { echo "the time zone could not be looked up" >&2; return 1; }; change "$zone"; }
+
+case ${1:-} in
+lookup) lookup ;;
+state) state ;;
+set) known "${2:-}" || { echo "there is no such time zone" >&2; exit 1; }; change "$2" && keep manual ;;
+automatic)
+    case ${2:-} in
+    # without internet the timer looks again
+    on) keep automatic; update || true ;;
+    off) keep manual ;;
+    *) exit 2 ;;
+    esac ;;
+update) [ "$(state)" = manual ] || update ;;
+*) sed -n '2,7s/^# //p' "$0" >&2; exit 2 ;;
+esac

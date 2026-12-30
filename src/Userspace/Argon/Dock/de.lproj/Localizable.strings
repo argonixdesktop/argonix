@@ -1,0 +1,83 @@
+/* No comment provided by engineer. */
+"Files" = "Dateien";
+
+/* No comment provided by engineer. */
+"Web" = "Web";
+
+/* No comment provided by engineer. */
+"Calculator" = "Rechner";
+
+/* No comment provided by engineer. */
+"Maps" = "Karten";
+
+/* No comment provided by engineer. */
+"Settings" = "Einstellungen";
+
+/* No comment provided by engineer. */
+"Terminal" = "Terminal";
+
+/* No comment provided by engineer. */
+"Trash" = "Papierkorb";
+
+/* No comment provided by engineer. */
+"Text Editor" = "Texteditor";
+
+/* No comment provided by engineer. */
+"Activity" = "Aktivität";
+
+/* No comment provided by engineer. */
+"Logs" = "Protokolle";
+
+/* No comment provided by engineer. */
+"Image Viewer" = "Bildbetrachter";
+
+/* No comment provided by engineer. */
+"Screenshot" = "Bildschirmfoto";
+
+/* No comment provided by engineer. */
+"Disks" = "Laufwerke";
+
+
+/* No comment provided by engineer. */
+"Open" = "Öffnen";
+
+/* No comment provided by engineer. */
+"Empty Trash" = "Papierkorb entleeren";
+
+/* No comment provided by engineer. */
+"Show in Finder" = "Im Finder zeigen";
+
+/* No comment provided by engineer. */
+"Keep in Dock" = "Im Dock behalten";
+
+/* No comment provided by engineer. */
+"Remove from Dock" = "Aus dem Dock entfernen";
+
+/* No comment provided by engineer. */
+"Quit" = "Beenden";
+
+/* No comment provided by engineer. */
+"Are you sure you want to permanently erase the items in the Trash?" = "Möchtest du die Objekte im Papierkorb wirklich endgültig löschen?";
+
+/* No comment provided by engineer. */
+"You can't undo this action." = "Dieser Vorgang kann nicht widerrufen werden.";
+
+/* No comment provided by engineer. */
+"\"%@\" couldn't be deleted." = "„%@“ konnte nicht gelöscht werden.";
+
+/* No comment provided by engineer. */
+"Cancel" = "Abbrechen";
+
+"Downloads" = "Downloads";
+
+"Open in Files" = "In Dateien öffnen";
+
+"Empty folder" = "Leerer Ordner";
+
+"Folder unavailable" = "Ordner nicht verfügbar";
+
+"Applications" = "Programme";
+
+"Search Applications" = "Programme suchen";
+
+"No applications found" = "Keine Programme gefunden";

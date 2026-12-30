@@ -1,0 +1,14 @@
+[Unit]
+Description=Keys that packages are checked with
+# an installed system has keys of its own, a live one makes them at each start: a private one on the image would be everybody's
+ConditionKernelCommandLine=archisobasedir
+ConditionPathExists=!/etc/pacman.d/gnupg/trustdb.gpg
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/pacman-key --init
+ExecStart=/usr/bin/pacman-key --populate
+
+[Install]
+WantedBy=graphical.target

@@ -4,9 +4,11 @@ What was written for Argonix, unless a file says otherwise, may be used under th
 Mozilla Public License 2.0 or the BSD 2-Clause License, whichever you prefer
 (SPDX: MPL-2.0 OR BSD-2-Clause). Both texts are in LICENSES/.
 
-patches/ changes the source of PureDarwin and of projects inside it. Each changed
-file keeps the licence stated in that file. PureDarwin's NOTICE, which
-scripts/prepare.sh puts into build/src, says which part comes from where.
+src/ grew from PureDarwin's desktop Argon and from projects inside it, and was changed
+for Argonix from December 2026 on. Each file keeps the licence stated in it. NOTICE is
+PureDarwin's and says which part comes from where, for more parts than are here:
+https://github.com/PureDarwin/PureDarwin at 00839fa22e8792286fcd843dae7e1622a54d9ea3.
+AUTHORS names its people.
 
     PureDarwin, Argon      MPL-2.0 OR BSD-2-Clause, some files APSL-2.0
     neuswc, neuwld         MIT

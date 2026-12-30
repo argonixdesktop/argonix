@@ -1,0 +1,128 @@
+// UpdateReminder.inc - what is left to do for an update: a line in the Argonix menu, and a message when it is new, then one a day.
+// Nothing is ever restarted or logged out by itself. Part of MenuBarView.m, which includes it at its end
+// Copyright (c) 2026 The Argonix contributors, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+#include "UpdateState.h"
+#define UpdatePrefs @"org.argonix.update"
+
+static void updateKeep(NSString *domain, NSString *key, id value)
+{
+    CFPreferencesSetAppValue((CFStringRef)key, (CFPropertyListRef)value, (CFStringRef)domain);
+    CFPreferencesAppSynchronize((CFStringRef)domain);
+}
+
+static id updateKept(NSString *domain, NSString *key)
+{
+    return [(id)CFPreferencesCopyAppValue((CFStringRef)key, (CFStringRef)domain) autorelease];
+}
+
+// restart, logout, available or nil
+static NSString *updateLeft(void)
+{
+    NSDictionary *state = UpdateFile(UPDATE_STATE);
+    NSString *need = UpdateNeeds(state);
+    NSArray *packages = [state[@"packages"] isKindOfClass:[NSArray class]] ? state[@"packages"] : nil;
+
+    return need ?: [packages count] > 0 ? @"available" : nil;
+}
+
+@implementation MenuBarView (Updates)
+
+- (void)openUpdate:(id)sender
+{
+    updateKeep(@"org.puredarwin.Settings", @"OpenPane", @"update");
+    [self openSettings:nil];
+}
+
+- (void)finishUpdate:(id)sender
+{
+    if ([updateLeft() isEqualToString:@"restart"])
+        [PowerDialog askForUpdate:PowerRestart then:^{ askLogind(@"reboot"); }];
+    else if ([updateLeft() isEqualToString:@"logout"])
+        [PowerDialog askForUpdate:PowerLogOut then:^{
+            const char *session = getenv("ARGON_SESSION_PID");
+
+            if (session != NULL && atoi(session) > 1)
+                kill(atoi(session), SIGTERM);
+        }];
+}
+
+- (void)addUpdateItem:(NSMenu *)menu
+{
+    NSString *left = updateLeft();
+
+    if (left == nil)
+        return;
+    BOOL available = [left isEqualToString:@"available"];
+    NSString *title = available ? NSLocalizedString(@"Update Available…", @"")
+                    : [left isEqualToString:@"restart"] ? NSLocalizedString(@"Restart to Finish Update…", @"") : NSLocalizedString(@"Log Out to Finish Update…", @"");
+    [[menu addItemWithTitle:title action:available ? @selector(openUpdate:) : @selector(finishUpdate:) keyEquivalent:@""] setTarget:self];
+    [menu addItem:[NSMenuItem separatorItem]];
+}
+
+- (void)remindOfUpdate
+{
+    NSString *left = updateLeft(), *last = updateKept(UpdatePrefs, @"Said");
+    double when = [updateKept(UpdatePrefs, @"SaidAt") doubleValue], now = [[NSDate date] timeIntervalSince1970];
+    BOOL available = [left isEqualToString:@"available"];
+
+    if (left == nil) {
+        if ([last length] > 0 && ![last isEqualToString:@"available"])
+            updateKeep(UpdatePrefs, @"Said", @"");
+        return;
+    }
+    // what is new is said at once, and again after a day. That there is an update every third day at most: there nearly always is one
+    if ((available || [left isEqualToString:last]) && now >= when && now - when < (available ? 3 : 1) * 86400.0)
+        return;
+    updateKeep(UpdatePrefs, @"Said", left);
+    updateKeep(UpdatePrefs, @"SaidAt", @(now));
+
+    NSString *title = available ? NSLocalizedString(@"An update is available", @"") : NSLocalizedString(@"The update is installed", @"");
+    NSString *text = available ? NSLocalizedString(@"Install it whenever you like.", @"")
+                   : [left isEqualToString:@"restart"] ? NSLocalizedString(@"Restart when it suits you to finish it.", @"")
+                                                       : NSLocalizedString(@"Save your work, then log out and back in to finish it.", @"");
+    NSString *root = [[NSProcessInfo processInfo] environment][@"ARGON_ROOT"] ?: @"/usr/lib/argonix";
+    NSString *program = [root stringByAppendingPathComponent:@"bin/argonix-update-notify"];
+    NSTask *task = [[[NSTask alloc] init] autorelease];
+
+    [task setLaunchPath:program];
+    [task setArguments:@[ [root stringByAppendingPathComponent:@"Applications/Settings.app/Contents/Resources/AppIcon.png"], title, text ]];
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        @try {
+            [task launch];
+            [task waitUntilExit];
+        } @catch (NSException *e) {
+            NSLog(@"MenuBar: %@ did not start: %@", program, e);
+            return;
+        }
+        // 10: it was clicked
+        if ([task terminationStatus] == 10)
+            dispatch_async(dispatch_get_main_queue(), ^{ [self openUpdate:nil]; });
+    });
+}
+
+- (void)watchUpdates
+{
+    static int finish;
+    dispatch_source_t t = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+
+    notify_register_dispatch("org.argonix.update.finish", &finish, dispatch_get_main_queue(), ^(int token) { [self finishUpdate:nil]; });
+    // not in the first moments of a session
+    dispatch_source_set_timer(t, dispatch_time(DISPATCH_TIME_NOW, 30 * NSEC_PER_SEC), 60 * NSEC_PER_SEC, 20 * NSEC_PER_SEC);
+    dispatch_source_set_event_handler(t, ^{
+        static struct timespec seen;
+        static int rounds;
+        struct stat st;
+
+        if (stat([UPDATE_STATE fileSystemRepresentation], &st) != 0)
+            return;
+        // read when it is a new one, and once an hour for what is said again
+        if (st.st_mtim.tv_sec == seen.tv_sec && st.st_mtim.tv_nsec == seen.tv_nsec && ++rounds < 60)
+            return;
+        seen = st.st_mtim;
+        rounds = 0;
+        [self remindOfUpdate];
+    });
+    dispatch_resume(t);
+}
+
+@end

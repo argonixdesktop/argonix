@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Another computer on the network. Copyright (c) 2026 The Argonix contributors, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<defs>
+<linearGradient id="case" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f4f5f6"/><stop offset="1" stop-color="#b9bcc1"/></linearGradient>
+<linearGradient id="screen" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5ac8fa"/><stop offset="1" stop-color="#1c6fe0"/></linearGradient>
+</defs>
+<path d="M412 730h200l34 130H378z" fill="#9b9ea4"/>
+<rect x="312" y="846" width="400" height="44" rx="22" fill="#c9ccd0"/>
+<rect x="72" y="134" width="880" height="620" rx="56" fill="url(#case)"/>
+<rect x="116" y="178" width="792" height="532" rx="22" fill="url(#screen)"/>
+<g fill="none" stroke="#fff" stroke-width="30" opacity=".95"><circle cx="512" cy="444" r="168"/><ellipse cx="512" cy="444" rx="74" ry="168"/><path d="M344 444h336"/></g>
+</svg>

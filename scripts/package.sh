@@ -1,8 +1,8 @@
 #!/bin/bash
 # Arch packages of what is in build/stage, with a repository for pacman beside them: build/packages. Installs nothing.
 set -euo pipefail
-export ARGON_TOP=$(cd "$(dirname "$0")/.." && pwd); src=$ARGON_TOP/build/src; out=$ARGON_TOP/build/packages
-version=$(sed -n 's/^ *version = "\(.*\)";/\1/p' "$src/nix/version.nix" | head -1)
+export ARGON_TOP=$(cd "$(dirname "$0")/.." && pwd); out=$ARGON_TOP/build/packages
+version=$(cat "$ARGON_TOP/VERSION")
 # this history started over after r87, and pacman only takes a higher number for a newer one
 export ARGON_VERSION=$version.r$((100 + $(git -C "$ARGON_TOP" rev-list --count HEAD))).g$(git -C "$ARGON_TOP" rev-parse --short HEAD)
 # what is not compiled into its place is copied there: programs in Rust, scripts, pictures. Without it a package had an old updater

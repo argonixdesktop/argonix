@@ -1,0 +1,6 @@
+#!/bin/sh
+# argonix-browser - gets a browser from who makes it, for Settings and the installer. A program of its own, so that polkit can say what it asks for
+# usage: argonix-browser add|remove chrome|firefox
+#        argonix-browser wanted       the one that was chosen while installing without the internet
+# Copyright (c) 2026 The Argonix contributors, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+exec /usr/lib/argonix/bin/argonix-update browser "$@"

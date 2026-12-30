@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=Argon
+Description=Argon's logo over a thin bar
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/argon
+ScriptFile=/usr/share/plymouth/themes/argon/argon.script
