@@ -31,6 +31,17 @@ BOOL FinderHistoryCovers(NSString *path)
     return any;
 }
 
+// whether it is in what the settings leave out
+static BOOL leftOut(NSString *path)
+{
+    NSString *rules = [NSString stringWithContentsOfFile:@"/etc/argonix/history" encoding:NSUTF8StringEncoding error:NULL];
+
+    for (NSString *line in [rules componentsSeparatedByString:@"\n"])
+        if ([line hasPrefix:@"without="] && [[path stringByAppendingString:@"/"] hasPrefix:[[line substringFromIndex:8] stringByAppendingString:@"/"]])
+            return YES;
+    return NO;
+}
+
 // runs argonix-history away from the main thread and hands over what it printed, or why it failed
 static void ask(NSArray *arguments, void (^done)(NSData *said, NSString *why))
 {
@@ -321,8 +332,9 @@ static NSTextField *label(NSRect frame, NSTextAlignment align, CGFloat size)
         [_note setStringValue:list == nil ? NSLocalizedString(@"The earlier versions could not be read.", @"")
             
             : result != nil ? result : [list count] > 0 ? @""
-            : _deleted ? NSLocalizedString(@"Nothing that was here in the last hours, days and weeks is missing.", @"")
-                       : NSLocalizedString(@"There is no other version of this yet. One is kept every hour.", @"")];
+            : leftOut(_path) ? NSLocalizedString(@"This is left out of the file history. Settings can change that.", @"")
+            : _deleted ? NSLocalizedString(@"Nothing that was kept here is missing.", @"")
+                       : NSLocalizedString(@"There is no other version of this yet.", @"")];
         [self picked];
     });
 }

@@ -1,7 +1,8 @@
 [Unit]
-Description=Keeps earlier versions of the files in home folders, every hour
+Description=Keeps earlier versions of the files in home folders
 
 [Timer]
+# how often one is kept is a setting, up to every 15 minutes. When it is not time yet it ends at once
 OnBootSec=1min
-OnUnitActiveSec=1h
+OnUnitActiveSec=15min
 AccuracySec=1min

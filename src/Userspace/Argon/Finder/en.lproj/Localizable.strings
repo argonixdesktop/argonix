@@ -213,9 +213,10 @@
 "Save a Copy" = "Save a Copy";
 "Looking for earlier versions…" = "Looking for earlier versions…";
 "The earlier versions could not be read." = "The earlier versions could not be read.";
-"Nothing that was here in the last hours, days and weeks is missing." = "Nothing that was here in the last hours, days and weeks is missing.";
-"There is no other version of this yet. One is kept every hour." = "There is no other version of this yet. One is kept every hour.";
 "This version could not be brought back." = "This version could not be brought back.";
 "Saved as “%@”" = "Saved as “%@”";
 "Restored. The version before it is in the Trash." = "Restored. The version before it is in the Trash.";
 "Restored." = "Restored.";
+"Nothing that was kept here is missing." = "Nothing that was kept here is missing.";
+"There is no other version of this yet." = "There is no other version of this yet.";
+"This is left out of the file history. Settings can change that." = "This is left out of the file history. Settings can change that.";

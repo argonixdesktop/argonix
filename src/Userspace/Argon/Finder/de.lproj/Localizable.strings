@@ -243,9 +243,10 @@
 "Save a Copy" = "Kopie sichern";
 "Looking for earlier versions…" = "Frühere Versionen werden gesucht …";
 "The earlier versions could not be read." = "Die früheren Versionen konnten nicht gelesen werden.";
-"Nothing that was here in the last hours, days and weeks is missing." = "Nichts, was in den letzten Stunden, Tagen und Wochen hier war, fehlt.";
-"There is no other version of this yet. One is kept every hour." = "Es gibt noch keine andere Version. Jede Stunde wird eine behalten.";
 "This version could not be brought back." = "Diese Version konnte nicht zurückgeholt werden.";
 "Saved as “%@”" = "Gesichert als „%@“";
 "Restored. The version before it is in the Trash." = "Wiederhergestellt. Die Version davor liegt im Papierkorb.";
 "Restored." = "Wiederhergestellt.";
+"Nothing that was kept here is missing." = "Von dem, was hier behalten wurde, fehlt nichts.";
+"There is no other version of this yet." = "Es gibt noch keine andere Version.";
+"This is left out of the file history. Settings can change that." = "Das ist vom Dateiverlauf ausgenommen. In den Einstellungen lässt sich das ändern.";

@@ -59,23 +59,114 @@
     }];
 }
 
+// one setting of argonix-history, USUAL where the file does not say. The usual ones are those in argonix-history.rs
+static int historyNumber(NSString *rules, NSString *name, int usual)
+{
+    for (NSString *line in [rules componentsSeparatedByString:@"\n"])
+        if ([line hasPrefix:[name stringByAppendingString:@"="]])
+            return [[line substringFromIndex:[name length] + 1] intValue];
+    return usual;
+}
+
+// a choice between NUMBERS. One that keeps less than now deletes something, so it asks
+- (NSDictionary *)historyRow:(NSString *)label name:(NSString *)name now:(int)now numbers:(NSArray *)numbers titles:(NSArray *)titles
+{
+    NSUInteger at = [numbers indexOfObject:@(now)];
+
+    if (at == NSNotFound) {
+        // set with argonix-history itself
+        at = [numbers count];
+        numbers = [numbers arrayByAddingObject:@(now)];
+        titles = [titles arrayByAddingObject:[NSString stringWithFormat:@"%d", now]];
+    }
+    return [self popupRow:label items:titles selected:at pick:^(NSUInteger i) {
+        int to = [numbers[i] intValue];
+        BOOL free = [name isEqualToString:@"free"], less = free ? to > now : ![name isEqualToString:@"every"] && to < now;
+
+        if (to == now)
+            return;
+        if (less && ![self confirm:NSLocalizedString(@"Keep less than now?", @"")
+                              text:free ? NSLocalizedString(@"If the disk has less room than that, the oldest versions are deleted right away.", @"")
+                                        : NSLocalizedString(@"Earlier versions that no longer fit are deleted right away. The files as they are now stay.", @"")
+                            button:NSLocalizedString(@"Keep Less", @"")])
+            return;
+        [self runHelper:@"argonix-history" arguments:@[ @"set", name, [NSString stringWithFormat:@"%d", to] ] waiting:nil];
+    }];
+}
+
+- (void)turnHistoryOff
+{
+    NSAlert *alert = [[[NSAlert alloc] init] autorelease];
+
+    [alert setMessageText:NSLocalizedString(@"Turn off the file history?", @"")];
+    [alert setInformativeText:NSLocalizedString(@"Nothing new is kept. The earlier versions there are can stay, or be deleted for everybody on this computer.", @"")];
+    [alert addButtonWithTitle:NSLocalizedString(@"Turn Off", @"")];
+    [alert addButtonWithTitle:NSLocalizedString(@"Turn Off and Delete", @"")];
+    [alert addButtonWithTitle:NSLocalizedString(@"Cancel", @"")];
+    NSInteger answer = [alert runModal];
+    if (answer == NSAlertFirstButtonReturn || answer == NSAlertSecondButtonReturn)
+        [self runHelper:@"argonix-history" arguments:@[ answer == NSAlertFirstButtonReturn ? @"off" : @"remove" ] waiting:nil];
+}
+
+- (void)leaveOutOfHistory
+{
+    NSOpenPanel *panel = [NSOpenPanel openPanel];
+
+    [panel setCanChooseDirectories:YES];
+    [panel setCanChooseFiles:NO];
+    [panel setAllowsMultipleSelection:NO];
+    if ([panel runModalForDirectory:NSHomeDirectory() file:nil types:nil] != NSOKButton || [[panel filenames] count] == 0)
+        return;
+    NSString *path = [panel filenames][0];
+    if (![path hasPrefix:@"/home/"])
+        [self setMessage:NSLocalizedString(@"Only folders in a home folder have earlier versions.", @"")];
+    else if ([self confirm:[NSString stringWithFormat:NSLocalizedString(@"Leave out “%@”?", @""), [path lastPathComponent]]
+                      text:NSLocalizedString(@"The earlier versions of what is in it are deleted, and no new ones are kept. The folder itself stays as it is.", @"") button:NSLocalizedString(@"Leave Out", @"")])
+        [self runHelper:@"argonix-history" arguments:@[ @"without", path ] waiting:nil];
+}
+
 // earlier versions of the files in the home folders, which argonix-history keeps. Its folder is only there where that is possible
 - (CGFloat)drawHistoryAt:(CGFloat)y
 {
     NSArray *kept = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:@"/run/argonix-history" error:NULL];
+    NSString *rules = [NSString stringWithContentsOfFile:@"/etc/argonix/history" encoding:NSUTF8StringEncoding error:NULL];
     BOOL on = access("/etc/argonix/history-off", F_OK) != 0;
     double oldest = 0;
-    NSMutableArray *rows = [NSMutableArray array];
+    NSMutableArray *rows = [NSMutableArray array], *left = [NSMutableArray array];
+    NSString *none = NSLocalizedString(@"Not at all", @""), *year = NSLocalizedString(@"1 year", @""), *month = NSLocalizedString(@"1 month", @"");
+    NSString *(^months)(int) = ^(int n) { return [NSString stringWithFormat:NSLocalizedString(@"%d months", @""), n]; };
+    NSString *(^days)(int) = ^(int n) { return [NSString stringWithFormat:NSLocalizedString(@"%d days", @""), n]; };
 
     if (kept == nil)
         return y;
     for (NSString *one in kept)
         if ([one doubleValue] > 0 && (oldest == 0 || [one doubleValue] < oldest))
             oldest = [one doubleValue];
-    [rows addObject:[self switchRow:NSLocalizedString(@"Keep earlier versions of your files", @"") sub:NSLocalizedString(@"Every hour. Older ones are thinned out after a day and gone after a year", @"")
+    [rows addObject:[self switchRow:NSLocalizedString(@"Keep earlier versions of your files", @"")
+                                sub:on ? NSLocalizedString(@"Right-click a file in Finder to go back", @"") : NSLocalizedString(@"Off. Nothing new is kept", @"")
                                code:NO dot:nil on:on enabled:YES toggle:^(BOOL to) {
-        [self runHelper:@"argonix-history" arguments:@[ to ? @"on" : @"off" ] waiting:nil];
+        if (to)
+            [self runHelper:@"argonix-history" arguments:@[ @"on" ] waiting:nil];
+        else
+            [self turnHistoryOff];
     }]];
+    if (on) {
+        [rows addObject:[self historyRow:NSLocalizedString(@"Keep a version", @"") name:@"every" now:historyNumber(rules, @"every", 60) numbers:@[ @15, @30, @60, @180, @360, @1440 ]
+                                  titles:@[ NSLocalizedString(@"Every 15 minutes", @""), NSLocalizedString(@"Every 30 minutes", @""), NSLocalizedString(@"Every hour", @""),
+                                            NSLocalizedString(@"Every 3 hours", @""), NSLocalizedString(@"Every 6 hours", @""), NSLocalizedString(@"Once a day", @"") ]]];
+        [rows addObject:[self historyRow:NSLocalizedString(@"All of them stay for", @"") name:@"all" now:historyNumber(rules, @"all", 1) numbers:@[ @1, @2, @3, @7 ]
+                                  titles:@[ NSLocalizedString(@"1 day", @""), days(2), days(3), days(7) ]]];
+        [rows addObject:[self historyRow:NSLocalizedString(@"After that one a day, up to", @"") name:@"daily" now:historyNumber(rules, @"daily", 30) numbers:@[ @0, @7, @14, @30, @90, @180, @365 ]
+                                  titles:@[ none, days(7), days(14), month, months(3), months(6), year ]]];
+        [rows addObject:[self historyRow:NSLocalizedString(@"After that one a week, up to", @"") name:@"weekly" now:historyNumber(rules, @"weekly", 365) numbers:@[ @0, @90, @180, @365, @730, @36500 ]
+                                  titles:@[ none, months(3), months(6), year, NSLocalizedString(@"2 years", @""), NSLocalizedString(@"Forever", @"") ]]];
+        [rows addObject:[self historyRow:NSLocalizedString(@"Delete the oldest when the disk has less free than", @"") name:@"free" now:historyNumber(rules, @"free", 10) numbers:@[ @5, @10, @20, @30, @50 ]
+                                  titles:@[ @"5 %", @"10 %", @"20 %", @"30 %", @"50 %" ]]];
+    }
+    if (on)
+        [rows addObject:[self buttonRow:NSLocalizedString(@"Keep One Now", @"") note:NSLocalizedString(@"Before you change a lot", @"") action:^{
+            [self runHelper:@"argonix-history" arguments:@[ @"keep" ] waiting:nil];
+        }]];
     if (oldest > 0) {
         NSDateFormatter *form = [[[NSDateFormatter alloc] init] autorelease];
 
@@ -84,12 +175,25 @@
         [rows addObject:[self buttonRow:NSLocalizedString(@"Delete All…", @"")
                                    note:[NSString stringWithFormat:NSLocalizedString(@"They go back to %@", @""), [form stringFromDate:[NSDate dateWithTimeIntervalSince1970:oldest]]] action:^{
             if ([self confirm:NSLocalizedString(@"Delete all earlier versions?", @"") text:NSLocalizedString(@"Those of everybody on this computer are gone for good. The files as they are now stay.", @"") button:NSLocalizedString(@"Delete", @"")])
-                [self runHelper:@"argonix-history" arguments:@[ @"clear" ] waiting:nil];
+                [self runHelper:@"argonix-history" arguments:@[ on ? @"clear" : @"remove" ] waiting:nil];
         }]];
     }
     y = [self title:NSLocalizedString(@"File History", @"") at:y];
     y = [self card:rows at:y];
-    return [self lead:NSLocalizedString(@"Right-click a file in Finder to go back. This is no backup: it is on the same disk.", @"") at:y] + 6;
+    if (!on)
+        return y + 6;
+    y = [self lead:NSLocalizedString(@"This is no backup: it is on the same disk.", @"") at:y] + 6;
+    for (NSString *line in [rules componentsSeparatedByString:@"\n"]) {
+        if (![line hasPrefix:@"without="])
+            continue;
+        NSString *path = [line substringFromIndex:8];
+        [left addObject:[self buttonRow:NSLocalizedString(@"Keep Again", @"") note:[path stringByAbbreviatingWithTildeInPath] action:^{
+            [self runHelper:@"argonix-history" arguments:@[ @"with", path ] waiting:nil];
+        }]];
+    }
+    [left addObject:[self buttonRow:NSLocalizedString(@"Leave Out a Folder…", @"") note:NSLocalizedString(@"Games and other big things that you can download again", @"") action:^{ [self leaveOutOfHistory]; }]];
+    y = [self title:NSLocalizedString(@"Folders without a file history", @"") at:y];
+    return [self card:left at:y] + 6;
 }
 
 - (CGFloat)drawSnapshotsAt:(CGFloat)y
