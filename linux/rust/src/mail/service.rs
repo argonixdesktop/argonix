@@ -2,6 +2,7 @@
 // Copyright (c) 2026 The Argonix contributors, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 use super::{Bell, No, Res, accounts::{self, discover, keep_password}, compose::shown, herald::{Herald, open_app}, hold, html, log, message::{Part, Person, people, take_apart}, now, post, refused, smtp::Smtp, socket_path, store::{Ask, LIST, Row, Store, int, noted, text}, worker::{Worker, connect, order}};
 use crate::assistant::{HOME, stamp};
+use crate::calendar::Book;
 use regex_lite::Regex;
 use rusqlite::ToSql;
 use serde_json::{Map, Value, json};
@@ -27,16 +28,18 @@ const HELP: [(&str, &str); 28] = [
 
 /// A program that listens.
 pub struct Client { to: Mutex<UnixStream>, app: String, id: u64 }
-pub struct Service { pub store: Store, pub workers: Mutex<BTreeMap<i64, Arc<Worker>>>, clients: Mutex<Vec<Arc<Client>>>, pub post: Bell, herald: OnceLock<Herald> }
+pub struct Service { pub store: Store, pub workers: Mutex<BTreeMap<i64, Arc<Worker>>>, clients: Mutex<Vec<Arc<Client>>>, pub post: Bell, herald: OnceLock<Herald>, book: OnceLock<Arc<Book>> }
 
 /// What came with a question.
-struct Given<'a>(&'a Value);
+pub struct Given<'a>(pub &'a Value);
+/// A number, also one that was written as a text.
+pub fn number(v: &Value) -> Option<i64> { v.as_i64().or_else(|| v.as_f64().map(|f| f as i64)).or_else(|| v.as_str()?.trim().parse().ok()) }
 impl<'a> Given<'a> {
-    fn text(&self, k: &str) -> Option<&'a str> { self.0[k].as_str() }
-    fn need(&self, k: &str) -> Res<&'a str> { self.text(k).ok_or_else(|| No::Refused(format!("{k} is missing."))) }
-    fn int(&self, k: &str) -> Option<i64> { self.0[k].as_i64() }
-    fn id(&self, k: &str) -> Res<i64> { self.int(k).ok_or_else(|| No::Refused(format!("{k} is missing."))) }
-    fn on(&self, k: &str) -> bool { match &self.0[k] { Value::Bool(b) => *b, Value::Number(n) => n.as_i64() != Some(0), _ => false } }
+    pub fn text(&self, k: &str) -> Option<&'a str> { self.0[k].as_str() }
+    pub fn need(&self, k: &str) -> Res<&'a str> { self.text(k).ok_or_else(|| No::Refused(format!("{k} is missing."))) }
+    pub fn int(&self, k: &str) -> Option<i64> { number(&self.0[k]) }
+    pub fn id(&self, k: &str) -> Res<i64> { self.int(k).ok_or_else(|| No::Refused(format!("{k} is missing."))) }
+    pub fn on(&self, k: &str) -> bool { match &self.0[k] { Value::Bool(b) => *b, Value::Number(n) => n.as_i64() != Some(0), _ => false } }
     fn ids(&self) -> Res<Vec<i64>> { self.0["ids"].as_array().map(|a| a.iter().filter_map(Value::as_i64).collect()).ok_or_else(|| No::Refused("ids is missing.".into())) }
     fn port(&self, k: &str, usual: u16) -> Res<u16> { match self.0[k].as_i64().or_else(|| self.0[k].as_str()?.trim().parse().ok()) { None => Ok(usual), Some(p) => u16::try_from(p).or_else(|_| refused("That is no port.")) } }
 }
@@ -45,14 +48,15 @@ fn full(address: &str) -> bool { address.split_once('@').is_some_and(|(a, b)| !a
 
 impl Service {
     pub fn begin() -> Res<Arc<Service>> {
-        let s = Arc::new(Service { store: Store::open()?, workers: Mutex::default(), clients: Mutex::default(), post: Bell::default(), herald: OnceLock::new() });
+        let s = Arc::new(Service { store: Store::open()?, workers: Mutex::default(), clients: Mutex::default(), post: Bell::default(), herald: OnceLock::new(), book: OnceLock::new() });
         let me = Arc::downgrade(&s);
         let _ = s.herald.set(Herald::new(Arc::new(move |k, a, t| if let Some(s) = me.upgrade() { noted("answer to a notification", s.answered(k, a, t)); })));
         let me = s.clone(); std::thread::spawn(move || post::run(&me));
         for a in s.store.all("select * from accounts where enabled=1 and mail=1", &[])? { s.start(a); }
-        Ok(s)
+        let _ = s.book.set(Book::begin(s.clone())?); Ok(s)
     }
     fn start(self: &Arc<Self>, a: Row) { let i = int(&a, "id"); let w = Worker::start(self, a); if let Some(o) = hold(&self.workers).insert(i, w) { o.end(); } }
+    fn book(&self) -> Res<&Arc<Book>> { self.book.get().ok_or_else(|| No::Refused("The calendars are not ready yet.".into())) }
     pub fn worker(&self, account: i64) -> Option<Arc<Worker>> { hold(&self.workers).get(&account).cloned() }
 
     // --- telling
@@ -62,7 +66,11 @@ impl Service {
         let line = event.to_string() + "\n"; let to: Vec<Arc<Client>> = hold(&self.clients).iter().filter(|c| c.app == app || c.app.is_empty() || event["event"] == "accounts").cloned().collect();
         for c in to { if hold(&c.to).write_all(line.as_bytes()).is_err() { hold(&self.clients).retain(|x| x.id != c.id); } }
     }
-    fn say(&self, key: &str, title: &str, body: &str, actions: &str) { if let Some(h) = self.herald.get() { h.say(key, title, body, actions); } }
+    /// Whether a program of this kind is open.
+    pub fn listens(&self, app: &str) -> bool { hold(&self.clients).iter().any(|c| c.app == app) }
+    /// Brings it to the front, if it is open.
+    pub fn show_in(&self, app: &str, args: &[String]) -> bool { let c = hold(&self.clients).iter().find(|c| c.app == app).cloned(); c.is_some_and(|c| hold(&c.to).write_all((json!({"event": "show", "args": args}).to_string() + "\n").as_bytes()).is_ok()) }
+    pub fn say(&self, key: &str, title: &str, body: &str, actions: &str) { if let Some(h) = self.herald.get() { h.say(key, title, body, actions); } }
     pub fn not_sent(&self, id: i64, t: &str) { self.say(&format!("o{id}"), "Message not sent", t, "open"); }
     /// For the server, as soon as there is a line to it.
     pub fn later(&self, account: i64, what: &str, args: &Value) -> Res<()> { self.store.run("insert into work(account,what,args) values(?,?,?)", &[&account, &what, &args.to_string()])?; if let Some(w) = self.worker(account) { w.bell.ring(); } Ok(()) }
@@ -77,7 +85,7 @@ impl Service {
         if ms.len() > 4 { self.say("all", "Mail", &format!("{} more new messages", ms.len() - 4), "open"); }
     }
     fn answered(self: &Arc<Self>, key: &str, action: &str, written: &str) -> Res<()> {
-        let i: i64 = key.get(1..).and_then(|n| n.parse().ok()).unwrap_or(0); let mail = key.starts_with('m'); let seen = || json!({"ids": [i], "flag": "seen"});
+        let i: i64 = key.get(1..).and_then(|n| n.parse().ok()).unwrap_or(0); if key.starts_with('c') { return self.book()?.answered(i, action); } let mail = key.starts_with('m'); let seen = || json!({"ids": [i], "flag": "seen"});
         match action {
             "default" => self.open_mail(if mail { vec!["--message".into(), i.to_string()] } else { vec![] }),
             "read" if mail => { self.flag(&Given(&seen()))?; } "trash" if mail => { self.moved(&Given(&json!({"ids": [i], "role": "trash"})))?; }
@@ -90,9 +98,7 @@ impl Service {
         Ok(())
     }
     fn open_mail(&self, args: Vec<String>) {
-        let c = hold(&self.clients).iter().find(|c| c.app == "mail").cloned();
-        if let Some(c) = c && hold(&c.to).write_all((json!({"event": "show", "args": args}).to_string() + "\n").as_bytes()).is_ok() { return; }
-        open_app("Mail", &args);
+        if !self.show_in("mail", &args) { open_app("Mail", &args); }
     }
 
     // --- accounts
@@ -126,13 +132,13 @@ impl Service {
         let i = self.store.run("insert into accounts(address,name,login,imap_host,imap_port,smtp_host,smtp_port,provider) values(?,?,?,?,?,?,?,?)", &[&address, &name, &login, &ih, &ip, &sh, &sp, &provider])?;
         if let Err(e) = keep_password(i, &password) { self.store.run("delete from accounts where id=?", &[&i])?; return Err(e); }
         if let Some(a) = self.store.one("select * from accounts where id=?", &[&i])? { self.start(a); }
-        self.tell(&json!({"event": "accounts"}), "mail"); Ok(json!({"id": i}))
+        self.book()?.account_changed(i)?; self.tell(&json!({"event": "accounts"}), "mail"); Ok(json!({"id": i}))
     }
     fn set_password(&self, g: &Given) -> Res<Value> {
         let i = g.id("account")?; let mut p = g.need("password")?.to_string(); let Some(a) = self.store.one("select * from accounts where id=?", &[&i])? else { return refused("There is no such account.") };
         if ["Gmail", "iCloud", "Yahoo"].contains(&text(&a, "provider")) { p = p.replace(' ', ""); }
         if int(&a, "mail") != 0 { match connect(&a, Some(&p)) { Ok(c) => c.good_bye(), Err(No::Password) => return refused("The server did not accept the password."), Err(_) => return refused(format!("{} cannot be reached.", text(&a, "imap_host"))) } }
-        keep_password(i, &p)?; if let Some(w) = self.worker(i) { w.bell.ring(); } Ok(Value::Null)
+        keep_password(i, &p)?; if let Some(w) = self.worker(i) { w.bell.ring(); } self.book()?.account_changed(i)?; Ok(Value::Null)
     }
     fn edit_account(&self, g: &Given) -> Res<Value> {
         let i = g.id("account")?;
@@ -147,7 +153,7 @@ impl Service {
             for t in ["mailboxes", "work", "outbox"] { d.run(&format!("delete from {t} where account=?"), &[&i])?; }
             d.run("delete from accounts where id=?", &[&i])
         })?;
-        let _ = std::fs::remove_file(accounts::key_file(i)); self.tell(&json!({"event": "accounts"}), "mail"); Ok(Value::Null)
+        let _ = std::fs::remove_file(accounts::key_file(i)); let b = self.book()?; b.account_changed(i)?; b.account_gone(i)?; self.tell(&json!({"event": "accounts"}), "mail"); Ok(Value::Null)
     }
 
     // --- reading
@@ -309,7 +315,7 @@ impl Service {
             "save_draft" => self.save_draft(g), "drafts" => Ok(Self::drafted(self.store.all("select id,changed,draft from drafts order by changed desc", &[])?)), "delete_draft" => { self.store.run("delete from drafts where id=?", &[&g.id("id")?])?; self.tell(&json!({"event": "drafts"}), "mail"); Ok(Value::Null) }
             "show" => { self.open_mail(if let Some(m) = g.int("message") { vec!["--message".into(), m.to_string()] } else if let Some(m) = g.text("mailto") { vec!["--mailto".into(), m.into()] } else if let Some(q) = g.text("search") { vec!["--search".into(), q.into()] } else { vec![] }); Ok(Value::Null) }
             "people" => self.people(g), "help" => Ok(Value::Object(HELP.iter().map(|(k, v)| ((*k).to_string(), json!(v))).collect::<Map<_, _>>())),
-            _ => refused(format!("There is no method {method}.")),
+            m if m.starts_with("cal_") => self.book()?.ask(m, p), _ => refused(format!("There is no method {method}.")),
         }
     }
 

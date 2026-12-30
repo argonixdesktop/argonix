@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 #[allow(clippy::unit_arg, clippy::type_complexity)]   // one line for each method, and calls as they come in
 pub mod assistant;
+pub mod calendar;
 pub mod mail;
 pub mod update;
 

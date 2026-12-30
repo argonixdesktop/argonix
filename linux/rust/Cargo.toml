@@ -13,7 +13,7 @@ regex-lite = "0.1"
 serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.10"
 serde = "1"
-# only the assistant has it: how words are said depends on what stands before and after them
+# how words are said, and which numbers are a time, depends on what stands before and after them
 fancy-regex = "0.22"
 # mail comes in every charset there ever was
 encoding_rs = "0.8"
@@ -21,6 +21,8 @@ encoding_rs = "0.8"
 openssl = "0.10"
 rusqlite = { version = "0.44", default-features = false }
 flate2 = "1"
+# calendars need every time zone there is, by the files of the system
+jiff = { version = "1.1.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
