@@ -1,0 +1,8 @@
+#!/bin/bash
+# place-icon - puts "Install Argonix" on the person's desktop and among their programs. Runs as that person, who is logged in
+here=$(dirname "$(readlink -f "$0")"); export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus XDG_RUNTIME_DIR=/run/user/$(id -u)
+d=$(xdg-user-dir DESKTOP); mkdir -p "$d" ~/.local/share/applications
+printf '[Desktop Entry]\nType=Application\nName=Install Argonix\nIcon=%s/argonix.svg\nTerminal=false\nExec=%s/argonix-migrate\n' "$here" "$here" > "$d/argonix-migrate.desktop"
+chmod 755 "$d/argonix-migrate.desktop"; cp "$d/argonix-migrate.desktop" ~/.local/share/applications/
+# otherwise the desktop shows it as a file with text and asks first
+gio set "$d/argonix-migrate.desktop" metadata::trusted true && touch "$d/argonix-migrate.desktop"

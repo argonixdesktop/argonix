@@ -57,6 +57,8 @@ static NSString *words(NSDictionary *page, NSString *key)
         [[NSWorkspace sharedWorkspace] openFile:NSHomeDirectory()];
     else if ([what isEqualToString:@"logs"])
         [[NSWorkspace sharedWorkspace] launchApplication:@"/Applications/Utilities/Logs.app"];
+    else if ([what isEqualToString:@"feedback"])
+        [[NSWorkspace sharedWorkspace] launchApplication:@"/Applications/Utilities/Feedback.app"];
     else if ([what isEqualToString:@"disks"])
         [[NSWorkspace sharedWorkspace] launchApplication:@"/Applications/Utilities/Disks.app"];
     else if ([what isEqualToString:@"screenshot"])

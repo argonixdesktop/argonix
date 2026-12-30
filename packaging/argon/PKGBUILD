@@ -31,7 +31,7 @@ package_argonix() {
     sed -i "/ProductUserVisibleVersion/s|<string>[^<]*|<string>$(sed 's/\.\(r[0-9]*\)\.g.*/ \1/' <<< "$pkgver")|" "$r/System/Library/CoreServices/SystemVersion.plist"
     # the login screen goes with the other package
     rm -rf "$r/System/Library/CoreServices/loginwindow.app" "$r/Applications/Install Argonix.app"
-    for f in argonix-addon argonix-archive argonix-assistant argonix-bridge argonix-browser argonix-disk argonix-disks argonix-firewall argonix-graphics argonix-history argonix-image argonix-maild argonix-mic argonix-mail-notify argonix-mailview argonix-printers argonix-remote-login argonix-scan argonix-share argonix-sharing argonix-timezone argonix-update argonix-update-check argonix-update-notify argonix-voice argonix-volumes argon-fans argon-displays argon-gpu argon-polkit-agent argon-session neuswc; do install -m755 "$s/bin/$f" "$r/bin/"; done
+    for f in argonix-addon argonix-archive argonix-assistant argonix-bridge argonix-browser argonix-disk argonix-disks argonix-feedback argonix-firewall argonix-graphics argonix-history argonix-image argonix-maild argonix-mic argonix-mail-notify argonix-mailview argonix-printers argonix-remote-login argonix-scan argonix-share argonix-sharing argonix-timezone argonix-update argonix-update-check argonix-update-notify argonix-voice argonix-volumes argon-fans argon-displays argon-gpu argon-polkit-agent argon-session neuswc; do install -m755 "$s/bin/$f" "$r/bin/"; done
     install -m644 "$s"/bin/argonix-name{.bin,s.txt} "$r/bin/"
     # AppKit looks for its key bindings and pictures in the framework beside its library
     cp -dR --preserve=mode,timestamps "$s"/lib/*.so* "$s"/lib/*.framework "$s"/lib/glibc-hwcaps "$s/lib/argonix-mic.conf" "$r/lib/"
@@ -48,6 +48,9 @@ package_argonix() {
     install -d "$pkgdir/usr/lib/systemd/system/graphical.target.wants"
     ln -s ../argon-power.service "$pkgdir/usr/lib/systemd/system/graphical.target.wants/argon-power.service"
     install -Dm644 -t "$pkgdir/usr/lib/systemd/system" "$l"/timezone/argonix-timezone.{service,timer}
+    # only does something for a person who said which computers to collect from
+    install -Dm644 -t "$pkgdir/usr/lib/systemd/user" "$l"/feedback/argonix-feedback.{service,timer}
+    install -d "$pkgdir/usr/lib/systemd/user/timers.target.wants"; ln -s ../argonix-feedback.timer "$pkgdir/usr/lib/systemd/user/timers.target.wants/argonix-feedback.timer"
     install -Dm644 "$l/firewall/argonix-firewall.service" "$pkgdir/usr/lib/systemd/system/argonix-firewall.service"
     install -d "$pkgdir/usr/lib/systemd/system/sysinit.target.wants"
     ln -s ../argonix-firewall.service "$pkgdir/usr/lib/systemd/system/sysinit.target.wants/argonix-firewall.service"

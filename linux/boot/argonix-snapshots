@@ -231,7 +231,7 @@ setup() {
     complete || die "The new boot loader is not complete. Nothing was switched, this computer starts as before."
     # only where nothing else has the place every computer looks at
     if [ "${ARGONIX_BOOT_LATER:-}" = yes ]; then :; elif [ ! -e "$esp/EFI/BOOT/BOOTX64.EFI" ] || cmp -s "$esp/EFI/BOOT/BOOTX64.EFI" "$esp/EFI/systemd/systemd-bootx64.efi"; then place "$share/argonix.efi" "$esp/EFI/BOOT/BOOTX64.EFI"; fi
-    disk=/dev/$(lsblk -nro PKNAME "$part" | head -1); number=$(lsblk -nro PARTN "$part" | head -1)
+    disk=/dev/$(lsblk -nro PKNAME "$part" | head -1); number=$(cat "/sys/class/block/$(basename "$(readlink -f "$part")")/partition")
     efibootmgr | sed -n 's/^Boot\([0-9A-F]\{4\}\)\*\? Argonix\t.*/\1/p' | while read -r f; do efibootmgr -q -b "$f" -B; done
     # beside a system that goes on being the first
     if [ "${ARGONIX_BOOT_LATER:-}" = yes ]; then efibootmgr -q -C -d "$disk" -p "$number" -L Argonix -l '\EFI\argonix\argonix.efi'; return; fi

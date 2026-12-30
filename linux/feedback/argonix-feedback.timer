@@ -1,0 +1,8 @@
+[Unit]
+Description=Reports what waits. Hangs and crashes are looked for once a day
+ConditionPathExists=/etc/argonix/feedback-helper
+
+[Timer]
+OnStartupSec=5min
+OnUnitInactiveSec=1h
+AccuracySec=5min

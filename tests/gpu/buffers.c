@@ -75,7 +75,7 @@ int main(int argc, char **argv)
 		printf("%s is %s\n", who, wld_is_gl(r) ? wld_gl_renderer_name(r) : "pixman");
 		if (!window) {
 			int p = prime(source);
-			window = wld_gl_import_dmabuf(r, p, 64, 64, 0x34325258, source->pitch, 0, 0);
+			window = wld_gl_import_dmabuf(r, &(struct wld_dmabuf_plane){ .fd = p, .offset = 0, .pitch = source->pitch }, 1, 64, 64, 0x34325258, 0);
 			close(p);
 			result(window != NULL, who, "takes a program's buffer");
 			if (!window) { wld_destroy_renderer(r); continue; }

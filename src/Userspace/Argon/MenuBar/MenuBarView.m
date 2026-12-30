@@ -69,6 +69,22 @@ static uint64_t powerKey(void)
 #ifdef __linux__
 // logind decides, through polkit, whether this person may
 #define CanPowerOff() YES
+// not where the computer was told never to sleep, one that does not wake up again say
+static BOOL canSleep(void)
+{
+    static int can = -1;
+
+    if (can < 0) {
+        NSString *dir = @"/etc/systemd/sleep.conf.d";
+        can = YES;
+        for (NSString *name in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:dir error:NULL]) {
+            NSString *text = [name hasSuffix:@".conf"] ? [NSString stringWithContentsOfFile:[dir stringByAppendingPathComponent:name] encoding:NSUTF8StringEncoding error:NULL] : nil;
+            if ([[text componentsSeparatedByString:@"\n"] containsObject:@"AllowSuspend=no"])
+                can = NO;
+        }
+    }
+    return can;
+}
 #else
 #define CanPowerOff() (powerKey() != 0)
 #endif
@@ -1423,11 +1439,14 @@ uint64_t notificationState(void)
     [menu addItem:[NSMenuItem separatorItem]];
     [[menu addItemWithTitle:NSLocalizedString(@"System Monitor", @"") action:@selector(openMonitor:) keyEquivalent:@""] setTarget:self];
     [[menu addItemWithTitle:NSLocalizedString(@"Force Quit\u2026", @"") action:@selector(openForceQuit:) keyEquivalent:@""] setTarget:self];
+    [[menu addItemWithTitle:NSLocalizedString(@"Report a Problem or Idea\u2026", @"") action:@selector(openFeedback:) keyEquivalent:@""] setTarget:self];
 #endif
     [menu addItem:[NSMenuItem separatorItem]];
     // no sleep state yet, Restart and Shut Down go through loginwindow, which needs the session's key
 #ifdef __linux__
-    [[menu addItemWithTitle:NSLocalizedString(@"Sleep", @"") action:@selector(sleep:) keyEquivalent:@""] setTarget:self];
+    item = [menu addItemWithTitle:NSLocalizedString(@"Sleep", @"") action:canSleep() ? @selector(sleep:) : NULL keyEquivalent:@""];
+    [item setTarget:self];
+    [item setEnabled:canSleep()];
 #else
     [[menu addItemWithTitle:NSLocalizedString(@"Sleep", @"") action:NULL keyEquivalent:@""] setEnabled:NO];
 #endif
@@ -1496,7 +1515,8 @@ static void askLogind(NSString *verb)
 
 - (void)sleep:(id)sender
 {
-    askLogind(@"suspend");
+    if (canSleep())
+        askLogind(@"suspend");
 }
 
 - (void)restart:(id)sender
@@ -1552,6 +1572,11 @@ static void askLoginWindow(const char *name)
 - (void)openMonitor:(id)sender
 {
     [[NSWorkspace sharedWorkspace] launchApplication:@"/Applications/Utilities/System Monitor.app"];
+}
+
+- (void)openFeedback:(id)sender
+{
+    [[NSWorkspace sharedWorkspace] launchApplication:@"/Applications/Utilities/Feedback.app"];
 }
 
 - (void)openForceQuit:(id)sender

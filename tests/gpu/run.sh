@@ -4,7 +4,7 @@
 top=$(cd "$(dirname "$0")/../.." && pwd)
 out=$(mktemp -d); trap 'rm -rf "$out"' EXIT
 mkdir "$out/include"; ln -s "$top/src/ThirdParty/neuwld" "$out/include/wld"
-"$top/scripts/env.sh" sh -c "clang -Wall -o $out/t $top/tests/gpu/buffers.c -I$out/include \$(pkg-config --cflags pixman-1 libdrm gbm) $top/build/neuwld/libwld.a \
+"$top/scripts/env.sh" sh -c "clang -Wall -o $out/t $top/tests/gpu/buffers.c -I$out/include \$(pkg-config --cflags pixman-1 libdrm gbm) \$(ls -t $top/build/neuwld-*/libwld.a | head -1) \
     \$(pkg-config --libs pixman-1 libdrm libdrm_intel libdrm_nouveau egl gl gbm fontconfig freetype2 wayland-client) -lm -ldl" || exit 1
 if [ $# -eq 0 ]; then
     for c in /sys/class/drm/card*-*/status; do

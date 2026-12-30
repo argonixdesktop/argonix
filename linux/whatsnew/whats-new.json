@@ -1,4 +1,8 @@
 [
+  { "version": 142, "pages": [
+    { "picture": "feedback", "open": "feedback",
+      "title": "Tell us what you think", "text": "Something is broken, or you have an idea? Click the Argonix symbol at the top left and choose Report a Problem or Idea. Write a sentence or two and click Send. Everybody can read it, so leave out names and passwords.",
+      "title_de": "Sag uns, was du denkst", "text_de": "Etwas ist kaputt, oder du hast eine Idee? Klick oben links auf das Argonix-Symbol und wähl „Problem oder Idee melden“. Schreib einen Satz oder zwei und klick auf Senden. Jeder kann das lesen, also lass Namen und Passwörter weg." } ] },
   { "version": 140, "pages": [
     { "picture": "screenshot", "open": "screenshot",
       "title": "Pictures and films of your screen", "text": "Press Print. Choose a whole display or draw an area, then Copy it, Save it, or Record a film with sound. To stop a film, click Stop in the menu bar or press Print again.",

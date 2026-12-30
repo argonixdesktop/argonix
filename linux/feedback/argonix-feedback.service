@@ -1,0 +1,8 @@
+[Unit]
+Description=Puts problems, ideas and hangs of this computer on GitHub, for a person without an account there
+ConditionPathExists=/etc/argonix/feedback-token
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/argonix/bin/argonix-feedback post
+Nice=10

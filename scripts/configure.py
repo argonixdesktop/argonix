@@ -275,6 +275,8 @@ app('Settings', 'Applications', nm + [U/'Finder/FinderView.m', S/'linux/finder/f
     f'{pc("--cflags", "gio-2.0")} -DARGONIX_SOURCE=@\\"{SOURCE}\\" -I{S}/linux/settings -I{S}/linux/bluetooth -I{S}/linux/rfkill -I{S}/linux/fans -I{S}/linux/input -DARGON_PICTURE_PICKER -I{S}/linux/finder -I{U}/AppInstall -I{cc} -I{U}/Settings -I{U}/MenuBar -I{U}/loginwindow -I{U}/Dock -I{nc} -I{S}/linux/lock -I{S}/linux/displays -I{S}/linux/desktop-apps -I{S}/linux/gpu')
 wn = S/'linux/whatsnew'
 app('WhatsNew', CS, [], '', f'-I{U}/UtilityKit', sources=[wn/'main.m', U/'UtilityKit/PDUtility.m'], plist=wn/'Info.plist')
+fb = S/'linux/feedback'
+app('Feedback', UT, [], '', f'-I{U}/UtilityKit', sources=[fb/'main.m', U/'UtilityKit/PDUtility.m'], plist=fb/'Info.plist')
 fq = S/'linux/forcequit'
 app('ForceQuit', CS, [], '', f'-I{fq}', sources=[fq/'main.m', fq/'ForceQuit.m'], plist=fq/'Info.plist')
 app('SecurityAgent', CS, sources=[U/'loginwindow/SecurityAgent.m', U/'loginwindow/LoginStyle.m'], plist=U/'loginwindow/SecurityAgent-Info.plist', cflags=f'-I{U}/loginwindow')
