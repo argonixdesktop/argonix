@@ -21,8 +21,7 @@ workc.put('stand.ics', event('stand', 'Standup', '20270104T090000', '20270104T09
 home.put('trip.ics', event('trip', 'Trip to the lake', '20270108', '20270111')); s.calendars['team'].put('t.ics', event('t', 'All hands', '20270105T150000Z', '20270105T160000Z')); s.calendars['tasks'].put('x.ics', event('x', 'A task', '20270105'))
 run = work/'run'; run.mkdir(mode=0o700); note = work/'bin'; note.mkdir()
 # in place of the notification helper: what it is told is written down, and answers come from a file
-shutil.copytree(pathlib.Path(maild).parent, note, dirs_exist_ok=True) if not (pathlib.Path(maild).parent/'neuswc').exists() else [shutil.copy(pathlib.Path(maild).parent/n, note/n) for n in ('argonix-maild', 'argonix-ical.py', 'argonix-calendar.py')]
-for f in (pathlib.Path(maild).parent.parent/'calendar').glob('*.py') if (pathlib.Path(maild).parent.parent/'calendar').exists() else (): shutil.copy(f, note)
+shutil.copy(maild, note/'argonix-maild')
 (note/'argonix-mail-notify').write_text(f'#!/bin/bash\n(touch {work}/answers; tail -n +1 -f {work}/answers) & while IFS= read -r l; do echo "$l" >> {work}/told; done; kill $!\n'); (note/'argonix-mail-notify').chmod(0o755)
 env = {**os.environ, 'XDG_RUNTIME_DIR': str(run), 'XDG_DATA_HOME': str(work/'data'), 'XDG_CONFIG_HOME': str(work/'config'), 'SSL_CERT_FILE': str(s.ca), 'HOME': str(work), 'TZ': 'America/Chicago'}
 def start(): d = subprocess.Popen([note/'argonix-maild'], env=env, stderr=open(work/'maild.log', 'a')); time.sleep(.2); until(lambda: ask('cal_settings') is not None); return d
