@@ -29,7 +29,7 @@ package_argonix() {
     sed -i "/ProductUserVisibleVersion/s|<string>[^<]*|<string>$(sed 's/\.\(r[0-9]*\)\.g.*/ \1/' <<< "$pkgver")|" "$r/System/Library/CoreServices/SystemVersion.plist"
     # the login screen goes with the other package
     rm -rf "$r/System/Library/CoreServices/loginwindow.app" "$r/Applications/Install Argonix.app"
-    for f in argonix-addon argonix-archive argonix-assistant argonix-bridge argonix-browser argonix-disk argonix-disks argonix-firewall argonix-graphics argonix-maild argonix-mic argonix-mail-notify argonix-mailview argonix-remote-login argonix-share argonix-timezone argonix-update argonix-update-check argonix-update-notify argonix-voice argonix-volumes argon-fans argon-displays argon-gpu argon-polkit-agent argon-session neuswc; do install -m755 "$s/bin/$f" "$r/bin/"; done
+    for f in argonix-addon argonix-archive argonix-assistant argonix-bridge argonix-browser argonix-disk argonix-disks argonix-firewall argonix-graphics argonix-history argonix-maild argonix-mic argonix-mail-notify argonix-mailview argonix-remote-login argonix-share argonix-timezone argonix-update argonix-update-check argonix-update-notify argonix-voice argonix-volumes argon-fans argon-displays argon-gpu argon-polkit-agent argon-session neuswc; do install -m755 "$s/bin/$f" "$r/bin/"; done
     install -m644 "$s"/bin/argonix-name{.bin,s.txt} "$r/bin/"
     # AppKit looks for its key bindings and pictures in the framework beside its library
     cp -dR --preserve=mode,timestamps "$s"/lib/*.so* "$s"/lib/*.framework "$s"/lib/glibc-hwcaps "$s/lib/argonix-mic.conf" "$r/lib/"
@@ -63,6 +63,8 @@ package_argonix() {
     ln -s ../argonix-timezone.timer "$pkgdir/usr/lib/systemd/system/timers.target.wants/argonix-timezone.timer"
     install -Dm644 -t "$pkgdir/usr/lib/systemd/system" "$l"/update/argonix-update.{service,timer}
     ln -s ../argonix-update.timer "$pkgdir/usr/lib/systemd/system/timers.target.wants/argonix-update.timer"
+    install -Dm644 -t "$pkgdir/usr/lib/systemd/system" "$l"/history/argonix-history.{service,timer}
+    ln -s ../argonix-history.timer "$pkgdir/usr/lib/systemd/system/timers.target.wants/argonix-history.timer"
     install -Dm644 "$l/update/argonix-browser.service" "$pkgdir/usr/lib/systemd/system/argonix-browser.service"
     ln -s ../argonix-browser.service "$pkgdir/usr/lib/systemd/system/multi-user.target.wants/argonix-browser.service"
     install -Dm644 "$l/fans/org.argonix.policy" "$pkgdir/usr/share/polkit-1/actions/org.argonix.policy"

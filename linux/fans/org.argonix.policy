@@ -26,6 +26,12 @@
     <defaults><allow_any>auth_admin</allow_any><allow_inactive>auth_admin</allow_inactive><allow_active>auth_admin_keep</allow_active></defaults>
     <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/argonix/bin/argonix-snapshots</annotate>
   </action>
+  <action id="org.argonix.history">
+    <description>Keep earlier versions of files, or delete them</description>
+    <message>An administrator's password is needed to change the file history</message>
+    <defaults><allow_any>auth_admin</allow_any><allow_inactive>auth_admin</allow_inactive><allow_active>auth_admin_keep</allow_active></defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/argonix/bin/argonix-history</annotate>
+  </action>
   <action id="org.argonix.update">
     <description>Install updates</description>
     <message>An administrator's password is needed to install the update</message>

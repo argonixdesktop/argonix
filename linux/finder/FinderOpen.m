@@ -26,6 +26,12 @@ BOOL FinderForwardFolder(NSString *path)
     return r >= 0;
 }
 
+void FinderShowFolder(NSString *path)
+{
+    if (showFolder != nil)
+        showFolder(path, @[]);
+}
+
 static int reveal(sd_bus_message *m, void *data, sd_bus_error *error)
 {
     BOOL select = sd_bus_message_is_method_call(m, FM, "ShowItems");

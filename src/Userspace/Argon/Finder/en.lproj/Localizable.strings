@@ -204,3 +204,18 @@
 "This file starts something on your computer:\n%@\nOpen it only if you trust where it came from. You will not be asked again for this file." = "This file starts something on your computer:\n%@\nOpen it only if you trust where it came from. You will not be asked again for this file.";
 
 "Pictures" = "Pictures";
+"Earlier Versions…" = "Earlier Versions…";
+"Deleted Files…" = "Deleted Files…";
+"Earlier Versions of “%@”" = "Earlier Versions of “%@”";
+"Deleted from “%@”" = "Deleted from “%@”";
+"Last seen %@" = "Last seen %@";
+"Restore" = "Restore";
+"Save a Copy" = "Save a Copy";
+"Looking for earlier versions…" = "Looking for earlier versions…";
+"The earlier versions could not be read." = "The earlier versions could not be read.";
+"Nothing that was here in the last hours, days and weeks is missing." = "Nothing that was here in the last hours, days and weeks is missing.";
+"There is no other version of this yet. One is kept every hour." = "There is no other version of this yet. One is kept every hour.";
+"This version could not be brought back." = "This version could not be brought back.";
+"Saved as “%@”" = "Saved as “%@”";
+"Restored. The version before it is in the Trash." = "Restored. The version before it is in the Trash.";
+"Restored." = "Restored.";

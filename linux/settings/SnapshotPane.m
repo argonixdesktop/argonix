@@ -59,8 +59,43 @@
     }];
 }
 
+// earlier versions of the files in the home folders, which argonix-history keeps. Its folder is only there where that is possible
+- (CGFloat)drawHistoryAt:(CGFloat)y
+{
+    NSArray *kept = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:@"/run/argonix-history" error:NULL];
+    BOOL on = access("/etc/argonix/history-off", F_OK) != 0;
+    double oldest = 0;
+    NSMutableArray *rows = [NSMutableArray array];
+
+    if (kept == nil)
+        return y;
+    for (NSString *one in kept)
+        if ([one doubleValue] > 0 && (oldest == 0 || [one doubleValue] < oldest))
+            oldest = [one doubleValue];
+    [rows addObject:[self switchRow:NSLocalizedString(@"Keep earlier versions of your files", @"") sub:NSLocalizedString(@"Every hour. Older ones are thinned out after a day and gone after a year", @"")
+                               code:NO dot:nil on:on enabled:YES toggle:^(BOOL to) {
+        [self runHelper:@"argonix-history" arguments:@[ to ? @"on" : @"off" ] waiting:nil];
+    }]];
+    if (oldest > 0) {
+        NSDateFormatter *form = [[[NSDateFormatter alloc] init] autorelease];
+
+        [form setDateStyle:NSDateFormatterMediumStyle];
+        [form setTimeStyle:NSDateFormatterShortStyle];
+        [rows addObject:[self buttonRow:NSLocalizedString(@"Delete All…", @"")
+                                   note:[NSString stringWithFormat:NSLocalizedString(@"They go back to %@", @""), [form stringFromDate:[NSDate dateWithTimeIntervalSince1970:oldest]]] action:^{
+            if ([self confirm:NSLocalizedString(@"Delete all earlier versions?", @"") text:NSLocalizedString(@"Those of everybody on this computer are gone for good. The files as they are now stay.", @"") button:NSLocalizedString(@"Delete", @"")])
+                [self runHelper:@"argonix-history" arguments:@[ @"clear" ] waiting:nil];
+        }]];
+    }
+    y = [self title:NSLocalizedString(@"File History", @"") at:y];
+    y = [self card:rows at:y];
+    return [self lead:NSLocalizedString(@"Right-click a file in Finder to go back. This is no backup: it is on the same disk.", @"") at:y] + 6;
+}
+
 - (CGFloat)drawSnapshotsAt:(CGFloat)y
 {
+    y = [self drawHistoryAt:y];
+
     NSString *line = [NSString stringWithContentsOfFile:@"/proc/cmdline" encoding:NSUTF8StringEncoding error:NULL];
     NSRange at = [line rangeOfString:@"argonix_snapshot="];
     NSMutableArray *rows = [NSMutableArray array];

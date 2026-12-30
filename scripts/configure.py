@@ -241,7 +241,7 @@ CS, UT = 'System/Library/CoreServices', 'Applications/Utilities'
 da, gc = S/'linux/desktop-apps/ArgonDesktopApps.m', S/'linux/gpu/argon_gpu.c'
 nm = [S/'linux/pdwifi-nm.c', wifi/'PDWiFiUI.m']
 app('Calculator', 'Applications')
-app('Finder', CS, [S/'linux/pdai-linux.c', S/'linux/finder/filewalk.c', S/'linux/finder/FinderOpen.m', S/'linux/finder/FinderNetwork.m', da, gc], libs='-lsystemd',
+app('Finder', CS, [S/'linux/pdai-linux.c', S/'linux/finder/filewalk.c', S/'linux/finder/FinderOpen.m', S/'linux/finder/FinderHistory.m', S/'linux/finder/FinderNetwork.m', da, gc], libs='-lsystemd',
     cflags=f'-DARGON_FINDER_SERVICES -I{U}/Finder -I{S}/linux/desktop-apps -I{S}/linux/gpu -I{S}/linux/finder -I{U}/Dock -I{U}/AppInstall')
 app('Dock', CS, [da, gc, U/'loginwindow/LoginStyle.m'], cflags=f'-I{S}/linux/gpu -I{S}/linux/desktop-apps -I{U}/loginwindow -I{U}/MenuBar -I{S}/linux/controlcenter'); app('SystemInformation', UT)
 app('Terminal', UT, libs='-lvterm')

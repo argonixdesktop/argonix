@@ -1095,3 +1095,11 @@
 "Play feedback when volume is changed" = "Play feedback when volume is changed";
 "Filter out background noise" = "Filter out background noise";
 "Takes fans and other steady noise out of the microphone, in every app" = "Takes fans and other steady noise out of the microphone, in every app";
+"Keep earlier versions of your files" = "Keep earlier versions of your files";
+"Every hour. Older ones are thinned out after a day and gone after a year" = "Every hour. Older ones are thinned out after a day and gone after a year";
+"Delete All…" = "Delete All…";
+"They go back to %@" = "They go back to %@";
+"Delete all earlier versions?" = "Delete all earlier versions?";
+"Those of everybody on this computer are gone for good. The files as they are now stay." = "Those of everybody on this computer are gone for good. The files as they are now stay.";
+"File History" = "File History";
+"Right-click a file in Finder to go back. This is no backup: it is on the same disk." = "Right-click a file in Finder to go back. This is no backup: it is on the same disk.";

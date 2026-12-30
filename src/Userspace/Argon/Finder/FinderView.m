@@ -18,6 +18,7 @@
 #endif
 #import "FinderView.h"
 #ifdef ARGON_FINDER_SERVICES
+#import "FinderHistory.h"
 #import "FinderOpen.h"
 #import "ArgonDesktopApps.h"
 #endif
@@ -2764,6 +2765,21 @@ static unsigned long long sizeOfPath(NSString *path)
     return total;
 }
 
+#ifdef ARGON_FINDER_SERVICES
+- (void)showVersions:(id)sender
+{
+    NSString *path = [[self selectedPaths] firstObject];
+
+    if (path != nil)
+        FinderShowHistory(path, NO);
+}
+
+- (void)showDeleted:(id)sender
+{
+    FinderShowHistory(_path, YES);
+}
+#endif
+
 - (IBAction)getInfo:(id)sender
 {
     NSString *path = [[self selectedPaths] firstObject] ?: _path;
@@ -3044,6 +3060,10 @@ static void archivesChanged(NSInteger by)
             contextItem(menu, NSLocalizedString(@"Put Back", @""), @selector(putBack:), self, nil);
         [menu addItem:[NSMenuItem separatorItem]];
         contextItem(menu, NSLocalizedString(@"Get Info", @""), @selector(getInfo:), self, nil);
+#ifdef ARGON_FINDER_SERVICES
+        if ([_selection count] == 1 && ![self inTrash] && FinderHistoryCovers(((FinderEntry *)[_entries objectAtIndex:i])->full))
+            contextItem(menu, NSLocalizedString(@"Earlier Versions…", @""), @selector(showVersions:), self, nil);
+#endif
         contextItem(menu, NSLocalizedString(@"Rename…", @""), @selector(renameSelection:), self, nil);
         contextItem(menu, NSLocalizedString(@"Duplicate", @""), @selector(duplicate:), self, nil);
         contextItem(menu, NSLocalizedString(@"Make Alias", @""), @selector(makeAlias:), self, nil);
@@ -3057,6 +3077,10 @@ static void archivesChanged(NSInteger by)
         contextItem(menu, NSLocalizedString(@"New Folder", @""), @selector(newFolder:), self, nil);
         [menu addItem:[NSMenuItem separatorItem]];
         contextItem(menu, NSLocalizedString(@"Get Info", @""), @selector(getInfo:), self, nil);
+#ifdef ARGON_FINDER_SERVICES
+        if (![self inTrash] && FinderHistoryCovers(_path))
+            contextItem(menu, NSLocalizedString(@"Deleted Files…", @""), @selector(showDeleted:), self, nil);
+#endif
         [menu addItem:[NSMenuItem separatorItem]];
         contextItem(menu, NSLocalizedString(@"Paste", @""), @selector(paste:), self, nil);
         if ([self volumeForPath:_path] != nil && canEject([self volumeForPath:_path])) {
@@ -3948,6 +3972,10 @@ static id dockPref(CFStringRef key)
             [menu addItem:[NSMenuItem separatorItem]];
         }
         contextItem(menu, NSLocalizedString(@"Get Info", @""), @selector(getInfo:), self, nil);
+#ifdef ARGON_FINDER_SERVICES
+        if ([_selection count] == 1 && ![self inTrash] && FinderHistoryCovers(((FinderEntry *)[_entries objectAtIndex:i])->full))
+            contextItem(menu, NSLocalizedString(@"Earlier Versions…", @""), @selector(showVersions:), self, nil);
+#endif
         if (!disk) {
             contextItem(menu, NSLocalizedString(@"Rename…", @""), @selector(renameSelection:), self, nil);
             contextItem(menu, NSLocalizedString(@"Duplicate", @""), @selector(duplicate:), self, nil);
@@ -3966,6 +3994,10 @@ static id dockPref(CFStringRef key)
     contextItem(menu, NSLocalizedString(@"New Folder", @""), @selector(newFolder:), self, nil);
     [menu addItem:[NSMenuItem separatorItem]];
     contextItem(menu, NSLocalizedString(@"Get Info", @""), @selector(getInfo:), self, nil);
+#ifdef ARGON_FINDER_SERVICES
+    if (![self inTrash] && FinderHistoryCovers(_path))
+        contextItem(menu, NSLocalizedString(@"Deleted Files…", @""), @selector(showDeleted:), self, nil);
+#endif
     [menu addItem:[NSMenuItem separatorItem]];
     contextItem(menu, NSLocalizedString(@"Paste", @""), @selector(paste:), self, nil);
     [menu addItem:[NSMenuItem separatorItem]];

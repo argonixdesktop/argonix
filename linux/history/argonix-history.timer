@@ -1,0 +1,7 @@
+[Unit]
+Description=Keeps earlier versions of the files in home folders, every hour
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1h
+AccuracySec=1min

@@ -1285,3 +1285,11 @@
 "Without a voice you type to it. What you say is turned into words on this computer." = "Ohne Stimme schreibst du ihr. Gesprochenes wird auf diesem Computer zu Text.";
 "Install" = "Installieren";
 "Done" = "Fertig";
+"Keep earlier versions of your files" = "Frühere Versionen deiner Dateien behalten";
+"Every hour. Older ones are thinned out after a day and gone after a year" = "Jede Stunde. Nach einem Tag werden sie weniger, nach einem Jahr sind sie weg";
+"Delete All…" = "Alle löschen …";
+"They go back to %@" = "Sie reichen zurück bis %@";
+"Delete all earlier versions?" = "Alle früheren Versionen löschen?";
+"Those of everybody on this computer are gone for good. The files as they are now stay." = "Die von allen auf diesem Computer sind dann endgültig weg. Die Dateien, wie sie jetzt sind, bleiben.";
+"File History" = "Dateiverlauf";
+"Right-click a file in Finder to go back. This is no backup: it is on the same disk." = "Rechtsklick auf eine Datei im Finder. Kein Ersatz für eine Datensicherung.";

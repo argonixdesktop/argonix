@@ -1,0 +1,11 @@
+[Unit]
+Description=Keeps earlier versions of the files in home folders
+RequiresMountsFor=/home
+
+[Service]
+Type=oneshot
+# no Protect settings here: they would give it a mount table of its own, and what it mounts for everybody would stay in there
+ExecStart=/usr/lib/argonix/bin/argonix-history tick
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=15min

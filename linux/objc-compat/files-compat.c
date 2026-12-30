@@ -68,7 +68,8 @@ static uint32_t flags_for(const char *type, const char *on, const char *options)
         flags |= MNT_JOURNALED;
     if (strcmp(on, "/") == 0)
         flags |= MNT_ROOTFS;
-    else if (listed(type, internal))
+    // the earlier versions of files are no drive
+    else if (listed(type, internal) || strcmp(on, "/run/argonix-history") == 0)
         flags |= MNT_DONTBROWSE;
     return flags;
 }
