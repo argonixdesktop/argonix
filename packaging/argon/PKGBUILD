@@ -32,7 +32,7 @@ package_argonix() {
     for f in argonix-addon argonix-archive argonix-assistant argonix-bridge argonix-browser argonix-disk argonix-firewall argonix-graphics argonix-maild argonix-mic argonix-mail-notify argonix-mailview argonix-remote-login argonix-share argonix-timezone argonix-update argonix-update-check argonix-update-notify argonix-voice argonix-volumes argon-fans argon-displays argon-gpu argon-polkit-agent argon-session neuswc; do install -m755 "$s/bin/$f" "$r/bin/"; done
     install -m644 "$s"/bin/argonix-name{.bin,s.txt} "$r/bin/"
     # AppKit looks for its key bindings and pictures in the framework beside its library
-    cp -dR --preserve=mode,timestamps "$s"/lib/*.so* "$s"/lib/*.framework "$s/lib/argonix-mic.conf" "$r/lib/"
+    cp -dR --preserve=mode,timestamps "$s"/lib/*.so* "$s"/lib/*.framework "$s"/lib/glibc-hwcaps "$s/lib/argonix-mic.conf" "$r/lib/"
     local l=$ARGON_TOP/build/src/linux
     install -Dm644 "$l/fans/argon-fans.service" "$pkgdir/usr/lib/systemd/system/argon-fans.service"
     install -Dm755 "$l/power/argon-power" "$r/bin/argon-power"

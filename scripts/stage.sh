@@ -149,6 +149,9 @@ sed "s|@argonRoot@|\"\$(cd \"\$(dirname \"\$(readlink -f \"\$0\")\")/..\" \&\& p
 install -m755 "$src/linux/login/argon-display-wait" "$out/bin/"
 rm -f "$out"/bin/argonix-*.py   # some of an earlier build are Rust programs now
 install -m755 "$top"/build/rust/release/argonix-{archive,assistant,bridge,disk,mail-notify,maild,mailview,share,update} "$out/bin/"
+# the same libraries for newer processors, configure.py. All or none: one that is missing would come from the other set
+fast=$out/lib/glibc-hwcaps/x86-64-v3; rm -rf "$out/lib/glibc-hwcaps"; mkdir -p "$fast"
+for f in "$out"/lib/lib*.so*; do f=$(basename "$f"); [ $f = libobjc.so ] || install -m755 "$top/build/v3/stage/lib/$f" "$fast/"; done
 # libargonobjc replaces functions of the libraries after it
 [[ "$(readelf -d "$top/build/rust/release/Mail" | grep -m1 NEEDED)" = *libargonobjc.so* ]] || { echo "Mail: libargonobjc.so has to be loaded first"; exit 1; }
 install -Dm755 "$top/build/rust/release/Mail" "$out/Applications/Mail.app/Contents/MacOS/Mail"

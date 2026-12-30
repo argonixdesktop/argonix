@@ -6,7 +6,11 @@ flags as one graph, so it builds in parallel and incrementally on a plain Arch s
 import os, pathlib, re, shlex, shutil, subprocess, sys, hashlib
 
 TOP = pathlib.Path(__file__).resolve().parent.parent
-S, B, D = TOP/'build/src', TOP/'build', TOP/'build/stage'
+# the libraries a second time, for processors from about 2013 on (x86-64-v3): build/v3. The loader takes them by itself from
+# lib/glibc-hwcaps where the processor has all they need. Both round alike, so that both draw the same
+FAST = 'fast' in sys.argv[1:]
+S, B = TOP/'build/src', TOP/'build/v3' if FAST else TOP/'build'; D = B/'stage'
+ORIGIN = '$$ORIGIN/../..' if FAST else '$$ORIGIN'
 FW, U = S/'src/Frameworks', S/'src/Userspace/Argon'
 INC, LIB = D/'include', D/'lib'
 
@@ -44,8 +48,9 @@ ACFLAGS = '-fobjc-runtime=gnustep-2.2 -fblocks -fno-objc-arc -fPIC -fno-omit-fra
     '-fwrapv -fno-strict-aliasing -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3 -fstack-protector-strong -fstack-clash-protection' + (' -fcf-protection' if os.uname().machine == 'x86_64' else '')))
 # CachyOS's own startup objects mark every program as one for x86_64_v3, those of Arch in build/crt (deps.sh) do not.
 # The same goes for libgcc.a, its 128 bit division stopped older processors
-if not os.path.exists(f'{B}/crt/libgcc.a'): sys.exit('build/crt is missing: scripts/deps.sh fetches it')
-HARDLD = f'-B{B}/crt -L{B}/crt -Wl,-z,relro,-z,now,-z,noexecstack'
+if not os.path.exists(f'{TOP}/build/crt/libgcc.a'): sys.exit('build/crt is missing: scripts/deps.sh fetches it')
+if FAST: HARD += ' -march=x86-64-v3 -ffp-contract=off'; ACFLAGS += ' -march=x86-64-v3 -ffp-contract=off'
+HARDLD = f'-B{TOP}/build/crt -L{TOP}/build/crt -Wl,-z,relro,-z,now,-z,noexecstack'
 DEFS = '-D__PUREDARWIN__=1 -DARGON_LIBOBJC2=1 -D_GNU_SOURCE'
 SYS = pc('--cflags', *'freetype2 fontconfig libpng libjpeg libtiff-4 wayland-client xkbcommon libxml-2.0 libffi egl gl'.split())
 fcinc = pc('--variable=includedir', 'fontconfig') + '/fontconfig'
@@ -62,7 +67,7 @@ rule objc
   deps = gcc
   description = CC $out
 rule so
-  command = clang -shared {HARDLD} -Wl,-soname,$soname -Wl,-rpath,'$$ORIGIN' -o $out $objs {L} $libs -Wl,--no-undefined
+  command = clang -shared {HARDLD} -Wl,-soname,$soname -Wl,-rpath,'{ORIGIN}' -o $out $objs {L} $libs -Wl,--no-undefined
   description = LINK $out
 rule exe
   command = clang -pie {HARDLD} -o $out $objs {L} -Wl,-rpath,'$rpath' $libs
@@ -123,7 +128,7 @@ w(f'build {B}/cf.stamp: run {cfsrc} | {LIB}/libargonobjc.so\n  desc = CoreFounda
   f'"-DCMAKE_SHARED_LINKER_FLAGS={HARDLD} {ld} -largonobjc -lobjc -ldispatch -licui18n -licuuc -licudata -luuid -Wl,--no-undefined" '
   f'> {B}/cf.log 2>&1 && ninja -C {B}/cf >> {B}/cf.log 2>&1 && mkdir -p {INC}/CoreFoundation && '
   f'cp -a {B}/cf/CoreFoundation.framework/Headers/. {B}/cf/CoreFoundation.framework/PrivateHeaders/. {INC}/CoreFoundation/ && '
-  f'cp -a {B}/cf/CoreFoundation.framework/libCoreFoundation.so {LIB}/ && patchelf --set-rpath \'$$ORIGIN\' {LIB}/libCoreFoundation.so '
+  f'cp -a {B}/cf/CoreFoundation.framework/libCoreFoundation.so {LIB}/ && patchelf --set-rpath \'{ORIGIN}\' {LIB}/libCoreFoundation.so '
   f'&& touch {B}/cf.stamp || (grep -E "error|undefined" -A3 {B}/cf.log | head -60; tail -20 {B}/cf.log; false)')
 
 nix = (S/'nix/pkgs/apple/foundation.nix').read_text()
@@ -201,7 +206,7 @@ w(f'build {B}/wm.stamp: run {" ".join(mes)} | {LIB}/libargonnotify.a {OBJ}\n  de
   f'R=; [ -d {SWC}/meson-info ] && R=--reconfigure; '
   f'CFLAGS="{HARD} -I{INC}/argon-compat" LDFLAGS="{HARDLD} -L{D}/objc/lib {notify}" '
   f'meson setup $$R {SWC} {S}/src/ThirdParty/neuswc --prefix {W} --libdir lib --buildtype plain -Doptimization=2 -Ddebug=true {opts} && ninja -C {SWC} install && '
-  f'cp -a {W}/lib/lib*.so* {LIB}/ && patchelf --set-rpath \'$$ORIGIN\' {LIB}/libswc.so && '
+  f'cp -a {W}/lib/lib*.so* {LIB}/ && patchelf --set-rpath \'{ORIGIN}\' {LIB}/libswc.so && '
   f'mkdir -p {D}/bin && cp -a {W}/bin/swc-launch {D}/bin/ '
   f') > {B}/wm.log 2>&1 && touch {B}/wm.stamp || (grep -E "error|ERROR|undefined" -A4 {B}/wm.log | head -80; false)')
 w(f'build {D}/bin/neuswc: run {U}/pdwm/pdwm.c | {B}/wm.stamp\n  desc = pdwm\n  cmd = clang -pie -fPIE {HARD} {HARDLD} -O2 -g -fno-omit-frame-pointer -o {D}/bin/neuswc {U}/pdwm/pdwm.c -I{W}/include '
@@ -284,6 +289,7 @@ w(f'build {LIB}/argonix-mic.so: run {S}/linux/assistant/argonix-mic.c {S}/linux/
 tools = [f'{D}/bin/argonix-voice', f'{LIB}/argonix-mic.so', f'{D}/bin/argon-screen-hold', f'{D}/bin/argonix-volumes', f'{D}/bin/argonix-update-notify', f'{D}/bin/argon-fans', f'{D}/bin/argon-displays', f'{D}/bin/argon-gpu', f'{D}/bin/argon-polkit-agent']
 w(f'build frameworks: phony {" ".join(libs_built)}')
 w(f'build wm: phony {D}/bin/neuswc')
+w(f'build libraries: phony frameworks {B}/wm.stamp')
 w(f'build apps: phony {" ".join(apps + tools)}')
 w('build all: phony frameworks wm apps\ndefault all')
 (B/'build.ninja').write_text('\n'.join(out) + '\n')
