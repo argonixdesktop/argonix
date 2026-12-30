@@ -1,0 +1,260 @@
+#!/bin/bash
+# argonix-migrate - puts Argonix beside an Ubuntu that goes on running, into free space of its volume group, and moves the person's things
+# usage: argonix-migrate               asks, does it all and shows how it goes, for a double click
+#        argonix-migrate check         whether everything is as expected. Changes nothing
+#        argonix-migrate install       all of it up to the restart. Started again it goes on where it was
+#        argonix-migrate restart       copies what is new, then starts Argonix, one time
+#        argonix-migrate undo          takes away what it added. The person's Ubuntu is not touched by any of them
+# It lies in a folder with "settings", "system.sfs" (the image's system), "packages" (added ones) and "SHA256SUMS".
+# Of Ubuntu nothing is changed, there is only more afterwards: a logical volume, files in folders of their own on the EFI partition,
+# grub/custom.cfg, which Ubuntu's menu looks for by itself, and the note in grub/grubenv that the next start is another one.
+# Ubuntu stays what the computer starts with. See argonix-trial for what happens then
+# Copyright (c) 2026 The Argonix contributors, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+set -uo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C.UTF-8
+self=$(readlink -f "$0"); here=$(dirname "$self")
+state=/var/lib/argonix-migrate log=/var/log/argonix-migrate.log work=/run/argonix-migrate tag=argonix_migrate
+custom=/boot/grub/custom.cfg env=/boot/grub/grubenv
+set_() { sed -n "s/^$1=//p" "$here/settings" | head -1; }
+user=$(set_ user) vg=$(set_ group) size=$(set_ size) lv=argonix-lv
+root=/dev/$vg/$lv
+say() { echo "$*"; [ "$(id -u)" != 0 ] || echo "$(date '+%F %T') $*" >> "$log"; }
+stop() { say "error $*"; exit 1; }
+finished() { [ -e "$state/done-$1" ]; }
+finish() { sync; touch "$state/done-$1"; sync -f "$state"; }
+
+# --- what has to be so. Every line that is not is said, not only the first
+bad=0
+must() { local what=$1; shift; if "$@" > /dev/null 2>&1; then echo "ok   $what"; else echo "NO   $what"; bad=1; fi; }
+is() { [ "$1" = "$2" ]; }
+least() { [ "${1:-0}" -ge "$2" ] 2> /dev/null; }
+free_mib() { vgs --noheadings --nosuffix --units m -o vg_free "$vg" 2> /dev/null | tr -d ' ' | cut -d. -f1; }
+ours() { [ "$(lvs --noheadings -o lv_tags "$vg/$lv" 2> /dev/null | tr -d ' ')" = "$tag" ]; }
+room() { ours || least "$(free_mib)" $(( ${size%G} * 1024 + 1024 )); }
+only_ours() { ! lvs "$vg/$lv" > /dev/null 2>&1 || ours; }
+home_fits() { least $(( ${size%G} * 1000000 )) $(( $(du -sxk "/home/$user" | cut -f1) + 25000000 )); }
+image_whole() { (cd "$here" && sha256sum --quiet -c SHA256SUMS); }
+whole_group() { ! vgs --noheadings -o vg_attr "$vg" | grep -q '^ *...p' && ! pvs 2>&1 | grep -qi 'missing\|unknown'; }
+healthy() { ! dmesg 2> /dev/null | grep -qiE 'I/O error, dev sd|EXT4-fs error|btrfs.*corrupt|ata[0-9.]+: .*(failed command|UNC)'; }
+efi_ours() { [ ! -e /boot/efi/EFI/argonix ] || [ -e "$state/efi" ]; }
+custom_ours() { [ ! -e "$custom" ] || grep -q argonix-migrate "$custom"; }
+sources_custom() { grep -q 'custom.cfg' /boot/grub/grub.cfg; }
+# the only way to help from outside. There is no going on without it, and nobody is asked
+tail_state=/var/lib/tailscale/tailscaled.state
+tail_up() { [ -s "$tail_state" ] && systemctl -q is-active tailscaled && tailscale status --json 2> /dev/null | grep -q '"BackendState": *"Running"'; }
+# a login that ends soon would lock everybody out weeks later. None at all is one that does not end
+tail_lasts() { local t; t=$(tailscale status --json --peers=false 2> /dev/null | sed -n 's/.*"KeyExpiry": *"\([^"]*\)".*/\1/p' | head -1); [ -z "$t" ] || [ "$(date -d "$t" +%s)" -gt $(($(date +%s) + 30 * 86400)) ]; }
+reachable() {
+    local n=$work/new s
+    cmp -s "$tail_state" "$n$tail_state" && [ "$(stat -c '%u %a' "$n$tail_state")" = '0 600' ] && [ -x "$n/usr/bin/tailscaled" ] && [ -x "$n/usr/bin/sshd" ] || return 1
+    for s in tailscaled sshd NetworkManager argonix-trial; do systemctl --root="$n" -q is-enabled "$s.service" || return 1; done
+    grep -qx ssh=on "$n/etc/argonix/firewall" && [ -n "$(ls "$n/etc/NetworkManager/system-connections/")" ] &&
+        { [ ! -s "/home/$user/.ssh/authorized_keys" ] || cmp -s "/home/$user/.ssh/authorized_keys" "$n/home/$user/.ssh/authorized_keys"; }
+}
+steady() { [ "$(systemctl is-system-running 2> /dev/null)" != stopping ] && ! pgrep -x 'apt|apt-get|dpkg|unattended-upgr' ; }
+check() {
+    bad=0
+    must "an administrator does this" is "$(id -u)" 0
+    must "it is the computer this was made for" is "$(findmnt -nro UUID /)" "$(set_ root)"
+    must "its start partitions are the known ones" is "$(findmnt -nro UUID /boot) $(findmnt -nro UUID /boot/efi)" "$(set_ boot) $(set_ efi)"
+    must "it is the known model" is "$(cat /sys/class/dmi/id/product_name)" "$(set_ model)"
+    must "it is Ubuntu" grep -qx 'ID=ubuntu' /etc/os-release
+    must "it starts with UEFI" test -d /sys/firmware/efi/efivars
+    must "the processor is good enough" grep -qw sse4_2 /proc/cpuinfo
+    must "the person's account is there" id "$user"
+    for t in lvcreate rsync grub-reboot grub-script-check grub-editenv efibootmgr unshare blkid sfdisk; do must "$t is there" command -v "$t"; done
+    must "the volume group is whole" whole_group
+    must "there is free space for Argonix" room
+    must "nothing else has its name" only_ours
+    must "the person's things fit" home_fits
+    must "there is room for start files" least "$(df --output=avail -m /boot/efi 2> /dev/null | tail -1)" 400
+    must "there is room for a backup" least "$(df --output=avail -m / | tail -1)" 2000
+    must "nobody else has an Argonix start file" efi_ours
+    must "nobody else changed the start menu" custom_ours
+    must "Ubuntu's menu can be added to" sources_custom
+    must "the note for the next start can be written" grub-editenv "$env" list
+    must "Tailscale is running" tail_up
+    must "the Tailscale login lasts" tail_lasts
+    must "the disk reports no errors" healthy
+    must "no update of Ubuntu is running" steady
+    must "all files arrived as they were sent" image_whole
+    return $bad
+}
+
+# --- one step after the other
+backup() {
+    local b=$state/backup
+    finished backup && return
+    mkdir -p "$b"; chmod 711 "$state"; chmod 700 "$b"
+    vgcfgbackup -f "$b/volume-group" "$vg" > /dev/null && sfdisk --dump "/dev/$(lsblk -nro PKNAME "$(findmnt -nro SOURCE /boot)")" > "$b/partitions" &&
+        efibootmgr -v > "$b/firmware" && tar -C / --one-file-system -cf "$b/efi.tar" boot/efi && tar -C / --one-file-system -cf "$b/grub.tar" boot/grub &&
+        (cd / && find boot -xdev -type f ! -path boot/grub/grubenv -exec sha256sum {} +) > "$b/sums-boot" && (cd / && find boot/efi -xdev -type f -exec sha256sum {} +) > "$b/sums-efi" &&
+        tar -tf "$b/efi.tar" > /dev/null && tar -tf "$b/grub.tar" > /dev/null || stop "The backup could not be made. Nothing was changed."
+    finish backup
+}
+volume() {
+    finished install && return
+    # what an attempt before left is made again from the start, and only that: the mark says it is ours
+    if ours; then umount -R "$work" 2> /dev/null; lvremove -qq -y "$vg/$lv" > /dev/null || stop "The volume of the last attempt is still in use. Restart Ubuntu and try again."; fi
+    lvcreate -qq -y -W y -Z y -L "$size" -n "$lv" --addtag "$tag" "$vg" > /dev/null || stop "The free space could not be used."
+    udevadm settle -t 20; wipefs -aq "$root"
+}
+# the image's own tools do it, not Ubuntu's, in mounts nobody else sees
+install_() {
+    local hash zone line err=
+    finished install && return
+    touch "$state/efi"
+    hash=$(getent shadow "$user" | cut -d: -f2); [[ $hash == \$* ]] || stop "The account has no password."
+    zone=$(readlink -f /etc/localtime); zone=${zone#/usr/share/zoneinfo/}
+    mkdir -p "$work"
+    { printf 'mode=ready\nroot=%s\nboot=%s\nname=%s\nuser=%s\nuid=%s\nhash=%s\nhost=%s\nzone=%s\nzonemode=manual\nbrowser=%s\npackages=/run/packages\noptions=panic=30\nlater=yes\n\n' \
+        "$(readlink -f "$root" | sed "s|.*|$root|")" "$(findmnt -nro SOURCE /boot/efi)" "$(getent passwd "$user" | cut -d: -f5 | cut -d, -f1)" "$user" "$(id -u "$user")" "$hash" "$(hostname)" "$zone" "$(set_ browser)"; } |
+    unshare -m --propagation private bash -c '
+        w=$1 here=$2; set -e
+        mount -t tmpfs -o mode=755,size=1G argonix "$w"; mkdir "$w"/{sfs,rw,wk,env}
+        mount -t squashfs -o ro,loop "$here/system.sfs" "$w/sfs"
+        mount -t overlay -o "lowerdir=$w/sfs,upperdir=$w/rw,workdir=$w/wk" argonix "$w/env"; e=$w/env
+        mount --rbind /dev "$e/dev"; mount --rbind /sys "$e/sys"; mount -t proc proc "$e/proc"; mount -t tmpfs tmpfs "$e/run"; mount -t tmpfs tmpfs "$e/tmp"
+        mkdir -p "$e"/run/{sfs,packages,udev,lvm,lock}; mount --bind "$w/sfs" "$e/run/sfs"; mount --bind "$here/packages" "$e/run/packages"; mount --bind /run/udev "$e/run/udev"
+        rm -f "$e/etc/resolv.conf"; cat /run/systemd/resolve/resolv.conf /etc/resolv.conf 2> /dev/null > "$e/etc/resolv.conf"
+        set +e; ARGONIX_SOURCE=/run/sfs ARGONIX_FAST=/none chroot "$e" /bin/bash /run/packages/argonix-install run; r=$?
+        cat "$e/run/argonix-install.log" >> /var/log/argonix-migrate-install.log; exit $r' argonix "$work" "$here" > >(while read -r line; do
+            case $line in progress*|step*) echo "$line" ;; error*) echo "$line" | tee "$state/failed" ;; *) say "$line" ;; esac; done)
+    local r=$?; sleep .5
+    [ $r = 0 ] && [ ! -e "$state/failed" ] || { rm -f "$state/failed"; stop "Argonix could not be put on the disk. Ubuntu is as it was."; }
+    finish install
+}
+open_new() { mkdir -p "$work/new" && mount -o subvol=@,compress=zstd:1,noatime "$root" "$work/new" && mount -o subvol=@home,compress=zstd:1,noatime "$root" "$work/new/home"; }
+close_new() { sync; umount -R "$work/new"; }
+home_() {
+    # caches are made again, sockets and locks belong to what is running
+    rsync -aHAX --numeric-ids --one-file-system ${1:-} --exclude='/.cache/*' --exclude='/snap' --exclude='/.local/share/gvfs-metadata' --exclude='/Argonix' --exclude='/.config/google-chrome/Singleton*' \
+        --exclude='/Desktop/argonix-migrate.desktop' --exclude='/.config/argon*' --exclude='/.config/org.*.plist' "/home/$user/" "$work/new/home/$user/" >> "$log" 2>&1
+    # 24: a file went away meanwhile
+    local r=$?; [ $r = 0 ] || [ $r = 24 ]
+}
+things() {
+    local n=$work/new f
+    # networks. Ubuntu keeps those of its installer in /run
+    for f in /etc/NetworkManager/system-connections/* /run/NetworkManager/system-connections/*; do
+        [ -f "$f" ] && ! grep -qE '^type=(loopback|tun|bridge)|^interface-name=(lo|tailscale0)$' "$f" || continue
+        install -m600 "$f" "$n/etc/NetworkManager/system-connections/$(basename "$f")"
+    done
+    # the same computer to those who reach it from outside: only one of the two systems is ever running
+    install -d -m700 "$n/var/lib/tailscale" && install -m600 "$tail_state" "$n$tail_state" || return 1
+    cp -p /etc/ssh/ssh_host_*_key{,.pub} "$n/etc/ssh/"
+    # its password store, which opens with the login. Chrome asks it for the key to its passwords
+    f=$n/etc/pam.d/greetd; grep -q gnome_keyring "$f" || printf 'auth       optional     pam_gnome_keyring.so\nsession    optional     pam_gnome_keyring.so auto_start\n' >> "$f"
+    f=$n/home/$user/.config/chrome-flags.conf; grep -qs password-store "$f" || { install -d -o "$user" -g "$user" "$(dirname "$f")"; echo '--password-store=gnome-libsecret' >> "$f"; chown "$user:" "$f"; }
+    printf 'firewall=on\nlan=off\nssh=on\nshare=off\n' > "$n/etc/argonix/firewall"
+    systemctl --root="$n" -q enable NetworkManager.service tailscaled.service sshd.service || return 1
+    # what watches over the first starts
+    install -Dm755 "$here/argonix-trial" "$n/usr/local/lib/argonix-trial/argonix-trial"; install -Dm644 "$here/argonix-trial.service" "$n/etc/systemd/system/argonix-trial.service"
+    { grep -E '^(user|boot)=' "$here/settings"; echo "minutes=$(set_ minutes)"; } > "$n/etc/argonix/trial"
+    systemctl --root="$n" -q enable argonix-trial.service || return 1
+    install -Dm644 "$here/trial-hook" "$n/etc/initcpio/hooks/argonix_trial"; install -Dm644 "$here/trial-install" "$n/etc/initcpio/install/argonix_trial"
+}
+start_files() {
+    finished start && return
+    local n=$work/new c line k h=$work/new/etc/mkinitcpio.conf.d/argonix.conf
+    grep -q argonix_trial "$h" || sed -i '/^HOOKS=/s/ udev / udev argonix_trial /' "$h"
+    mount --bind /boot/efi "$n/boot" && mount --rbind /dev "$n/dev" && mount --make-rslave "$n/dev" && mount -t proc proc "$n/proc" && mount --rbind /sys "$n/sys" && mount --make-rslave "$n/sys" && mount -t tmpfs tmpfs "$n/run" && mount -t tmpfs tmpfs "$n/tmp" || return 1
+    chroot "$n" mkinitcpio -P >> "$log" 2>&1 && chroot "$n" argonix-snapshots update >> "$log" 2>&1 || return 1
+    k=$(ls "$n/boot" | sed -n 's/^vmlinuz-//p' | head -1); chroot "$n" lsinitcpio "/boot/initramfs-$k.img" > "$work/list" || return 1
+    for line in hooks/lvm2 hooks/argonix_trial usr/bin/lvm; do grep -qx "$line" "$work/list" || { say "log $line is missing in the start files"; return 1; }; done
+    c=$(sed -n 's/^    cmdline: //p' "$n/boot/limine/limine.conf" | head -1); [[ $c == root=UUID=*subvol=@* ]] || return 1
+    cat > "$custom.new" <<C
+# argonix-migrate made this. Without this file Ubuntu's menu is what it was
+menuentry 'Argonix' --id argonix {
+    insmod part_gpt
+    insmod fat
+    search --no-floppy --fs-uuid --set=root $(set_ efi)
+    linux /vmlinuz-$k $c argonix_by=grub
+    initrd /initramfs-$k.img
+}
+C
+    grub-script-check "$custom.new" && mv "$custom.new" "$custom" && sync -f "$custom" || return 1
+    finish start
+}
+# Ubuntu's own files, one by one, are what they were
+untouched() { (cd / && sha256sum --quiet -c "$state/backup/sums-boot" && sha256sum --quiet -c "$state/backup/sums-efi") >> "$log" 2>&1; }
+order_kept() { [ "$(efibootmgr | grep '^BootOrder')" = "$(grep '^BootOrder' "$state/backup/firmware")" ]; }
+
+all() {
+    exec 7> /run/argonix-migrate.lock; flock -n 7 || stop "It is running already."
+    say "step Looking at this computer"; say "progress 1"
+    check > "$work.check"; local r=$?; cat "$work.check" >> "$log"; [ $r = 0 ] || { grep '^NO' "$work.check" | sed 's/^NO */log not so: /'; stop "This computer is not as expected. Nothing was changed."; }
+    mkdir -p "$state" "$work"
+    # an update of Ubuntu that starts meanwhile would change what was just looked at
+    say "step Making a backup of the start files"; backup
+    volume; install_
+    say "step Copying your things"; say "progress 90"
+    umount -R "$work/new" 2> /dev/null; open_new || stop "The new disk could not be opened."
+    home_ && things || { close_new; stop "Your things could not be copied. Ubuntu is as it was."; }
+    say "step Making it start"; say "progress 97"
+    reachable || { close_new; stop "The remote help could not be taken along. Ubuntu is as it was."; }
+    start_files || { close_new; stop "The start files could not be made. Ubuntu is as it was."; }
+    close_new || stop "The new disk could not be closed."
+    untouched && order_kept || stop "Something of Ubuntu's start files is not what it was. Do not restart, call for help."
+    finish all; say "progress 100"; say "ready"
+}
+restart_() {
+    finished all || stop "It is not installed yet."
+    exec 7> /run/argonix-migrate.lock; flock -n 7 || stop "It is running already."
+    say "step Copying what is new"
+    # programs save what they have
+    pkill -TERM -u "$user" -x 'chrome|firefox|orca-slicer|solidcraft|vlc'; for _ in $(seq 20); do pgrep -u "$user" -x chrome > /dev/null || break; sleep .5; done
+    umount -R "$work/new" 2> /dev/null; mkdir -p "$work"; open_new || stop "The new disk could not be opened."
+    tail_up || { close_new; stop "Remote help (Tailscale) is not running, so this would not be safe."; }
+    # what was made in Argonix already is not taken back
+    if [ ! -e "$work/new/var/lib/argonix-trial/used" ]; then home_ && things || { close_new; stop "Your things could not be copied."; }; fi
+    # the login may have been renewed since
+    install -d -m700 "$work/new/var/lib/tailscale" && install -m600 "$tail_state" "$work/new$tail_state" && sync && reachable || { close_new; stop "The remote help could not be taken along, so it does not restart."; }
+    close_new || stop "The new disk could not be closed."
+    untouched && order_kept || stop "Something of Ubuntu's start files is not what it was."
+    grub-reboot argonix && grub-editenv "$env" list | grep -qx 'next_entry=argonix' || stop "The next start could not be chosen."
+    sync; say "restarting"; [ "${1:-}" = --stay ] || systemctl reboot
+}
+undo() {
+    exec 7> /run/argonix-migrate.lock; flock -n 7 || stop "It is running already."
+    ours || [ -e "$state" ] || stop "There is nothing to take away."
+    grub-editenv "$env" unset next_entry; rm -f "$custom"
+    umount -R "$work" 2> /dev/null; if ours; then lvremove -qq -y "$vg/$lv" > /dev/null || stop "The volume is in use."; fi
+    if [ -e "$state/efi" ]; then
+        rm -rf /boot/efi/EFI/argonix /boot/efi/limine /boot/efi/argonix /boot/efi/vmlinuz-linux-cachyos /boot/efi/initramfs-linux-cachyos.img
+        efibootmgr | sed -n 's/^Boot\([0-9A-F]\{4\}\)\*\? Argonix\t.*/\1/p' | while read -r n; do efibootmgr -q -b "$n" -B; done
+    fi
+    [ ! -f "$state/backup/sums-boot" ] || untouched || say "log some of Ubuntu's start files changed since"
+    rm -rf "$state"; say "taken away"
+}
+
+# --- in windows, for the person: three of them, few words. The password is asked by the system itself
+windows() {
+    local p=$XDG_RUNTIME_DIR/argonix-migrate last="Nothing was changed." work_ line
+    ask() { zenity --question --title=Argonix --icon-name=computer --width=480 --ok-label="$1" --cancel-label="$2" --text="$3"; }
+    sorry() { zenity --error --title=Argonix --width=480 --text="<span size='x-large'><b>That did not work</b></span>\n\n$1\n\nUbuntu works as before. You do not need to do anything."; exit 1; }
+    if [ ! -e "$state/done-all" ]; then
+        ask "Start" "Not now" "<span size='x-large'><b>1 of 3   Install Argonix</b></span>\n\nClick <b>Start</b>, then type your password.\n\nIt takes about 20 minutes. You can keep using the computer.\nUbuntu and all your things stay." || exit 0
+        rm -f "$p" "$p".*; mkfifo "$p" || exit 1
+        pkexec "$self" install > "$p" 2> /dev/null & work_=$!
+        while read -r line; do case $line in
+            progress\ *) echo "${line#progress }" ;; step\ *) echo "# <span size='x-large'><b>2 of 3   Please wait</b></span>\n\n${line#step } …" ;; error\ *) echo "${line#error }" > "$p.said" ;; ready) : > "$p.ok"; echo 100 ;;
+        esac; done < "$p" | zenity --progress --title=Argonix --width=480 --text="<span size='x-large'><b>2 of 3   Please wait</b></span>\n\nType your password when you are asked." --no-cancel --auto-close
+        wait $work_
+        [ ! -e "$p.said" ] || last=$(cat "$p.said")
+        [ -e "$p.ok" ] || { rm -f "$p" "$p".*; sorry "$last"; }
+        rm -f "$p" "$p".*
+    fi
+    ask "Restart" "Later" "<span size='x-large'><b>3 of 3   Restart</b></span>\n\nSave your work, then click <b>Restart</b> and type your password.\nLog in with the same password as always.\n\n<b>Black screen for 5 minutes?</b> Hold the power button until it is off, then turn it on again. Ubuntu comes back." || exit 0
+    pkexec "$self" restart > "$p.r" 2>&1 || sorry "$(sed -n 's/^error //p' "$p.r")"
+}
+
+need_root() { [ "$(id -u)" = 0 ] || { echo "only an administrator can do that" >&2; exit 1; }; [ -s "$here/settings" ] && [[ $user && $vg && $size =~ ^[0-9]+G$ ]] || stop "The settings are missing."; }
+case ${1:-} in
+'') windows ;;
+check) need_root; check ;;
+install) need_root; all ;;
+restart) need_root; restart_ "${2:-}" ;;
+undo) need_root; undo ;;
+*) sed -n '2,13s/^# //p' "$self" >&2; exit 2 ;;
+esac

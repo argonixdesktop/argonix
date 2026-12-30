@@ -1,0 +1,11 @@
+[Unit]
+Description=Goes back to the system there was unless Argonix is found good
+# also when the start gets stuck, then nothing else that is asked for comes
+DefaultDependencies=no
+IgnoreOnIsolate=yes
+After=local-fs.target
+[Service]
+ExecStart=/usr/local/lib/argonix-trial/argonix-trial watch
+Restart=on-failure
+[Install]
+WantedBy=sysinit.target emergency.target rescue.target

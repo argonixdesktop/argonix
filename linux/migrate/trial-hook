@@ -1,0 +1,4 @@
+#!/usr/bin/ash
+# argonix_trial - when the disk is not found or something hangs this early, the computer restarts, and with that comes the other system
+run_earlyhook() { ( i=0; while [ $i -lt 180 ]; do sleep 1; i=$((i + 1)); [ -e /run/argonix-trial-go ] && exit; done; echo 1 > /proc/sys/kernel/sysrq; echo b > /proc/sysrq-trigger ) > /dev/null 2>&1 & }
+run_cleanuphook() { touch /run/argonix-trial-go; }

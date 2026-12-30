@@ -1,0 +1,112 @@
+#!/bin/bash
+# argonix-trial - Argonix on trial beside another system, which comes back by itself unless a person says that this one is good
+# usage: argonix-trial watch     the service. The first time it asks, and restarts into the other system when nobody answers.
+#                                After that every start that goes well chooses Argonix for the next one, one that hangs does not
+#        argonix-trial good      it works: what the question on the screen says too
+#        argonix-trial back      restarts into the other system
+#        argonix-trial state     how it stands: tried, good, which loader started it, whether the network is there
+#        argonix-trial keep      ends the trial: this computer starts with Argonix by its own loader from now on. The other system stays
+#                                and is in the startup picker. Only after a start with Argonix's own loader went well
+# The next start is chosen in two places: the firmware's BootNext for Argonix's own loader, and the note for GRUB, for a
+# computer whose firmware does not care for BootNext
+# Copyright (c) 2026 The Argonix contributors, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+set -uo pipefail
+export PATH=/usr/bin LC_ALL=C.UTF-8
+conf=/etc/argonix/trial dir=/var/lib/argonix-trial run=/run/argonix-trial other=/run/argonix-other
+self=/usr/local/lib/argonix-trial/argonix-trial
+value() { sed -n "s/^$1=//p" "$conf" 2> /dev/null | head -1; }
+user=$(value user) minutes=$(value minutes)
+say() { echo "$*"; echo "$(date '+%F %T') $*" >> "$dir/log"; sync -f "$dir/log"; }
+loader() { if grep -qw argonix_by=grub /proc/cmdline; then echo grub; else echo argonix; fi; }
+
+# the other system's /boot, open only while something is written there. Its list is a file of 1024 bytes that must keep its size
+note() {
+    local f text r=1
+    mkdir -p "$other"; mount -t ext4 -o noatime "UUID=$(value boot)" "$other" || return 1
+    f=$other/grub/grubenv
+    if [ "$(stat -c %s "$f")" = 1024 ] && [ "$(head -1 "$f")" = '# GRUB Environment Block' ]; then
+        text=$(grep -v '^#*$' "$f" | grep -vE '^(next_entry=|#)'; [ -z "$1" ] || echo "next_entry=$1")
+        text=$(printf '# GRUB Environment Block\n%s\n_' "$text"); text=${text%_}
+        if [ ${#text} -lt 1024 ]; then
+            { printf '%s' "$text"; head -c $((1024 - ${#text})) /dev/zero | tr '\0' '#'; } > "$run/grubenv" &&
+                [ "$(stat -c %s "$run/grubenv")" = 1024 ] && dd if="$run/grubenv" of="$f" conv=notrunc,fsync status=none && r=0
+        fi
+    fi
+    if [ "${2:-}" = clean ]; then rm -f "$other/grub/custom.cfg"; fi
+    sync -f "$other"; umount "$other"; return $r
+}
+# once more Argonix. Its own loader is not tried again after it did not get here
+again() {
+    if [ ! -e "$dir/own-failed" ] && argonix-snapshots once; then touch "$dir/own-asked"; else rm -f "$dir/own-asked"; fi
+    note argonix || say "the note for the next start could not be written"
+    sync
+}
+leave() { efibootmgr -q -N 2> /dev/null; note ''; rm -f "$dir/own-asked"; sync; }
+restart() { say "restarting: $*"; sync; systemctl reboot || { sleep 20; systemctl reboot -ff; }; sleep 90; echo 1 > /proc/sys/kernel/sysrq; echo b > /proc/sysrq-trigger; }
+network() { [ "$(nmcli -t -f STATE general 2> /dev/null)" = connected ] && systemctl -q is-active sshd.service && { [ "$(tailscale status --json 2> /dev/null | grep -m1 -o '"BackendState": *"[^"]*"' | cut -d'"' -f4)" = Running ]; }; }
+desktop() { pgrep -x neuswc > /dev/null && pgrep -u "$user" -x Dock > /dev/null; }
+as_person() {
+    local p; p=$(pgrep -u "$user" -x Dock | head -1); [ -n "$p" ] || return 1
+    local -a e; mapfile -d '' -t e < "/proc/$p/environ"; runuser -u "$user" -- env -i "${e[@]}" "$@"
+}
+
+watch() {
+    local end asked= i
+    mkdir -p "$dir" "$run"; touch /run/argonix-trial-go
+    # a computer that sleeps cannot be reached
+    [ -n "${AWAKE:-}" ] || { export AWAKE=1; for i in $(seq 60); do [ -S /run/dbus/system_bus_socket ] && systemctl -q is-active systemd-logind && break; sleep 1; [ -e "$dir/good" ] || [ "$i" -lt 60 ] || break; done
+        if systemctl -q is-active systemd-logind; then exec systemd-inhibit --what=sleep --who=Argonix --why="Argonix is on trial" "$self" watch; fi; }
+    say "started by $(loader), kernel $(uname -r)"
+    if [ "$(loader)" = argonix ]; then touch "$dir/own-good"; rm -f "$dir/own-failed"
+    elif [ -e "$dir/own-asked" ]; then say "Argonix's own loader was asked for and did not get here"; touch "$dir/own-failed"; fi
+    if [ -e "$dir/good" ]; then
+        # it went well before: wait for the desktop and the network, then the same again next time
+        for i in $(seq 120); do desktop && network && { again; say "it went well, desktop and network are there"; exec sleep infinity; }; sleep 5; done
+        say "no desktop or no network after 10 minutes: network $(network && echo yes || echo no), desktop $(desktop && echo yes || echo no). The next start is the other system"
+        exec sleep infinity
+    fi
+    end=$((SECONDS + ${minutes:-15} * 60))
+    while [ $SECONDS -lt $end ] && ! { [ -e "$run/good" ] && network; }; do
+        if [ -z "$asked" ] && desktop; then
+            sleep 6; asked=1; touch "$dir/used"
+            ( as_person zenity --question --title=Argonix --width=440 --ok-label="It Works" --cancel-label="Back to Ubuntu" --text="<span size='x-large'><b>Welcome to Argonix</b></span>\n\nCan you see and use everything? Click <b>It Works</b>.\n\nWithout an answer the computer goes back to Ubuntu in a few minutes."
+              case $? in 0) touch "$run/good" ;; 1) touch "$run/back" ;; esac ) &
+        fi
+        [ ! -e "$run/back" ] || restart "the person chose the other system"
+        sleep 2
+    done
+    # a person who likes it is not enough: without remote help nobody could do anything about what goes wrong later
+    [ -e "$run/good" ] && network || restart "not found good within ${minutes:-15} minutes: a person said $([ -e "$run/good" ] && echo yes || echo nothing), network $(network && echo yes || echo no), desktop $(desktop && echo yes || echo no)"
+    touch "$dir/good"; again; say "found good. network $(network && echo yes || echo no)"
+    entry_
+    exec sleep infinity
+}
+# a way back that needs no key at the right moment
+entry_() {
+    local d; d=$(getent passwd "$user" | cut -d: -f6)/Desktop
+    install -d -o "$user" -g "$user" "$d"
+    printf '[Desktop Entry]\nType=Application\nName=Restart in Ubuntu\nIcon=system-reboot\nTerminal=false\nExec=pkexec %s back\n' "$self" > "$d/ubuntu.desktop"; chown "$user:" "$d/ubuntu.desktop"; chmod 755 "$d/ubuntu.desktop"
+}
+keep() {
+    [ -e "$dir/own-good" ] && [ "$(loader)" = argonix ] || { echo "Argonix's own loader has not started this computer now. Nothing was changed." >&2; exit 1; }
+    network && desktop || { echo "Not while the network or the desktop is missing." >&2; exit 1; }
+    argonix-snapshots first || exit 1
+    efibootmgr -q -N 2> /dev/null; note '' clean || say "the note in the other system stays"
+    say "Argonix is what this computer starts with"
+    # nothing restarts by itself any more
+    sed -i '/^options=/s/ panic=30//' /etc/argonix/boot
+    sed -i '/^HOOKS=/s/ argonix_trial / /' /etc/mkinitcpio.conf.d/argonix.conf; rm -f /etc/initcpio/{hooks,install}/argonix_trial
+    mkinitcpio -P > /dev/null 2>&1; argonix-snapshots update
+    systemctl -q disable argonix-trial.service; rm -f "$conf" /etc/systemd/system/argonix-trial.service; systemctl daemon-reload; systemctl stop argonix-trial.service
+}
+case ${1:-} in
+good|back|keep|watch) [ "$(id -u)" = 0 ] || { echo "only an administrator can do that" >&2; exit 1; }; [ -f "$conf" ] || { echo "there is no trial" >&2; exit 1; } ;;
+esac
+case ${1:-} in
+watch) watch ;;
+good) touch "$run/good" ;;
+back) mkdir -p "$run"; leave; restart "back to the other system" ;;
+state) echo "loader $(loader)"; [ -e "$dir/good" ] && echo good || echo tried; [ -e "$dir/own-good" ] && echo "own loader works"; network && echo "network yes" || echo "network no"; desktop && echo "desktop yes" || echo "desktop no"; tail -5 "$dir/log" ;;
+keep) keep ;;
+*) sed -n '2,13s/^# //p' "$0" >&2; exit 2 ;;
+esac

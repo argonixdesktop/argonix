@@ -6,6 +6,8 @@
 #        argonix-snapshots restore NUMBER     the system is that one from the next start on. What was there is kept as a snapshot
 #        argonix-snapshots setup              makes Limine with the startup picker what this computer starts with
 #        argonix-snapshots update             the boot loader's files and its list again. After a change of the kernel
+#        argonix-snapshots once               only the next start is Argonix, the others stay what they are
+#        argonix-snapshots first              from now on this computer starts with Argonix
 #        argonix-snapshots state              on, off, or running NUMBER inside a snapshot
 # The system is the btrfs subvolume @, its snapshots are @snapshots/NUMBER/root. Limine reads no btrfs, so /boot, which is the
 # EFI partition, keeps the kernel of each in /argonix/HASH, one copy for all that share it
@@ -20,8 +22,8 @@ value() { sed -n "s/^$2=//p" "$1" 2> /dev/null | head -1; }
 
 case ${1:-} in
 state) n=$(running); if [ -n "$n" ]; then echo "running $n"; elif [ -f "$conf" ]; then echo on; else echo off; fi; exit ;;
-list|create|remove|restore|setup|update|before) ;;
-*) sed -n '2,9s/^# //p' "$0" >&2; exit 2 ;;
+list|create|remove|restore|setup|update|before|once|first) ;;
+*) sed -n '2,11s/^# //p' "$0" >&2; exit 2 ;;
 esac
 [ "$(id -u)" = 0 ] || die "Only an administrator can do that."
 # its mounts are nobody else's business
@@ -228,10 +230,23 @@ setup() {
     open_top; loader; menu; sync -f "$esp"
     complete || die "The new boot loader is not complete. Nothing was switched, this computer starts as before."
     # only where nothing else has the place every computer looks at
-    if [ ! -e "$esp/EFI/BOOT/BOOTX64.EFI" ] || cmp -s "$esp/EFI/BOOT/BOOTX64.EFI" "$esp/EFI/systemd/systemd-bootx64.efi"; then place "$share/argonix.efi" "$esp/EFI/BOOT/BOOTX64.EFI"; fi
+    if [ "${ARGONIX_BOOT_LATER:-}" = yes ]; then :; elif [ ! -e "$esp/EFI/BOOT/BOOTX64.EFI" ] || cmp -s "$esp/EFI/BOOT/BOOTX64.EFI" "$esp/EFI/systemd/systemd-bootx64.efi"; then place "$share/argonix.efi" "$esp/EFI/BOOT/BOOTX64.EFI"; fi
     disk=/dev/$(lsblk -nro PKNAME "$part" | head -1); number=$(lsblk -nro PARTN "$part" | head -1)
     efibootmgr | sed -n 's/^Boot\([0-9A-F]\{4\}\)\*\? Argonix\t.*/\1/p' | while read -r f; do efibootmgr -q -b "$f" -B; done
+    # beside a system that goes on being the first
+    if [ "${ARGONIX_BOOT_LATER:-}" = yes ]; then efibootmgr -q -C -d "$disk" -p "$number" -L Argonix -l '\EFI\argonix\argonix.efi'; return; fi
     efibootmgr -q -c -d "$disk" -p "$number" -L Argonix -l '\EFI\argonix\argonix.efi' || echo "The computer did not take the new entry, it starts from EFI/BOOT." >&2
+}
+
+entry() { efibootmgr | sed -n 's/^Boot\([0-9A-F]\{4\}\)\*\? Argonix\t.*/\1/p' | head -1; }
+once() {
+    local n; n=$(entry); [ -n "$n" ] && complete || die "Argonix's boot loader is not complete."
+    efibootmgr -q -n "$n" && efibootmgr | grep -q "^BootNext: $n" || die "The computer did not take it."
+}
+first() {
+    local n order; n=$(entry); [ -n "$n" ] && complete || die "Argonix's boot loader is not complete."
+    order=$(efibootmgr | sed -n 's/^BootOrder: //p' | tr ',' '\n' | grep -vx "$n" | paste -sd,)
+    efibootmgr -q -o "$n${order:+,$order}" || die "The computer did not take it."
 }
 
 restore() {
@@ -254,6 +269,8 @@ restore() {
 
 case $1 in
 setup) setup ;;
+once) once ;;
+first) first ;;
 list) open_top; listing ;;
 create) open_top; create "${2:-Made by hand}" person > /dev/null; menu ;;
 # from pacman's hook, the packages come on standard input
