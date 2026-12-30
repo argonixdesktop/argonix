@@ -59,11 +59,21 @@ static struct wld_renderer *renderer;
 
 struct params {
 	struct wl_resource *resource;
-	int fd;
-	uint32_t offset, stride;
+	// fd is -1 for one that was not told
+	struct wld_dmabuf_plane planes[WLD_DMABUF_MAX_PLANES];
 	uint64_t modifier;
-	bool have_plane, created;
+	bool created;
 };
+
+static void
+close_planes(struct params *params)
+{
+	for (int i = 0; i < WLD_DMABUF_MAX_PLANES; i++) {
+		if (params->planes[i].fd >= 0)
+			close(params->planes[i].fd);
+		params->planes[i].fd = -1;
+	}
+}
 
 static void
 dmabuf_destroy_resource(struct wl_client *client, struct wl_resource *resource)
@@ -82,22 +92,19 @@ add(struct wl_client *client, struct wl_resource *resource, int32_t fd, uint32_t
 		wl_resource_post_error(resource, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_ALREADY_USED, "buffer already created");
 		return;
 	}
-	if (i > 3) {
+	if (i >= WLD_DMABUF_MAX_PLANES) {
 		close(fd);
 		wl_resource_post_error(resource, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_PLANE_IDX, "plane index too large");
 		return;
 	}
-	if (i != 0 || params->have_plane) {
+	if (params->planes[i].fd >= 0) {
 		close(fd);
-		wl_resource_post_error(resource, i ? ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_INCOMPLETE : ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_PLANE_SET,
-		                       "only one plane is taken");
+		wl_resource_post_error(resource, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_PLANE_SET, "plane %u is there already", i);
 		return;
 	}
-	params->fd = fd;
-	params->offset = offset;
-	params->stride = stride;
+	params->planes[i] = (struct wld_dmabuf_plane){ .fd = fd, .offset = offset, .pitch = stride };
+	// one layout is for the whole picture, every plane says the same
 	params->modifier = (uint64_t)modifier_hi << 32 | modifier_lo;
-	params->have_plane = true;
 }
 
 static void
@@ -107,10 +114,13 @@ create_immed(struct wl_client *client, struct wl_resource *resource, uint32_t id
 	struct params *params = wl_resource_get_user_data(resource);
 	struct wld_buffer *buffer;
 	struct wl_resource *buffer_resource;
+	int count = 0;
 
+	while (count < WLD_DMABUF_MAX_PLANES && params->planes[count].fd >= 0)
+		count++;
 	if (1)
-		dmabuf_trace("neuswc: dma-buf create %dx%d format %x plane %d fd %d stride %u modifier %llx renderer %p\n", width, height, format,
-		        params->have_plane, params->fd, params->stride, (unsigned long long)params->modifier, (void *)renderer);
+		dmabuf_trace("neuswc: dma-buf create %dx%d format %x planes %d fd %d stride %u modifier %llx renderer %p\n", width, height, format,
+		        count, params->planes[0].fd, params->planes[0].pitch, (unsigned long long)params->modifier, (void *)renderer);
 	if (params->created) {
 		wl_resource_post_error(resource, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_ALREADY_USED, "buffer already created");
 		return;
@@ -120,17 +130,17 @@ create_immed(struct wl_client *client, struct wl_resource *resource, uint32_t id
 		wl_resource_post_error(resource, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_INVALID_FORMAT, "unsupported format %#x", format);
 		return;
 	}
-	if (!params->have_plane) {
-		wl_resource_post_error(resource, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_INCOMPLETE, "missing plane 0");
-		return;
-	}
+	for (int i = count; i < WLD_DMABUF_MAX_PLANES; i++)
+		if (count == 0 || params->planes[i].fd >= 0) {
+			wl_resource_post_error(resource, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_INCOMPLETE, "missing plane %d", count);
+			return;
+		}
 	if (width <= 0 || height <= 0) {
 		wl_resource_post_error(resource, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_INVALID_DIMENSIONS, "bad size");
 		return;
 	}
-	buffer = wld_gl_import_dmabuf(renderer, params->fd, width, height, format, params->stride, params->offset, params->modifier);
-	close(params->fd);
-	params->fd = -1;
+	buffer = wld_gl_import_dmabuf(renderer, params->planes, count, width, height, format, params->modifier);
+	close_planes(params);
 	if (!buffer) {
 		zwp_linux_buffer_params_v1_send_failed(resource);
 		// create makes no object then, create_immed has named one
@@ -166,8 +176,7 @@ params_destroy(struct wl_resource *resource)
 {
 	struct params *params = wl_resource_get_user_data(resource);
 
-	if (params->have_plane && params->fd >= 0)
-		close(params->fd);
+	close_planes(params);
 	free(params);
 }
 
@@ -182,7 +191,8 @@ create_params(struct wl_client *client, struct wl_resource *resource, uint32_t i
 		wl_resource_post_no_memory(resource);
 		return;
 	}
-	params->fd = -1;
+	for (int i = 0; i < WLD_DMABUF_MAX_PLANES; i++)
+		params->planes[i].fd = -1;
 	params->resource = wl_resource_create(client, &zwp_linux_buffer_params_v1_interface, wl_resource_get_version(resource), id);
 	if (!params->resource) {
 		free(params);

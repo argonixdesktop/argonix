@@ -1,4 +1,9 @@
 [
+  { "version": 138, "pages": [
+    { "picture": "programs", "open": "launchpad",
+      "title": "More programs open", "text": "Some programs closed right after starting on computers with Intel or AMD graphics. That is fixed. Programs that start large now fit the screen, and more of them show their own icon.",
+      "title_de": "Mehr Programme laufen", "text_de": "Auf Computern mit Intel- oder AMD-Grafik gingen manche Programme gleich nach dem Start wieder zu. Das ist behoben. Programme, die groß starten, passen jetzt auf den Bildschirm, und mehr von ihnen zeigen ihr eigenes Symbol." }
+  ] },
   { "version": 137, "pages": [
     { "picture": "launchpad", "open": "launchpad",
       "title": "Launchpad, arranged your way", "text": "Drag programs to where you want them. Drop one on another to make a folder, and click a folder to open it. Right-click for more. Press Esc to leave.",

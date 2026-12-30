@@ -796,6 +796,9 @@ struct gl_dmabuf {
 	struct buffer base;
 	int fd;
 	uint32_t offset;
+	// the planes after the first, with descriptors of their own
+	struct wld_dmabuf_plane more[WLD_DMABUF_MAX_PLANES-1];
+	int more_count;
 	uint64_t modifier;
 	void *mapping;
 	size_t mapped;
@@ -871,6 +874,7 @@ static void dmabuf_destroy(struct buffer *buffer)
 	if(d->mapping) munmap(d->mapping,d->mapped);
 #endif
 	if(d->fd>=0) close(d->fd);
+	for(int i=0;i<d->more_count;i++) close(d->more[i].fd);
 	free(d);
 }
 
@@ -3112,13 +3116,25 @@ static bool dmabuf_attach(struct gl_renderer *r, struct gl_dmabuf *d)
 	const struct wld_buffer *b=&d->base.base;
 	// the driver takes the layout it made the buffer with when the modifier is not named
 	const bool named=d->modifier!=0x00ffffffffffffffull;
-	const EGLint attr[]={ EGL_WIDTH,(EGLint)b->width, EGL_HEIGHT,(EGLint)b->height,
-		EGL_LINUX_DRM_FOURCC_EXT,(EGLint)b->format,
-		EGL_DMA_BUF_PLANE0_FD_EXT,d->fd, EGL_DMA_BUF_PLANE0_OFFSET_EXT,(EGLint)d->offset,
-		EGL_DMA_BUF_PLANE0_PITCH_EXT,(EGLint)b->pitch,
-		EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT,(EGLint)(d->modifier&0xffffffffu), EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT,(EGLint)(d->modifier>>32),
-		EGL_NONE };
-	EGLint plain[ARRAY_LENGTH(attr)];
+	static const EGLint names[WLD_DMABUF_MAX_PLANES][5]={
+		{ EGL_DMA_BUF_PLANE0_FD_EXT, EGL_DMA_BUF_PLANE0_OFFSET_EXT, EGL_DMA_BUF_PLANE0_PITCH_EXT, EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT, EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT },
+		{ EGL_DMA_BUF_PLANE1_FD_EXT, EGL_DMA_BUF_PLANE1_OFFSET_EXT, EGL_DMA_BUF_PLANE1_PITCH_EXT, EGL_DMA_BUF_PLANE1_MODIFIER_LO_EXT, EGL_DMA_BUF_PLANE1_MODIFIER_HI_EXT },
+		{ EGL_DMA_BUF_PLANE2_FD_EXT, EGL_DMA_BUF_PLANE2_OFFSET_EXT, EGL_DMA_BUF_PLANE2_PITCH_EXT, EGL_DMA_BUF_PLANE2_MODIFIER_LO_EXT, EGL_DMA_BUF_PLANE2_MODIFIER_HI_EXT },
+		{ EGL_DMA_BUF_PLANE3_FD_EXT, EGL_DMA_BUF_PLANE3_OFFSET_EXT, EGL_DMA_BUF_PLANE3_PITCH_EXT, EGL_DMA_BUF_PLANE3_MODIFIER_LO_EXT, EGL_DMA_BUF_PLANE3_MODIFIER_HI_EXT } };
+	EGLint attr[6+10*WLD_DMABUF_MAX_PLANES+1], *a=attr;
+
+	*a++=EGL_WIDTH; *a++=(EGLint)b->width; *a++=EGL_HEIGHT; *a++=(EGLint)b->height;
+	*a++=EGL_LINUX_DRM_FOURCC_EXT; *a++=(EGLint)b->format;
+	// without a layout's name only the first plane means anything, the driver knows the rest from the buffer itself
+	for(int i=0;i<(named ? 1+d->more_count : 1);i++) {
+		*a++=names[i][0]; *a++=i ? d->more[i-1].fd : d->fd;
+		*a++=names[i][1]; *a++=(EGLint)(i ? d->more[i-1].offset : d->offset);
+		*a++=names[i][2]; *a++=(EGLint)(i ? d->more[i-1].pitch : b->pitch);
+		if(!named) continue;
+		*a++=names[i][3]; *a++=(EGLint)(d->modifier&0xffffffffu);
+		*a++=names[i][4]; *a++=(EGLint)(d->modifier>>32);
+	}
+	*a=EGL_NONE;
 
 	if(!create_image || !target || is_software()) return false;
 	if(d->renderer) {
@@ -3127,11 +3143,9 @@ static bool dmabuf_attach(struct gl_renderer *r, struct gl_dmabuf *d)
 		if(make_current(old)) dmabuf_detach(d);
 		if(d->renderer || !make_current(r)) return false;
 	}
-	memcpy(plain,attr,sizeof(attr));
-	plain[12]=EGL_NONE;
-	EGLImageKHR image=create_image(r->display,EGL_NO_CONTEXT,EGL_LINUX_DMA_BUF_EXT,NULL,named ? attr : plain);
+	EGLImageKHR image=create_image(r->display,EGL_NO_CONTEXT,EGL_LINUX_DMA_BUF_EXT,NULL,attr);
 	if(image==EGL_NO_IMAGE_KHR) {
-		dmabuf_trace("neuwld: no EGLImage for a client dma-buf %ux%u fourcc %x modifier %llx pitch %u offset %u, egl 0x%x\n",b->width,b->height,
+		dmabuf_trace("neuwld: no EGLImage for a client dma-buf %ux%u of %d planes fourcc %x modifier %llx pitch %u offset %u, egl 0x%x\n",b->width,b->height,1+d->more_count,
 		        b->format,(unsigned long long)d->modifier,b->pitch,d->offset,eglGetError());
 		return false;
 	}
@@ -3171,20 +3185,28 @@ EXPORT size_t wld_gl_own_layouts(struct wld_renderer *base, uint64_t *modifiers,
 	return linear ? 0 : n;
 }
 
-EXPORT struct wld_buffer *wld_gl_import_dmabuf(struct wld_renderer *base, int fd, uint32_t width, uint32_t height, uint32_t format,
-                                               uint32_t pitch, uint32_t offset, uint64_t modifier)
+EXPORT struct wld_buffer *wld_gl_import_dmabuf(struct wld_renderer *base, const struct wld_dmabuf_plane *planes, int count, uint32_t width,
+                                               uint32_t height, uint32_t format, uint64_t modifier)
 {
 	struct gl_renderer *r=wld_is_gl(base) ? gl_renderer(base) : NULL;
 	struct gl_dmabuf *d;
 
+	if(count<1 || count>WLD_DMABUF_MAX_PLANES) return NULL;
+	const uint32_t pitch=planes[0].pitch;
 	if(!width || !height || pitch/4<width || (d=calloc(1,sizeof(*d)))==NULL) return NULL;
-	d->fd=fcntl(fd,F_DUPFD_CLOEXEC,3);
-	d->offset=offset; d->modifier=modifier; d->image=EGL_NO_IMAGE_KHR;
+	d->fd=fcntl(planes[0].fd,F_DUPFD_CLOEXEC,3);
+	d->offset=planes[0].offset; d->modifier=modifier; d->image=EGL_NO_IMAGE_KHR;
 	buffer_initialize(&d->base,&gl_dmabuf_impl,width,height,format,pitch);
 	d->next=dmabufs; d->link=&dmabufs;
 	if(dmabufs) dmabufs->link=&d->next;
 	dmabufs=d;
 	bool ok=d->fd>=0;
+	for(int i=1;ok && i<count;i++) {
+		struct wld_dmabuf_plane *p=&d->more[i-1];
+		*p=planes[i];
+		p->fd=fcntl(planes[i].fd,F_DUPFD_CLOEXEC,3);
+		if((ok=p->fd>=0)) d->more_count++;
+	}
 	if(ok && r) {
 		ok=make_current(r) && dmabuf_attach(r,d);
 		if(!ok) {

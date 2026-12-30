@@ -448,9 +448,15 @@ void wld_gl_finish_content(struct wld_renderer *renderer, struct wld_buffer *buf
 const char *wld_gl_renderer_name(struct wld_renderer *renderer);
 // the render node the GL renderer draws on, NULL when it has none or it is not known
 const char *wld_gl_renderer_render_node(struct wld_renderer *renderer);
-// a client's dma-buf (a DRM fourcc, one plane) as a buffer the renderer draws from without a copy, NULL when it cannot be imported
-struct wld_buffer *wld_gl_import_dmabuf(struct wld_renderer *renderer, int fd, uint32_t width, uint32_t height, uint32_t format,
-                                        uint32_t pitch, uint32_t offset, uint64_t modifier);
+// a client's dma-buf (a DRM fourcc) as a buffer the renderer draws from without a copy, NULL when it cannot be imported. A picture
+// of one color format has more planes than the first where the driver compresses it: Intel's and AMD's keep there what is compressed how
+#define WLD_DMABUF_MAX_PLANES 4
+struct wld_dmabuf_plane {
+	int fd;
+	uint32_t offset, pitch;
+};
+struct wld_buffer *wld_gl_import_dmabuf(struct wld_renderer *renderer, const struct wld_dmabuf_plane *planes, int count, uint32_t width,
+                                        uint32_t height, uint32_t format, uint64_t modifier);
 // the layouts to name to programs when the driver cannot sample linear buffers as plain textures (NVIDIA's), else 0
 size_t wld_gl_own_layouts(struct wld_renderer *renderer, uint64_t *modifiers, size_t size);
 

@@ -214,6 +214,19 @@ handle_focus(struct wl_listener *listener, void *data)
 		send_state(focus->new->window);
 }
 
+// all of the usable area below the bars, with the strip inside it
+static void
+fill_usable_area(struct window *window)
+{
+	struct screen *screen = wl_container_of(swc.screens.next, screen, link);
+	struct swc_rectangle full = screen->base.usable_geometry;
+	uint32_t strip = window->frame.wanted ? pd_decoration_strip_height() : 0;
+
+	full.y += strip;
+	full.height -= strip;
+	swc_window_set_geometry(&window->base, &full);
+}
+
 // a window that is not on screen yet is pushed down so its strip clears the bars
 static void
 keep_strip_visible(struct window *window)
@@ -224,6 +237,11 @@ keep_strip_visible(struct window *window)
 	if (wl_list_empty(&swc.screens))
 		return;
 	screen = wl_container_of(swc.screens.next, screen, link);
+	// maximized before it had a strip: that belongs inside the same area
+	if (window->frame.zoomed && window->mode == WINDOW_MODE_TILED) {
+		fill_usable_area(window);
+		return;
+	}
 	if (geom->y - (int32_t)window->frame.height < screen->base.usable_geometry.y)
 		view_move(&window->view->base, geom->x, screen->base.usable_geometry.y + (int32_t)window->frame.height);
 }
@@ -518,9 +536,7 @@ in_square(int32_t x, int32_t y, uint32_t left, uint32_t top, uint32_t size)
 static void
 toggle_zoom(struct window *window)
 {
-	struct swc_rectangle *geom = &window->view->base.geometry, full;
-	struct screen *screen;
-	uint32_t strip = window->frame.wanted ? pd_decoration_strip_height() : 0;
+	struct swc_rectangle *geom = &window->view->base.geometry;
 
 	if (window->frame.zoomed) {
 		window->frame.zoomed = false;
@@ -530,14 +546,12 @@ toggle_zoom(struct window *window)
 	}
 	if (wl_list_empty(&swc.screens))
 		return;
-	screen = wl_container_of(swc.screens.next, screen, link);
 	window->frame.unzoomed = *geom;
 	window->frame.zoomed = true;
-	full = screen->base.usable_geometry;
-	full.y += strip;
-	full.height -= strip;
+	// the window manager would center one that is not on the screen yet, and most of it was past the edge
+	window->base.placed = true;
 	swc_window_set_tiled(&window->base);
-	swc_window_set_geometry(&window->base, &full);
+	fill_usable_area(window);
 }
 
 void

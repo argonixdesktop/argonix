@@ -111,15 +111,12 @@ create_immed(struct wl_client *client, struct wl_resource *resource,
 			                       "missing plane %d", i);
 		}
 	}
-	for (; i < ARRAY_LENGTH(params->fd); ++i) {
-		if (params->fd[i] != -1) {
-			wl_resource_post_error(resource,
-			                       ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_INCOMPLETE,
-			                       "too many planes");
-		}
-	}
+	// more of them is a compressed picture, which cannot be read here: refused, and the program tries another way
+	bool compressed = false;
+	for (; i < ARRAY_LENGTH(params->fd); ++i)
+		compressed |= params->fd[i] != -1;
 	object.i = params->fd[0];
-	buffer =
+	buffer = compressed ? NULL :
 	    wld_import_buffer(swc.drm->context, WLD_DRM_OBJECT_PRIME_FD, object,
 	                      width, height, format, params->stride[0]);
 	for (i = 0; i < num_planes; ++i) {

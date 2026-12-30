@@ -345,7 +345,7 @@ NSString *ArgonIconFile(NSString *name, int size)
             NSString *icons = [data stringByAppendingPathComponent:@"icons"];
 
             // at least the size asked for, so it is only ever drawn smaller
-            for (NSNumber *s in @[ @48, @64, @96, @128, @256, @512 ])
+            for (NSNumber *s in @[ @48, @64, @96, @128, @256, @512, @1024 ])
                 if ([s intValue] >= size)
                     [places addObject:[NSString stringWithFormat:@"%@/hicolor/%@x%@/apps/%@.png", icons, s, s, name]];
             [places addObject:[NSString stringWithFormat:@"%@/hicolor/scalable/apps/%@.svg", icons, name]];

@@ -25,6 +25,7 @@
 #include "compositor.h"
 #include "internal.h"
 #include "output.h"
+#include "pd_decoration.h"
 #include "screen.h"
 #include "seat.h"
 #include "surface.h"
@@ -526,15 +527,9 @@ static void
 set_maximized(struct wl_client *client, struct wl_resource *resource)
 {
 	struct xdg_toplevel *toplevel = wl_resource_get_user_data(resource);
-	struct screen *screen;
 
-	if (wl_list_empty(&swc.screens)) {
-		return;
-	}
-	screen = wl_container_of(swc.screens.next, screen, link);
-	swc_window_set_tiled(&toplevel->window.base);
-	swc_window_set_geometry(&toplevel->window.base,
-	                        &screen->base.usable_geometry);
+	// the same as the button in the title bar, which then also takes it back
+	pd_decoration_set_zoomed(&toplevel->window, true);
 }
 
 static void
@@ -543,6 +538,8 @@ unset_maximized(struct wl_client *client, struct wl_resource *resource)
 	struct xdg_toplevel *toplevel = wl_resource_get_user_data(resource);
 
 	window_unsnap(&toplevel->window);
+	// the program goes on with a size of its own
+	toplevel->window.frame.zoomed = false;
 	swc_window_set_stacked(&toplevel->window.base);
 	swc_window_show(&toplevel->window.base);
 }
