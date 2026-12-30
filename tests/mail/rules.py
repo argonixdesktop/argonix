@@ -17,7 +17,7 @@ def until(f, seconds=12):
 n = 0
 def mail(subject, sender, text='Hello', ago=0, box='', seen=False, mid=None):
     global n; n += 1; m = EmailMessage(); m['From'], m['To'], m['Subject'], m['Message-ID'] = sender, me, subject, mid or f'<r{n}@example.org>'; m['Date'] = time.strftime('%a, %d %b %Y %H:%M:%S +0000', time.gmtime()); m.set_content(text); p.deliver(me, m.as_bytes(), box, seen, time.time() - ago * 86400)
-p = Provider(root, work/'server'); there = lambda box='': [re.search(rb'^Subject: (.*?)\r?$', f.read_bytes(), re.M)[1].decode() for f in p.files(me, box)]
+p = Provider(root, work/'server'); there = lambda box='': [re.search(rb'^Subject: (.*?)\r?$', t, re.M)[1].decode() for t in p.texts(me, box)]
 for i in range(3): mail(f'Offer {i}', 'Shop <news@shop.example>', seen=True)
 mail('From a friend', 'Anna <anna@example.org>', seen=True); mail('Forged date, old junk', 'x@spam.example', ago=45, box='Junk'); mail('Ten days old', 'x@spam.example', ago=10, box='Junk'); mail('New junk', 'x@spam.example', ago=1, box='Junk'); mail('Old in the inbox', 'Bob <bob@example.org>', ago=60, seen=True); mail('Old in Trash', 'x@example.org', ago=60, box='Trash')
 p.start(); run = work/'run'; run.mkdir(mode=0o700); (work/'bin').mkdir(); shutil.copy(maild, work/'bin/argonix-maild'); note = work/'bin/argonix-mail-notify'; note.write_text(f'#!/bin/bash\ncat >> {work}/told\n'); note.chmod(0o755); told = lambda: (work/'told').read_text() if (work/'told').exists() else ''
@@ -59,6 +59,6 @@ try:
     check('the inbox cannot be emptied', refused('empty', role='inbox')); k = len(there()); ask('empty', role='trash'); check('Trash can', until(lambda: there('Trash') == [] and names('trash') == []) and len(there()) == k, there('Trash'))
     p.stop(); a = names('inbox'); mail('Offline junk', 'x@spam.example', box='Junk'); y = ask('empty', role='junk'); check('without a network it waits', y['count'] == 1 and names('junk') == [] and 'Too late for that' in there('Junk')); p.start(); ask('check'); check('and is done later', until(lambda: there('Junk') == ['Offline junk']), there('Junk'))
     # a server that numbers its messages anew: the old numbers mean other messages now
-    p.stop(); ask('move', ids=[next(m['id'] for m in ask('list', role='inbox') if m['subject'] == 'A real one')], role='trash'); [f.unlink() for f in (p.dir/'mail'/me).glob('dovecot*')]; mail('Another one', 'Eve <eve@example.org>'); k = len(there()); p.start(); ask('check'); until(lambda: 'Another one' in names('inbox')); time.sleep(1.5); check('no message is mistaken for another', len(there()) == k and there('Trash') in ([], ['A real one']), (there(), there('Trash')))
+    p.stop(); ask('move', ids=[next(m['id'] for m in ask('list', role='inbox') if m['subject'] == 'A real one')], role='trash'); [f.unlink(missing_ok=True) for f in (p.dir/'mail'/me).glob('dovecot*')]; mail('Another one', 'Eve <eve@example.org>'); k = len(there()); p.start(); ask('check'); until(lambda: 'Another one' in names('inbox')); time.sleep(1.5); check('no message is mistaken for another', len(there()) == k and there('Trash') in ([], ['A real one']), (there(), there('Trash')))
 finally: d.terminate(); d.wait(); p.stop(); print(*[l for l in open(work/'maild.log') if not re.search('ready|refused .os error 111|hung up', l)][-12:], sep='')
 print('ALL PASS' if ok else 'SOME FAILED'); sys.exit(not ok)

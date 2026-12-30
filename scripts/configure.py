@@ -209,17 +209,20 @@ w(f'build {D}/bin/neuswc: run {U}/pdwm/pdwm.c | {B}/wm.stamp\n  desc = pdwm\n  c
 apps = []
 SOURCE = 'https://github.com/argonixdesktop/argonix'
 wifi = S/'src/Userspace/CLI/Network/wifiutil'
+def bundle(where, plist):
+    exe = re.search(r'<key>CFBundleExecutable</key>\s*<string>(.*?)</string>', plist.read_text()).group(1)
+    c = D/where/f'{exe}.app/Contents'
+    res = c/'Resources'; res.mkdir(parents=True, exist_ok=True)
+    shutil.copy(plist, c/'Info.plist')
+    for l in plist.parent.glob('*.lproj'): shutil.copytree(l, res/l.name, dirs_exist_ok=True)
+    return exe, c, res
 def app(name, where, extra=(), libs='', cflags='', sources=None, plist=None):
     if da in (sources or extra):
         cflags += ' ' + pc('--cflags', 'librsvg-2.0')
     # sources: when several programs share a directory
     plist = plist or U/name/'Info.plist'
-    exe = re.search(r'<key>CFBundleExecutable</key>\s*<string>(.*?)</string>', plist.read_text()).group(1)
-    c = D/where/f'{exe}.app/Contents'
-    res = c/'Resources'; res.mkdir(parents=True, exist_ok=True)
-    shutil.copy(plist, c/'Info.plist')
+    exe, c, res = bundle(where, plist)
     if (U/name/'Resources').is_dir(): shutil.copytree(U/name/'Resources', res, dirs_exist_ok=True)
-    for l in plist.parent.glob('*.lproj'): shutil.copytree(l, res/l.name, dirs_exist_ok=True)
     o = objs('app-' + name, U/name if sources is None else sources[0].parent, [str(e) for e in sources] if sources else sorted(p.name for p in (U/name).glob('*.m')) + [str(e) for e in extra],
              f'-DARGON_DARWIN_STATFS -I{INC}/AppKit -I{wifi} {cflags}')
     t = f'{c}/MacOS/{exe}'.replace(' ', '$ ')
@@ -239,7 +242,8 @@ app('Screenshot', UT, [U/'UtilityKit/PDUtility.m'], cflags=f'-I{U}/UtilityKit')
 mo = S/'linux/monitor'
 app('SystemMonitor', UT, [], '-lsystemd', f'-I{mo} -I{S}/linux/gpu -I{S}/linux/desktop-apps', sources=[mo/'main.m', mo/'MonitorView.m', mo/'sysstat.c', mo/'units.c', da, gc], plist=mo/'Info.plist')
 ma = S/'linux/mail/app'
-app('Mail', 'Applications', [], '', f'-I{ma} -I{U}/UtilityKit', sources=[*sorted(ma.glob('*.m')), U/'UtilityKit/PDUtility.m'], plist=ma/'Info.plist')
+# the program itself is linux/rust/apps, stage.sh puts it in
+bundle('Applications', ma/'Info.plist')
 ka = S/'linux/calendar/app'
 app('Calendar', 'Applications', [], '', f'-I{ka} -I{ma} -I{U}/UtilityKit', sources=[*sorted(ka.glob('*.m')), *(ma/f'{n}.m' for n in ('Common', 'Client', 'Accounts')), U/'UtilityKit/PDUtility.m'], plist=ka/'Info.plist')
 ins = S/'linux/installer'

@@ -1,0 +1,21 @@
+[package]
+name = "argonix-apps"
+version = "0.1.0"
+edition = "2024"
+license = "MPL-2.0 OR BSD-2-Clause"
+description = "The programs of the Argonix desktop that have a window"
+publish = false
+
+[dependencies]
+libc = "0.2"
+serde_json = { version = "1", features = ["preserve_order"] }
+# the way to AppKit, which is made of Objective-C classes
+objc2 = { version = "0.6", default-features = false, features = ["std", "gnustep-2-1"] }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+
+[[bin]]
+name = "Mail"
+path = "src/mail/main.rs"

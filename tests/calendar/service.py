@@ -78,7 +78,7 @@ try:
     # changes from elsewhere
     home.put('new.ics', event('new', 'From the phone', '20270106T180000', '20270106T190000')); home.drop('e5.ics'); old = home.items['e6.ics'][1]; home.put('e6.ics', old.replace('Old thing 6', 'Renamed')); time.sleep(.3); ask('cal_refresh')
     check('what the phone changed arrives', until(lambda: 'From the phone' in names(*week) and len(ev(T(2025, 1, 1), T(2026, 1, 1))) == 89 and 'Renamed' in names(T(2025, 1, 1), T(2026, 1, 1))), len(ev(T(2025, 1, 1), T(2026, 1, 1))))
-    seen = len(s.seen); ask('cal_refresh'); time.sleep(.6); check('nothing new costs one question', len(s.seen) - seen == 1, s.seen[seen:])
+    time.sleep(.5); seen = len(s.seen); ask('cal_refresh'); time.sleep(.6); check('nothing new costs one question', len(s.seen) - seen == 1, s.seen[seen:])
     s.down = True; new = next(e for e in ev(*week) if e['title'] == 'From the phone'); ask('cal_save', item=new['item'], fields={'title': 'Edited offline'}); check('without a connection it says so', until(lambda: any(a['state'] == 'offline' for a in ask('cal_calendars')['accounts'])))
     d.terminate(); d.wait(); d = start(); check('and keeps the change over a restart', 'Edited offline' in names(*week)); s.down = False; ask('cal_refresh'); check('which is sent later', until(lambda: 'Edited offline' in home.items['new.ics'][1]))
     s.down = True; ask('cal_save', item=new['item'], fields={'title': 'Mine'}); time.sleep(.2); home.put('new.ics', event('new', 'Theirs', '20270106T180000', '20270106T190000')); s.down = False; ask('cal_refresh'); check('changed on both sides: the other one stays and it is said', until(lambda: 'Theirs' in names(*week) and '“Mine” was not saved' in told()), (names(*week), told()))

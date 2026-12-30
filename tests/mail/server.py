@@ -89,7 +89,7 @@ service stats {{
     def start(self):
         # it looks for its parts in /usr, where this process alone sees it
         self.p = subprocess.Popen(['bwrap', '--dev-bind', '/', '/', '--overlay-src', '/usr', '--overlay-src', self.root/'usr', '--ro-overlay', '/usr', '--die-with-parent',
-                                   '--', '/usr/bin/dovecot', '-F', '-c', self.dir/'conf'], stderr=open(self.dir/'stderr', 'w'))
+                                   '--', '/usr/bin/dovecot', '-F', '-c', self.dir/'conf'], stderr=open(self.dir/'stderr', 'w'), start_new_session=True)
         me = self
         class S(socketserver.StreamRequestHandler):
             def handle(self):
@@ -125,7 +125,20 @@ service stats {{
         (base/'tmp'/name).rename(base/('cur' if seen else 'new')/(name + (':2,S' if seen else '')))
     def files(self, user, box=''):
         base = self.dir/'mail'/user/('.' + box if box else ''); return [f for x in ('new', 'cur') if (base/x).is_dir() for f in (base/x).iterdir()]
-    def stop(self): self.p.send_signal(signal.SIGTERM); self.p.wait(10); self.t.shutdown(); self.t.server_close()
+    def texts(self, user, box=''):
+        # Dovecot gives a file another name when it was seen, which can be between the two steps
+        for _ in range(50):
+            try: return [f.read_bytes() for f in self.files(user, box)]
+            except FileNotFoundError: time.sleep(.02)
+        raise TimeoutError('the files do not come to rest')
+    def stop(self):
+        self.p.send_signal(signal.SIGTERM); self.p.wait(10)
+        # its helpers live a little longer, and one that is still connected goes on working
+        for _ in range(500):
+            try: os.killpg(self.p.pid, 0); time.sleep(.01)
+            except ProcessLookupError: break
+        else: os.killpg(self.p.pid, signal.SIGKILL)
+        self.t.shutdown(); self.t.server_close()
 if __name__ == '__main__':
     p = Provider(sys.argv[1], sys.argv[2], *map(int, sys.argv[3:5])).start(); print('imap', p.imap, 'smtp', p.smtp, 'ca', p.ca, flush=True)
     signal.signal(signal.SIGTERM, lambda *a: (p.stop(), sys.exit())); signal.pause()

@@ -1,0 +1,2903 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Argonix <argonix@localhost>
+Date: Tue, 29 Dec 2026 22:03:59 -0600
+Subject: [PATCH 19/19] Mail's window is a Rust program now
+
+Calendar still uses Common, Client and Accounts.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ linux/mail/app/Common.m                     |   26 -
+ linux/mail/app/Compose.m                    |  655 ---------
+ linux/mail/app/HtmlView.m                   |  419 ------
+ linux/mail/app/Mail.h                       |   33 +-
+ linux/mail/app/MailView.h                   |   69 -
+ linux/mail/app/MailView.m                   | 1399 -------------------
+ linux/mail/app/en.lproj/Localizable.strings |   62 +-
+ linux/mail/app/main.m                       |  139 --
+ 8 files changed, 62 insertions(+), 2740 deletions(-)
+ delete mode 100644 linux/mail/app/Compose.m
+ delete mode 100644 linux/mail/app/HtmlView.m
+ delete mode 100644 linux/mail/app/MailView.h
+ delete mode 100644 linux/mail/app/MailView.m
+ delete mode 100644 linux/mail/app/main.m
+
+diff --git a/linux/mail/app/Common.m b/linux/mail/app/Common.m
+index 981d978a..8c02f9ad 100644
+--- a/linux/mail/app/Common.m
++++ b/linux/mail/app/Common.m
+@@ -347,29 +347,3 @@ NSTextField *mailField(NSString *placeholder, id delegate, BOOL secret)
+ }
+ 
+ @end
+-
+-// mailto:anna@example.org?subject=Hello&cc=...
+-NSDictionary *mailtoDraft(NSString *url)
+-{
+-    NSMutableDictionary *d = [NSMutableDictionary dictionary];
+-    NSString *rest = [[url lowercaseString] hasPrefix:@"mailto:"] ? [url substringFromIndex:7] : url, *query = @"";
+-    NSRange q = [rest rangeOfString:@"?"];
+-
+-    if (q.location != NSNotFound) {
+-        query = [rest substringFromIndex:NSMaxRange(q)];
+-        rest = [rest substringToIndex:q.location];
+-    }
+-    d[@"to"] = [rest stringByReplacingPercentEscapesUsingEncoding:NSUTF8StringEncoding] ?: rest;
+-    for (NSString *pair in [query componentsSeparatedByString:@"&"]) {
+-        NSRange e = [pair rangeOfString:@"="];
+-
+-        if (e.location == NSNotFound)
+-            continue;
+-        NSString *key = [[pair substringToIndex:e.location] lowercaseString], *value = [[pair substringFromIndex:NSMaxRange(e)] stringByReplacingPercentEscapesUsingEncoding:NSUTF8StringEncoding];
+-
+-        // a page may fill in what is seen before it is sent, nothing else: no attachments
+-        if (value != nil && [@[ @"to", @"cc", @"bcc", @"subject", @"body" ] containsObject:key])
+-            d[[key isEqualToString:@"body"] ? @"text" : key] = [key isEqualToString:@"to"] && [d[@"to"] length] ? [NSString stringWithFormat:@"%@, %@", d[@"to"], value] : value;
+-    }
+-    return d;
+-}
+diff --git a/linux/mail/app/Compose.m b/linux/mail/app/Compose.m
+deleted file mode 100644
+index 2cc90e88..00000000
+--- a/linux/mail/app/Compose.m
++++ /dev/null
+@@ -1,655 +0,0 @@
+-// Compose.m - writing a message
+-// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+-#import "MailView.h"
+-#include <sys/stat.h>
+-
+-#define FIELD_H 38
+-enum { TO, CC, BCC, SUBJECT, FIELDS };
+-
+-@class ComposeView;
+-
+-// the addresses that fit what is being typed
+-@interface SuggestView : HitView {
+-@public
+-    ComposeView *owner;
+-    NSArray *people;
+-    NSInteger chosen;
+-}
+-@end
+-
+-@interface ComposeView : HitView <NSTextFieldDelegate> {
+-@public
+-    NSTextField *fields[FIELDS];
+-    NSScrollView *scroll;
+-    NSTextView *text;
+-    SuggestView *suggest;
+-    NSInteger suggestFor;
+-    NSMutableDictionary *draft;
+-    NSMutableArray *files;
+-    BOOL copies, changed, sending, over;
+-    NSTimer *saver;
+-    int asking;
+-}
+-- (void)take:(NSInteger)i;
+-- (void)fill:(NSDictionary *)from;
+-- (void)place;
+-- (void)save;
+-- (void)attach:(NSArray *)paths;
+-- (NSDictionary *)collected;
+-- (BOOL)isEmpty;
+-@end
+-
+-@interface ComposeWindow () {
+-@public
+-    NSWindow *_window;
+-    ComposeView *_view;
+-    BOOL _done;
+-}
+-@end
+-
+-static NSMutableArray *openWindows;
+-
+-@implementation SuggestView
+-- (void)dealloc { [people release]; [super dealloc]; }
+-
+-- (void)drawRect:(NSRect)dirty
+-{
+-    NSRect b = [self bounds];
+-
+-    [self begin];
+-    PDFillRounded(b, 9, PDColor(0xd2d2d6, 0x4a4a4e));
+-    PDFillRounded(NSInsetRect(b, 1, 1), 8, PDColor(0xffffff, 0x2f2f32));
+-    for (NSUInteger i = 0; i < [people count]; i++) {
+-        NSRect r = NSMakeRect(5, 5 + i * 34, NSWidth(b) - 10, 34);
+-        BOOL on = (NSInteger)i == chosen;
+-        NSString *name = str(people[i], @"name"), *address = str(people[i], @"address");
+-
+-        if (on)
+-            PDFillRounded(r, 6, [NSColor controlAccentColor]);
+-        drawFace([name length] ? name : address, address, NSMakeRect(NSMinX(r) + 8, NSMinY(r) + 6, 22, 22));
+-        CGFloat w = [name length] ? MIN(200, [name sizeWithAttributes:medium(12.5, ink())].width) : 0;
+-        put(name, NSMinX(r) + 40, NSMinY(r) + 9, 204, medium(12.5, on ? [NSColor whiteColor] : ink()));
+-        put(address, NSMinX(r) + 40 + (w > 0 ? w + 8 : 0), NSMinY(r) + 9, NSWidth(r) - 56 - w, plain(12.5, on ? [NSColor whiteColor] : soft()));
+-        [self hit:r do:^{ [owner take:i]; }];
+-    }
+-}
+-@end
+-
+-@implementation ComposeView
+-
+-- (id)initWithFrame:(NSRect)frame
+-{
+-    if ((self = [super initWithFrame:frame]) == nil)
+-        return nil;
+-    files = [[NSMutableArray alloc] init];
+-    for (int i = 0; i < FIELDS; i++) {
+-        fields[i] = [mailField(nil, self, NO) retain];
+-        [self addSubview:fields[i]];
+-    }
+-    scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 200, 400, 200)];
+-    [scroll setHasVerticalScroller:YES];
+-    [scroll setBorderType:NSNoBorder];
+-    [scroll setDrawsBackground:NO];
+-    text = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 400, 200)];
+-    [text setRichText:NO];
+-    [text setAllowsUndo:YES];
+-    [text setFont:PDFont(@"Inter-Regular", 14)];
+-    [text setTextContainerInset:NSMakeSize(15, 12)];
+-    [text setDelegate:(id)self];
+-    [scroll setDocumentView:text];
+-    [self addSubview:scroll];
+-    suggest = [[SuggestView alloc] initWithFrame:NSMakeRect(0, 0, 10, 10)];
+-    suggest->owner = self;
+-    [suggest setHidden:YES];
+-    [self addSubview:suggest];
+-    [self registerForDraggedTypes:@[ NSFilenamesPboardType ]];
+-    saver = [NSTimer scheduledTimerWithTimeInterval:15 target:self selector:@selector(saveNow:) userInfo:nil repeats:YES];
+-    return self;
+-}
+-
+-- (void)dealloc
+-{
+-    for (int i = 0; i < FIELDS; i++)
+-        [fields[i] release];
+-    [scroll release];
+-    [text release];
+-    [suggest release];
+-    [draft release];
+-    [files release];
+-    [super dealloc];
+-}
+-
+-- (void)colours
+-{
+-    BOOL dark = [[[self window] effectiveAppearance] _isDark];
+-    NSColor *c = PDFixed(dark ? 0xe8e8ea : 0x1d1d1f);
+-
+-    for (int i = 0; i < FIELDS; i++)
+-        [fields[i] setTextColor:c];
+-    [text setTextColor:c];
+-    [text setInsertionPointColor:c];
+-    [text setBackgroundColor:PDFixed(dark ? 0x1f1f21 : 0xffffff)];
+-}
+-
+-- (void)viewDidChangeEffectiveAppearance
+-{
+-    [self colours];
+-    [self setNeedsDisplay:YES];
+-}
+-
+-- (void)fill:(NSDictionary *)from
+-{
+-    draft = [from mutableCopy];
+-    [fields[TO] setStringValue:str(from, @"to")];
+-    [fields[CC] setStringValue:str(from, @"cc")];
+-    [fields[BCC] setStringValue:str(from, @"bcc")];
+-    [fields[SUBJECT] setStringValue:str(from, @"subject")];
+-    copies = [str(from, @"cc") length] || [str(from, @"bcc") length];
+-    [files setArray:list(from, @"files")];
+-    NSDictionary *a = [self account];
+-    NSString *body = str(from, @"text");
+-    // a new message gets the signature, an answer brings it along
+-    if (from[@"text"] == nil && [str(a, @"signature") length])
+-        body = [@"\n\n" stringByAppendingString:str(a, @"signature")];
+-    [text setString:body];
+-    [text setSelectedRange:NSMakeRange(0, 0)];
+-    [self colours];
+-    [self place];
+-    [[self window] makeFirstResponder:[str(from, @"to") length] == 0 ? (NSResponder *)fields[TO] : [str(from, @"subject") length] == 0 ? (NSResponder *)fields[SUBJECT] : text];
+-}
+-
+-- (NSDictionary *)account
+-{
+-    for (NSDictionary *a in mainMail->accounts)
+-        if (num(a, @"id") == num(draft, @"account"))
+-            return a;
+-    // a new one comes from the account being looked at
+-    for (NSDictionary *b in mainMail->boxes)
+-        if (num(mainMail->place, @"mailbox") == num(b, @"id"))
+-            for (NSDictionary *a in mainMail->accounts)
+-                if (num(a, @"id") == num(b, @"account"))
+-                    return a;
+-    return [mainMail->accounts count] ? mainMail->accounts[0] : nil;
+-}
+-
+-- (NSDictionary *)collected
+-{
+-    NSMutableDictionary *d = [[draft mutableCopy] autorelease];
+-    NSDictionary *a = [self account];
+-
+-    d[@"to"] = [fields[TO] stringValue];
+-    d[@"cc"] = copies ? [fields[CC] stringValue] : @"";
+-    d[@"bcc"] = copies ? [fields[BCC] stringValue] : @"";
+-    d[@"subject"] = [fields[SUBJECT] stringValue];
+-    d[@"text"] = [[[text string] copy] autorelease];
+-    d[@"files"] = [[files copy] autorelease];
+-    if (a != nil)
+-        d[@"account"] = a[@"id"];
+-    return d;
+-}
+-
+-- (BOOL)isEmpty
+-{
+-    NSString *body = [[text string] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]], *signature = [str([self account], @"signature") stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+-
+-    return [files count] == 0 && [[fields[TO] stringValue] length] + [[fields[SUBJECT] stringValue] length] == 0 && ([body length] == 0 || [body isEqualToString:signature]);
+-}
+-
+-- (void)save
+-{
+-    if (!changed || sending || [self isEmpty])
+-        return;
+-    changed = NO;
+-    [[MailClient shared] call:@"save_draft" with:@{ @"draft": [self collected] } done:^(id result, NSString *error) {
+-        if (error != nil)
+-            changed = YES;
+-        else if (result[@"id"] != nil)
+-            draft[@"draft"] = result[@"id"];
+-    }];
+-}
+-
+-- (void)saveNow:(NSTimer *)timer { [self save]; }
+-
+-#pragma mark layout
+-
+-- (BOOL)choosesAccount { return [mainMail->accounts count] > 1; }
+-
+-- (CGFloat)fieldTop:(int)f
+-{
+-    int row = f == TO ? 0 : f == CC ? 1 : f == BCC ? 2 : (copies ? 3 : 1) + ([self choosesAccount] ? 1 : 0);
+-
+-    return BAR_H + 1 + row * FIELD_H;
+-}
+-
+-- (NSArray *)fileRects
+-{
+-    NSMutableArray *all = [NSMutableArray array];
+-    CGFloat x = 18, y = [self fieldTop:SUBJECT] + FIELD_H + 10;
+-
+-    for (NSString *f in files) {
+-        CGFloat w = MIN(240, [[f lastPathComponent] sizeWithAttributes:medium(12, ink())].width + 124);
+-
+-        if (x + w > NSWidth([self bounds]) - 18 && x > 18) {
+-            x = 18;
+-            y += 38;
+-        }
+-        [all addObject:[NSValue valueWithRect:NSMakeRect(x, y, w, 30)]];
+-        x += w + 8;
+-    }
+-    return all;
+-}
+-
+-- (void)place
+-{
+-    NSRect b = [self bounds];
+-    CGFloat y = [self fieldTop:SUBJECT] + FIELD_H;
+-
+-    for (int i = 0; i < FIELDS; i++) {
+-        [fields[i] setHidden:(i == CC || i == BCC) && !copies];
+-        [fields[i] setFrame:NSMakeRect(84, [self fieldTop:i] + 10, NSWidth(b) - 102 - (i == TO && !copies ? 70 : 0), 19)];
+-    }
+-    if ([files count] > 0)
+-        y = NSMaxY([[[self fileRects] lastObject] rectValue]) + 10;
+-    [scroll setFrame:NSMakeRect(3, y + 1, NSWidth(b) - 6, MAX(40, NSHeight(b) - y - 4))];
+-    NSSize inner = [scroll contentSize];
+-    [text setMinSize:inner];
+-    [text setMaxSize:NSMakeSize(1e6, 1e6)];
+-    [text setVerticallyResizable:YES];
+-    [text setHorizontallyResizable:NO];
+-    [text setAutoresizingMask:NSViewWidthSizable];
+-    [text setFrameSize:NSMakeSize(inner.width, MAX(inner.height, NSHeight([text frame])))];
+-    [[text textContainer] setWidthTracksTextView:YES];
+-    [self setNeedsDisplay:YES];
+-}
+-
+-- (void)setFrameSize:(NSSize)size
+-{
+-    [super setFrameSize:size];
+-    [self place];
+-}
+-
+-- (void)drawRect:(NSRect)dirty
+-{
+-    NSRect b = [self bounds];
+-    NSDictionary *label = plain(13, soft());
+-    NSString *title = [[fields[SUBJECT] stringValue] length] ? [fields[SUBJECT] stringValue] : L(@"New Message"), *send = L(@"Send");
+-    CGFloat right = NSWidth(b) - 14 - [self widthOfButton:send];
+-
+-    [self begin];
+-    [paper() setFill];
+-    NSRectFill(b);
+-    PDFillRounded(NSMakeRect(0, 0, NSWidth(b), BAR_H), 0, PDColor(0xf6f6f7, 0x2a2a2c));
+-    put(title, 90, 17, right - 150, bold(14, ink()));
+-    [self button:send at:NSMakePoint(right, 12) go:YES do:sending ? nil : ^{ [self send:nil]; }];
+-    NSRect clip = NSMakeRect(right - 42, 11, 34, 30);
+-    if ([self over:clip])
+-        PDFillRounded(clip, 7, shade(.075));
+-    glyph(@"clip", NSInsetRect(clip, 8.5, 6.5), PDColor(0x4a4a4c, 0xd0d0d3), 1.4);
+-    [self hit:clip tip:L(@"Attach files") do:^{ [self chooseFiles:nil]; }];
+-
+-    NSArray *names = @[ L(@"To"), L(@"Cc"), L(@"Bcc"), L(@"Subject") ];
+-    [line() setFill];
+-    NSRectFill(NSMakeRect(0, BAR_H, NSWidth(b), 1));
+-    for (int i = 0; i < FIELDS; i++) {
+-        if ((i == CC || i == BCC) && !copies)
+-            continue;
+-        CGFloat y = [self fieldTop:i];
+-
+-        putRight(names[i], 76, y + 11, label);
+-        [line() setFill];
+-        NSRectFill(NSMakeRect(18, y + FIELD_H - 1, NSWidth(b) - 36, 1));
+-    }
+-    if ([self choosesAccount]) {
+-        CGFloat y = [self fieldTop:SUBJECT] - FIELD_H;
+-        NSRect r = NSMakeRect(84, y + 4, NSWidth(b) - 102, FIELD_H - 9);
+-        NSString *from = str([self account], @"address");
+-
+-        putRight(L(@"From"), 76, y + 11, label);
+-        put(from, 86, y + 11, NSWidth(r) - 30, plain(13, ink()));
+-        glyph(@"down", NSMakeRect(92 + [from sizeWithAttributes:plain(13, ink())].width, y + 13, 12, 12), soft(), 1.8);
+-        [line() setFill];
+-        NSRectFill(NSMakeRect(18, y + FIELD_H - 1, NSWidth(b) - 36, 1));
+-        [self hit:r do:^{ [self pickAccount:r]; }];
+-    }
+-    if (!copies) {
+-        NSString *more = L(@"Cc Bcc");
+-        NSRect r = NSMakeRect(NSWidth(b) - 78, [self fieldTop:TO] + 6, 60, 26);
+-
+-        putRight(more, NSWidth(b) - 22, [self fieldTop:TO] + 11, plain(12.5, [NSColor controlAccentColor]));
+-        [self hit:r do:^{ copies = YES; [self place]; [[self window] makeFirstResponder:fields[CC]]; }];
+-    }
+-    NSArray *rects = [self fileRects];
+-    for (NSUInteger i = 0; i < [files count]; i++) {
+-        NSRect r = [rects[i] rectValue], x = NSMakeRect(NSMaxX(r) - 24, NSMinY(r) + 7, 16, 16);
+-        struct stat s;
+-
+-        PDFillRounded(r, 7, shade(.06));
+-        glyph(@"clip", NSMakeRect(NSMinX(r) + 8, NSMinY(r) + 8, 14, 14), soft(), 1.4);
+-        CGFloat edge = putRight(stat([files[i] fileSystemRepresentation], &s) == 0 ? PDBytes(s.st_size) : L(@"missing"), NSMinX(x) - 6, NSMinY(r) + 8, plain(11, soft()));
+-        put([files[i] lastPathComponent], NSMinX(r) + 28, NSMinY(r) + 7, edge - NSMinX(r) - 34, medium(12, ink()));
+-        glyph(@"close", x, soft(), 1.6);
+-        [self hit:NSInsetRect(x, -4, -4) do:^{ [files removeObjectAtIndex:i]; changed = YES; [self place]; }];
+-    }
+-    if (over) {
+-        NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(b, 3, 3) xRadius:10 yRadius:10];
+-
+-        [[NSColor controlAccentColor] setStroke];
+-        [p setLineWidth:3];
+-        [p stroke];
+-    }
+-}
+-
+-- (void)mouseDown:(NSEvent *)event
+-{
+-    NSPoint p = [self convertPoint:[event locationInWindow] fromView:nil];
+-
+-    [suggest setHidden:YES];
+-    if ([self clickAt:p])
+-        return;
+-    if (p.y < BAR_H)
+-        [[self window] performWindowDragWithEvent:event];
+-    for (int i = 0; i < FIELDS; i++)
+-        if (![fields[i] isHidden] && p.y >= [self fieldTop:i] && p.y < [self fieldTop:i] + FIELD_H)
+-            [[self window] makeFirstResponder:fields[i]];
+-}
+-
+-- (void)pickAccount:(NSRect)r
+-{
+-    NSMenu *menu = [[[NSMenu alloc] initWithTitle:@""] autorelease];
+-
+-    for (NSDictionary *a in mainMail->accounts) {
+-        NSMenuItem *i = PDAddItem(menu, str(a, @"address"), @selector(pickedAccount:), @"", 0);
+-
+-        [i setTarget:self];
+-        [i setRepresentedObject:a];
+-        [i setState:a == [self account] ? NSOnState : NSOffState];
+-    }
+-    [NSMenu popUpContextMenu:menu withEvent:[NSEvent mouseEventWithType:NSLeftMouseDown location:[self convertPoint:NSMakePoint(NSMinX(r), NSMaxY(r)) toView:nil] modifierFlags:0
+-                                                              timestamp:[[NSApp currentEvent] timestamp] windowNumber:[[self window] windowNumber] context:nil eventNumber:0 clickCount:1 pressure:1] forView:self];
+-}
+-
+-- (void)pickedAccount:(NSMenuItem *)item
+-{
+-    draft[@"account"] = [item representedObject][@"id"];
+-    changed = YES;
+-    [self setNeedsDisplay:YES];
+-}
+-
+-#pragma mark attachments
+-
+-- (void)attach:(NSArray *)paths
+-{
+-    BOOL dir;
+-
+-    for (NSString *p in paths)
+-        if ([[NSFileManager defaultManager] fileExistsAtPath:p isDirectory:&dir] && !dir && ![files containsObject:p])
+-            [files addObject:p];
+-    changed = YES;
+-    [self place];
+-}
+-
+-- (IBAction)chooseFiles:(id)sender
+-{
+-    NSOpenPanel *panel = [NSOpenPanel openPanel];
+-
+-    [panel setAllowsMultipleSelection:YES];
+-    if ([panel runModal] == NSOKButton)
+-        [self attach:[panel filenames]];
+-}
+-
+-- (void)hover:(BOOL)on { over = on; [self setNeedsDisplay:YES]; }
+-- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)info { [self hover:YES]; return NSDragOperationCopy; }
+-- (void)draggingExited:(id<NSDraggingInfo>)info { [self hover:NO]; }
+-
+-- (BOOL)performDragOperation:(id<NSDraggingInfo>)info
+-{
+-    [self hover:NO];
+-    [self attach:[[info draggingPasteboard] propertyListForType:NSFilenamesPboardType]];
+-    return YES;
+-}
+-
+-#pragma mark addresses while typing
+-
+-// where the address being typed begins
+-static NSUInteger lastPart(NSString *s)
+-{
+-    BOOL quoted = NO;
+-    NSUInteger from = 0;
+-
+-    for (NSUInteger i = 0; i < [s length]; i++) {
+-        unichar c = [s characterAtIndex:i];
+-
+-        if (c == '"')
+-            quoted = !quoted;
+-        else if ((c == ',' || c == ';') && !quoted)
+-            from = i + 1;
+-    }
+-    while (from < [s length] && [s characterAtIndex:from] == ' ')
+-        from++;
+-    return from;
+-}
+-
+-- (void)controlTextDidChange:(NSNotification *)note
+-{
+-    NSTextField *f = [note object];
+-    NSString *all = [f stringValue], *part = [all substringFromIndex:MIN(lastPart(all), [all length])];
+-    int now = ++asking;
+-
+-    changed = YES;
+-    if (f == fields[SUBJECT]) {
+-        [self setNeedsDisplayInRect:NSMakeRect(0, 0, NSWidth([self bounds]), BAR_H)];
+-        return;
+-    }
+-    for (int i = 0; i < SUBJECT; i++)
+-        if (f == fields[i])
+-            suggestFor = i;
+-    if ([part length] == 0) {
+-        [suggest setHidden:YES];
+-        return;
+-    }
+-    [[MailClient shared] call:@"people" with:@{ @"query": part, @"limit": @6 } done:^(id result, NSString *error) {
+-        if (now != asking || ![result isKindOfClass:[NSArray class]])
+-            return;
+-        [suggest->people release];
+-        suggest->people = [result retain];
+-        suggest->chosen = 0;
+-        [suggest setFrame:NSMakeRect(78, [self fieldTop:(int)suggestFor] + FIELD_H - 3, MIN(460, NSWidth([self bounds]) - 96), [result count] * 34 + 10)];
+-        [suggest setHidden:[result count] == 0];
+-        [suggest setNeedsDisplay:YES];
+-    }];
+-}
+-
+-- (void)textDidChange:(NSNotification *)note { changed = YES; }
+-
+-- (void)take:(NSInteger)i
+-{
+-    if (i < 0 || i >= (NSInteger)[suggest->people count])
+-        return;
+-    NSTextField *f = fields[suggestFor];
+-    NSString *all = [f stringValue], *name = str(suggest->people[i], @"name"), *address = str(suggest->people[i], @"address");
+-    NSCharacterSet *odd = [NSCharacterSet characterSetWithCharactersInString:@",;<>@\"()."];
+-
+-    name = [name stringByReplacingOccurrencesOfString:@"\"" withString:@""];
+-    if ([name rangeOfCharacterFromSet:odd].location != NSNotFound)
+-        name = [NSString stringWithFormat:@"\"%@\"", name];
+-    all = [[all substringToIndex:lastPart(all)] stringByAppendingString:[name length] ? [NSString stringWithFormat:@"%@ <%@>, ", name, address] : [address stringByAppendingString:@", "]];
+-    asking++;
+-    [suggest setHidden:YES];
+-    [[self window] makeFirstResponder:self];
+-    [f setStringValue:all];
+-    [[self window] makeFirstResponder:f];
+-    [[f currentEditor] setSelectedRange:NSMakeRange([all length], 0)];
+-    changed = YES;
+-}
+-
+-- (void)takeChosen { [self take:suggest->chosen]; }
+-
+-- (void)step:(NSNumber *)from
+-{
+-    int f = [from intValue] % 100, by = [from intValue] >= 100 ? -1 : 1;
+-
+-    do
+-        f += by;
+-    while (f > TO && f < SUBJECT && !copies);
+-    [[self window] makeFirstResponder:f >= FIELDS ? (NSResponder *)text : fields[MAX(TO, f)]];
+-}
+-
+-- (BOOL)control:(NSControl *)control textView:(NSTextView *)view doCommandBySelector:(SEL)s
+-{
+-    BOOL shown = ![suggest isHidden];
+-    int f = 0;
+-
+-    while (f < FIELDS - 1 && control != fields[f])
+-        f++;
+-    if (shown && (sel_isEqual(s, @selector(moveDown:)) || sel_isEqual(s, @selector(moveUp:)))) {
+-        NSInteger n = [suggest->people count];
+-
+-        suggest->chosen = (suggest->chosen + (sel_isEqual(s, @selector(moveDown:)) ? 1 : n - 1)) % n;
+-        [suggest setNeedsDisplay:YES];
+-        return YES;
+-    }
+-    if (shown && (sel_isEqual(s, @selector(insertNewline:)) || sel_isEqual(s, @selector(insertTab:)))) {
+-        // the editor is still inside this key, so it changes on the next pass
+-        [self performSelector:@selector(takeChosen) withObject:nil afterDelay:0];
+-        return YES;
+-    }
+-    if (sel_isEqual(s, @selector(cancelOperation:))) {
+-        [suggest setHidden:YES];
+-        return YES;
+-    }
+-    if (sel_isEqual(s, @selector(insertNewline:)) || sel_isEqual(s, @selector(insertTab:)) || sel_isEqual(s, @selector(insertBacktab:))) {
+-        [self performSelector:@selector(step:) withObject:@(f + (sel_isEqual(s, @selector(insertBacktab:)) ? 100 : 0)) afterDelay:0];
+-        return YES;
+-    }
+-    return NO;
+-}
+-
+-- (void)hideSuggest
+-{
+-    NSText *editor = [fields[suggestFor] currentEditor];
+-
+-    // a completion ends the editing and begins it again in the same field
+-    if (editor == nil || [[self window] firstResponder] != (id)editor)
+-        [suggest setHidden:YES];
+-}
+-
+-- (void)controlTextDidEndEditing:(NSNotification *)note
+-{
+-    [self performSelector:@selector(hideSuggest) withObject:nil afterDelay:0];
+-    if ([[self window] firstResponder] != (id)[[note object] currentEditor])
+-        asking++;
+-}
+-
+-#pragma mark sending
+-
+-- (void)sheet:(NSString *)title text:(NSString *)message buttons:(NSArray *)buttons styles:(NSArray *)styles done:(void (^)(NSInteger))done
+-{
+-    [PDSheet showInView:self icon:@"AppIcon" title:title message:message field:nil mono:nil buttons:buttons styles:styles done:^(NSInteger i, NSString *f) { if (done != nil) done(i); }];
+-}
+-
+-- (void)sendNow
+-{
+-    ComposeWindow *window = (ComposeWindow *)[[self window] delegate];
+-
+-    sending = YES;
+-    [self setNeedsDisplay:YES];
+-    [[MailClient shared] call:@"send" with:@{ @"draft": [self collected] } done:^(id result, NSString *error) {
+-        if (error != nil) {
+-            sending = NO;
+-            [self setNeedsDisplay:YES];
+-            [self sheet:L(@"The message was not sent") text:error buttons:@[ L(@"OK") ] styles:@[ @"go" ] done:nil];
+-            return;
+-        }
+-        [mainMail sent:num(result, @"id") until:[NSDate timeIntervalSinceReferenceDate] + num(result, @"delay")];
+-        window->_done = YES;
+-        [window->_window close];
+-    }];
+-}
+-
+-- (IBAction)send:(id)sender
+-{
+-    if (sending)
+-        return;
+-    [[self window] makeFirstResponder:self];
+-    if ([[fields[SUBJECT] stringValue] length] == 0)
+-        [self sheet:L(@"Send without a subject?") text:L(@"The message has no subject.") buttons:@[ L(@"Cancel"), L(@"Send") ] styles:@[ @"", @"go" ] done:^(NSInteger i) {
+-            if (i == 1)
+-                [self sendNow];
+-        }];
+-    else
+-        [self sendNow];
+-}
+-
+-- (BOOL)acceptsFirstResponder { return YES; }
+-
+-@end
+-
+-@implementation ComposeWindow
+-
+-+ (BOOL)anyOpen { return [openWindows count] > 0; }
+-
+-+ (void)open:(NSDictionary *)draft from:(MailView *)mail
+-{
+-    ComposeWindow *w;
+-
+-    if (openWindows == nil)
+-        openWindows = [[NSMutableArray alloc] init];
+-    // a draft that is open already comes forward
+-    for (ComposeWindow *o in openWindows)
+-        if (num(draft, @"draft") != 0 && num(o->_view->draft, @"draft") == num(draft, @"draft")) {
+-            [o->_window makeKeyAndOrderFront:nil];
+-            return;
+-        }
+-    w = [[[ComposeWindow alloc] init] autorelease];
+-    [openWindows addObject:w];
+-    w->_window = [PDMakeWindow(NSMakeSize(680, 560), NSMakeSize(480, 380), 24 * [openWindows count], w) retain];
+-    if ([w->_window respondsToSelector:@selector(_pdSetTitlebarBandHeight:)])
+-        [w->_window _pdSetTitlebarBandHeight:BAR_H];
+-    [w->_window setTitle:L(@"New Message")];
+-    [w->_window setAcceptsMouseMovedEvents:YES];
+-    w->_view = [[ComposeView alloc] initWithFrame:[[w->_window contentView] bounds]];
+-    [w->_window setContentView:w->_view];
+-    [w->_window makeKeyAndOrderFront:nil];
+-    [w->_view fill:draft ?: @{}];
+-}
+-
+-- (BOOL)windowShouldClose:(id)sender
+-{
+-    [_window makeFirstResponder:_view];
+-    if (_done || [_view isEmpty] || (!_view->changed && num(_view->draft, @"draft") == 0))
+-        return YES;
+-    if (!_view->changed)
+-        return YES;
+-    [_view sheet:L(@"Save this message as a draft?") text:L(@"You can go on writing it later. It is in Drafts.") buttons:@[ L(@"Cancel"), L(@"Delete"), L(@"Save") ] styles:@[ @"", @"danger", @"go" ]
+-            done:^(NSInteger i) {
+-        if (i == 0)
+-            return;
+-        if (i == 2)
+-            [_view save];
+-        else if (num(_view->draft, @"draft") != 0)
+-            [[MailClient shared] call:@"delete_draft" with:@{ @"id": _view->draft[@"draft"] } done:nil];
+-        _done = YES;
+-        [_window close];
+-    }];
+-    return NO;
+-}
+-
+-- (void)windowWillClose:(NSNotification *)note
+-{
+-    [_view->saver invalidate];
+-    _view->saver = nil;
+-    [_window setDelegate:nil];
+-    // the click that closed it is still being handled
+-    [openWindows performSelector:@selector(removeObject:) withObject:self afterDelay:0];
+-}
+-
+-- (void)windowDidBecomeKey:(NSNotification *)note { [_view setNeedsDisplay:YES]; }
+-
+-- (void)dealloc
+-{
+-    [_view release];
+-    [_window release];
+-    [super dealloc];
+-}
+-
+-@end
+diff --git a/linux/mail/app/HtmlView.m b/linux/mail/app/HtmlView.m
+deleted file mode 100644
+index 9195641d..00000000
+--- a/linux/mail/app/HtmlView.m
++++ /dev/null
+@@ -1,419 +0,0 @@
+-// HtmlView.m - shows what argonix-mailview draws. That program meets the stranger's HTML, this one only gets pictures of it
+-// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+-#import "Mail.h"
+-#include <errno.h>
+-#include <fcntl.h>
+-#include <signal.h>
+-#include <spawn.h>
+-#include <string.h>
+-#include <sys/mman.h>
+-#include <sys/stat.h>
+-#include <sys/wait.h>
+-#include <unistd.h>
+-
+-extern char **environ;
+-
+-@implementation HtmlView
+-
+-- (id)initWithFrame:(NSRect)frame
+-{
+-    if ((self = [super initWithFrame:frame]) != nil) {
+-        _in = _out = _memory = -1;
+-        _zoom = 1;
+-        _heard = [[NSMutableData alloc] init];
+-    }
+-    return self;
+-}
+-
+-- (BOOL)isFlipped { return YES; }
+-- (BOOL)isOpaque { return YES; }
+-- (BOOL)acceptsFirstResponder { return YES; }
+-- (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
+-
+-- (void)tell:(NSString *)text
+-{
+-    NSData *d = [text dataUsingEncoding:NSUTF8StringEncoding];
+-    const char *p = [d bytes];
+-    size_t left = [d length];
+-
+-    while (_in >= 0 && left > 0) {
+-        ssize_t n = write(_in, p, left);
+-
+-        if (n < 0 && errno == EINTR)
+-            continue;
+-        if (n <= 0)
+-            return;
+-        p += n;
+-        left -= n;
+-    }
+-}
+-
+-- (void)end
+-{
+-    if (_reader != nil) {
+-        dispatch_source_cancel(_reader);
+-        dispatch_release(_reader);
+-        _reader = nil;
+-    }
+-    if (_shared != NULL)
+-        munmap(_shared, _mapped);
+-    if (_in >= 0)
+-        close(_in);
+-    if (_memory >= 0)
+-        close(_memory);
+-    if (_child > 0) {
+-        pid_t child = _child;
+-
+-        kill(child, SIGKILL);
+-        waitpid(child, NULL, 0);
+-    }
+-    _shared = NULL;
+-    _mapped = _wanted = 0;
+-    _in = _out = _memory = -1;
+-    _child = 0;
+-    _w = _h = 0;
+-    [_heard setLength:0];
+-}
+-
+-- (CGFloat)scale
+-{
+-    return MAX(1, [[self window] backingScaleFactor]);
+-}
+-
+-- (BOOL)start
+-{
+-    int in[2], out[2];
+-    char number[12];
+-    const char *program = [mailProgram(@"argonix-mailview") fileSystemRepresentation];
+-    char *arguments[] = { (char *)program, number, NULL };
+-    posix_spawn_file_actions_t files;
+-
+-    if (_child > 0)
+-        return YES;
+-    // never smaller again, or reading it could fail
+-    if ((_memory = memfd_create("mailview", MFD_CLOEXEC | MFD_ALLOW_SEALING)) < 0 || fcntl(_memory, F_ADD_SEALS, F_SEAL_SHRINK) != 0)
+-        return NO;
+-    if (pipe2(in, O_CLOEXEC) != 0)
+-        return NO;
+-    if (pipe2(out, O_CLOEXEC) != 0) {
+-        close(in[0]);
+-        close(in[1]);
+-        return NO;
+-    }
+-    snprintf(number, sizeof(number), "%d", 3);
+-    posix_spawn_file_actions_init(&files);
+-    // to numbers of their own first, so that none is overwritten before it is used
+-    posix_spawn_file_actions_adddup2(&files, _memory, 103);
+-    posix_spawn_file_actions_adddup2(&files, in[0], 0);
+-    posix_spawn_file_actions_adddup2(&files, out[1], 1);
+-    posix_spawn_file_actions_adddup2(&files, 103, 3);
+-    posix_spawn_file_actions_addclose(&files, 103);
+-    int e = posix_spawn(&_child, program, &files, NULL, arguments, environ);
+-    posix_spawn_file_actions_destroy(&files);
+-    close(in[0]);
+-    close(out[1]);
+-    _in = in[1];
+-    _out = out[0];
+-    if (e != 0) {
+-        close(_out);
+-        _child = 0;
+-        [self end];
+-        return NO;
+-    }
+-    int from = _out;
+-    _reader = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, from, 0, dispatch_get_main_queue());
+-    dispatch_source_set_event_handler(_reader, ^{
+-        char part[65536];
+-        ssize_t n = read(from, part, sizeof(part));
+-
+-        if (n > 0) {
+-            [_heard appendBytes:part length:n];
+-            [self hear];
+-        } else if (n == 0 || errno != EINTR) {
+-            // it ended by itself: the words of the message are shown instead
+-            _failed = _html != nil;
+-            [self end];
+-            [self setNeedsDisplay:YES];
+-        }
+-    });
+-    dispatch_source_set_cancel_handler(_reader, ^{ close(from); });
+-    dispatch_resume(_reader);
+-    return YES;
+-}
+-
+-- (void)hear
+-{
+-    for (;;) {
+-        const char *all = [_heard bytes];
+-        size_t size = [_heard length];
+-
+-        if (_wanted > 0) {
+-            if (size < _wanted)
+-                return;
+-            NSString *text = [[[NSString alloc] initWithBytes:all length:_wanted encoding:NSUTF8StringEncoding] autorelease];
+-            NSPasteboard *board = [NSPasteboard generalPasteboard];
+-
+-            [_heard replaceBytesInRange:NSMakeRange(0, _wanted) withBytes:NULL length:0];
+-            _wanted = 0;
+-            if (text != nil) {
+-                [board declareTypes:@[ NSStringPboardType ] owner:nil];
+-                [board setString:text forType:NSStringPboardType];
+-            }
+-            continue;
+-        }
+-        const char *end = size > 0 ? memchr(all, '\n', size) : NULL;
+-        if (end == NULL)
+-            return;
+-        NSString *said = [[[NSString alloc] initWithBytes:all length:end - all encoding:NSUTF8StringEncoding] autorelease] ?: @"";
+-
+-        [_heard replaceBytesInRange:NSMakeRange(0, end - all + 1) withBytes:NULL length:0];
+-        [self said:said];
+-        if (_child == 0)
+-            return;
+-    }
+-}
+-
+-- (void)said:(NSString *)said
+-{
+-    size_t offset, stride, bytes;
+-    int w, h;
+-
+-    if (sscanf([said UTF8String], "frame %zu %d %d %zu", &offset, &w, &h, &stride) == 4) {
+-        struct stat s;
+-
+-        if (w < 1 || h < 1 || w > 32000 || h > 32000 || stride < (size_t)w * 4 || stride > 200000 || fstat(_memory, &s) != 0 ||
+-            offset > (size_t)s.st_size || stride * h > (size_t)s.st_size - offset)
+-            return;
+-        if ((size_t)s.st_size > _mapped) {
+-            if (_shared != NULL)
+-                munmap(_shared, _mapped);
+-            _mapped = s.st_size;
+-            _shared = mmap(NULL, _mapped, PROT_READ, MAP_SHARED, _memory, 0);
+-            if (_shared == MAP_FAILED) {
+-                _shared = NULL;
+-                _mapped = 0;
+-                return;
+-            }
+-        }
+-        _offset = offset;
+-        _stride = stride;
+-        _w = w;
+-        _h = h;
+-        [self setNeedsDisplay:YES];
+-    } else if ([said hasPrefix:@"link "]) {
+-        NSURL *url = [NSURL URLWithString:[said substringFromIndex:5]];
+-        NSString *scheme = [[url scheme] lowercaseString];
+-
+-        if ([scheme isEqualToString:@"mailto"])
+-            [ComposeWindow open:mailtoDraft([url absoluteString]) from:nil];
+-        else if ([@[ @"http", @"https" ] containsObject:scheme ?: @""])
+-            [[NSWorkspace sharedWorkspace] openURL:url];
+-    } else if ([said hasPrefix:@"hover"]) {
+-        [_hover release];
+-        _hover = [said length] > 6 ? [[said substringFromIndex:6] copy] : nil;
+-        [_hover != nil ? [NSCursor pointingHandCursor] : [NSCursor arrowCursor] set];
+-        [self setNeedsDisplay:YES];
+-    } else if (sscanf([said UTF8String], "text %zu", &bytes) == 1 && bytes < 64 << 20) {
+-        _wanted = bytes;
+-    }
+-}
+-
+-- (void)sendSize
+-{
+-    if (_child > 0 && NSWidth([self bounds]) >= 1 && NSHeight([self bounds]) >= 1)
+-        [self tell:[NSString stringWithFormat:@"size %d %d %g\n", (int)NSWidth([self bounds]), (int)NSHeight([self bounds]), [self scale]]];
+-}
+-
+-- (void)setFrameSize:(NSSize)size
+-{
+-    BOOL changed = !NSEqualSizes(size, [self frame].size);
+-
+-    [super setFrameSize:size];
+-    if (changed)
+-        [self sendSize];
+-}
+-
+-- (void)showHTML:(NSString *)html text:(NSString *)text images:(BOOL)images dark:(BOOL)dark
+-{
+-    size_t bytes = [html lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+-
+-    [_html autorelease];
+-    [_text autorelease];
+-    [_hover release];
+-    _hover = nil;
+-    _html = [html copy];
+-    _text = [text copy];
+-    _images = images;
+-    _dark = dark;
+-    _scroll = 0;
+-    _w = _h = 0;
+-    // one program for every message costs a moment, so it stays. Only pictures of an earlier message must not be shown
+-    _failed = ![self start];
+-    if (!_failed) {
+-        [self sendSize];
+-        [self tell:[NSString stringWithFormat:@"zoom %g\n", _zoom]];
+-        [self tell:[NSString stringWithFormat:@"load %zu %d %d\n%@", bytes, images, dark, html]];
+-    }
+-    [self setNeedsDisplay:YES];
+-}
+-
+-- (void)clear
+-{
+-    [_html release];
+-    [_text release];
+-    [_hover release];
+-    _html = _text = _hover = nil;
+-    _failed = NO;
+-    _w = _h = 0;
+-    [self end];
+-    [self setNeedsDisplay:YES];
+-}
+-
+-- (void)zoomBy:(CGFloat)step
+-{
+-    _zoom = step == 0 ? 1 : MIN(3, MAX(.5, _zoom * step));
+-    [self tell:[NSString stringWithFormat:@"zoom %g\n", _zoom]];
+-}
+-
+-- (void)drawRect:(NSRect)dirty
+-{
+-    NSRect b = [self bounds];
+-
+-    [_html != nil && !_dark ? [NSColor whiteColor] : paper() setFill];
+-    NSRectFill(b);
+-    if (_failed) {
+-        NSDictionary *a = plain(13, _dark ? ink() : PDFixed(0x1d1d1f));
+-
+-        [_text drawInRect:NSMakeRect(20, 16 - _scroll, NSWidth(b) - 40, 200000) withAttributes:a];
+-        return;
+-    }
+-    if (_shared == NULL || _w < 1)
+-        return;
+-    CGFloat s = [self scale];
+-    CGContextRef c = [[NSGraphicsContext currentContext] graphicsPort];
+-    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+-    CGDataProviderRef data = CGDataProviderCreateWithData(NULL, _shared + _offset, _stride * _h, NULL);
+-    CGImageRef image = CGImageCreate(_w, _h, 8, 32, _stride, space, kCGImageAlphaNoneSkipFirst | kCGBitmapByteOrder32Little, data, NULL, NO, kCGRenderingIntentDefault);
+-
+-    CGContextSaveGState(c);
+-    CGContextTranslateCTM(c, 0, _h / s);
+-    CGContextScaleCTM(c, 1, -1);
+-    CGContextSetInterpolationQuality(c, kCGInterpolationNone);
+-    CGContextDrawImage(c, CGRectMake(0, 0, _w / s, _h / s), image);
+-    CGContextRestoreGState(c);
+-    CGImageRelease(image);
+-    CGDataProviderRelease(data);
+-    CGColorSpaceRelease(space);
+-    // where a link really goes
+-    if ([_hover length] > 0) {
+-        NSDictionary *a = plain(11, PDFixed(0xffffff));
+-        NSString *t = PDFitted(_hover, a, NSWidth(b) - 40);
+-        CGFloat w = [t sizeWithAttributes:a].width;
+-
+-        PDFillRounded(NSMakeRect(8, NSHeight(b) - 30, w + 16, 22), 6, [NSColor colorWithCalibratedWhite:.15 alpha:.92]);
+-        [t drawAtPoint:NSMakePoint(16, NSHeight(b) - 26) withAttributes:a];
+-    }
+-}
+-
+-#pragma mark the mouse and the keys go to the message
+-
+-- (NSPoint)at:(NSEvent *)event
+-{
+-    return [self convertPoint:[event locationInWindow] fromView:nil];
+-}
+-
+-- (void)updateTrackingAreas
+-{
+-    [super updateTrackingAreas];
+-    for (NSTrackingArea *a in [[[self trackingAreas] copy] autorelease])
+-        if ([a owner] == self)
+-            [self removeTrackingArea:a];
+-    [self addTrackingArea:[[[NSTrackingArea alloc] initWithRect:[self bounds] options:NSTrackingMouseMoved | NSTrackingMouseEnteredAndExited | NSTrackingActiveInActiveApp | NSTrackingInVisibleRect
+-                                                          owner:self userInfo:nil] autorelease]];
+-}
+-
+-- (void)mouseMoved:(NSEvent *)event
+-{
+-    NSPoint p = [self at:event];
+-
+-    if (NSPointInRect(p, [self bounds]))
+-        [self tell:[NSString stringWithFormat:@"move %g %g\n", p.x, p.y]];
+-    else if (_hover != nil)
+-        [self mouseExited:event];
+-}
+-
+-- (void)mouseExited:(NSEvent *)event
+-{
+-    [self tell:@"leave\n"];
+-    if (_hover != nil)
+-        [self said:@"hover"];
+-}
+-
+-- (void)mouseDown:(NSEvent *)event
+-{
+-    NSPoint p = [self at:event];
+-
+-    [[self window] makeFirstResponder:self];
+-    [self tell:[NSString stringWithFormat:@"down %g %g %d\n", p.x, p.y, (int)[event clickCount]]];
+-}
+-
+-- (void)mouseDragged:(NSEvent *)event
+-{
+-    NSPoint p = [self at:event];
+-
+-    [self tell:[NSString stringWithFormat:@"move %g %g\n", p.x, p.y]];
+-}
+-
+-- (void)mouseUp:(NSEvent *)event
+-{
+-    NSPoint p = [self at:event];
+-
+-    [self tell:[NSString stringWithFormat:@"up %g %g\n", p.x, p.y]];
+-}
+-
+-- (void)scrollBy:(CGFloat)dx :(CGFloat)dy at:(NSPoint)p
+-{
+-    if (_failed) {
+-        _scroll = MAX(0, _scroll - dy);
+-        [self setNeedsDisplay:YES];
+-    } else
+-        [self tell:[NSString stringWithFormat:@"scroll %g %g %g %g\n", p.x, p.y, dx, dy]];
+-}
+-
+-- (void)scrollWheel:(NSEvent *)event
+-{
+-    CGFloat f = [event hasPreciseScrollingDeltas] ? 1 : 24;
+-
+-    [self scrollBy:[event hasPreciseScrollingDeltas] ? 0 : [event deltaX] * f :([event hasPreciseScrollingDeltas] ? [event scrollingDeltaY] : [event deltaY]) * f at:[self at:event]];
+-}
+-
+-- (void)keyDown:(NSEvent *)event
+-{
+-    unichar c = [[event charactersIgnoringModifiers] length] ? [[event charactersIgnoringModifiers] characterAtIndex:0] : 0;
+-    NSPoint middle = NSMakePoint(NSMidX([self bounds]), NSMidY([self bounds]));
+-    CGFloat page = NSHeight([self bounds]) - 40;
+-
+-    if (c == ' ')
+-        [self scrollBy:0 :[event modifierFlags] & NSShiftKeyMask ? page : -page at:middle];
+-    else if (c == NSPageDownFunctionKey || c == NSPageUpFunctionKey)
+-        [self scrollBy:0 :c == NSPageUpFunctionKey ? page : -page at:middle];
+-    else if (c == NSHomeFunctionKey || c == NSEndFunctionKey)
+-        [self scrollBy:0 :c == NSHomeFunctionKey ? 1e6 : -1e6 at:middle];
+-    else
+-        [super keyDown:event];
+-}
+-
+-- (IBAction)copy:(id)sender { [self tell:@"copy\n"]; }
+-- (IBAction)selectAll:(id)sender { [self tell:@"all\n"]; }
+-
+-- (void)dealloc
+-{
+-    [self end];
+-    [_heard release];
+-    [_html release];
+-    [_text release];
+-    [_hover release];
+-    [super dealloc];
+-}
+-
+-@end
+diff --git a/linux/mail/app/Mail.h b/linux/mail/app/Mail.h
+index e73c33f2..39c7eed8 100644
+--- a/linux/mail/app/Mail.h
++++ b/linux/mail/app/Mail.h
+@@ -1,4 +1,4 @@
+-// Mail.h - what the parts of Mail share
++// Mail.h - what Calendar shares with Mail, whose own window is linux/rust/apps
+ // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+ #import <AppKit/AppKit.h>
+ #import "PDUtility.h"
+@@ -75,37 +75,8 @@ NSTextField *mailField(NSString *placeholder, id delegate, BOOL secret);
+ @end
+ NSString *mailProgram(NSString *name);
+ 
+-#pragma mark one HTML message, drawn by argonix-mailview
+-
+-@interface HtmlView : NSView {
+-    pid_t _child;
+-    int _in, _out, _memory;
+-    dispatch_source_t _reader;
+-    NSMutableData *_heard;
+-    size_t _wanted;
+-    unsigned char *_shared;
+-    size_t _mapped;
+-    size_t _offset, _stride;
+-    int _w, _h;
+-    NSString *_html, *_text, *_hover;
+-    BOOL _images, _dark, _failed;
+-    CGFloat _scroll, _zoom;
+-    NSPoint _pressedAt;
+-}
+-- (void)showHTML:(NSString *)html text:(NSString *)text images:(BOOL)images dark:(BOOL)dark;
+-- (void)clear;
+-- (void)zoomBy:(CGFloat)step;
+-@end
+-
+ #pragma mark windows
+ 
+-@class MailView;
+-
+-@interface ComposeWindow : NSObject <NSWindowDelegate>
+-+ (void)open:(NSDictionary *)draft from:(MailView *)mail;
+-+ (BOOL)anyOpen;
+-@end
+-
+ // adds an account when account is nil
+ @interface AccountWindow : NSObject <NSWindowDelegate>
+ + (void)openAccounts;
+@@ -114,8 +85,6 @@ NSString *mailProgram(NSString *name);
+ + (void)accountsChanged;
+ @end
+ 
+-NSDictionary *mailtoDraft(NSString *url);
+-
+ // what Mail and Calendar, which share the accounts, each answer for themselves
+ NSArray *knownAccounts(void);
+ void showMainWindow(void);
+diff --git a/linux/mail/app/MailView.h b/linux/mail/app/MailView.h
+deleted file mode 100644
+index d7a62ab0..00000000
+--- a/linux/mail/app/MailView.h
++++ /dev/null
+@@ -1,69 +0,0 @@
+-// MailView.h - the main window: mailboxes, the messages of one, and the message itself
+-// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+-#import "Mail.h"
+-
+-@class MailView;
+-
+-@interface ListView : HitView {
+-@public
+-    MailView *mail;
+-    NSArray *rows;
+-    NSMutableArray *chosen;
+-    id anchor;
+-    CGFloat scroll;
+-    BOOL grabbed;
+-}
+-- (void)choose:(NSInteger)i extending:(BOOL)extend toggling:(BOOL)toggle;
+-- (void)reveal:(NSInteger)i;
+-- (NSInteger)current;
+-@end
+-
+-@interface ReaderView : HitView {
+-@public
+-    MailView *mail;
+-    NSDictionary *message;
+-    NSArray *thread;
+-    NSString *notice;
+-    HtmlView *html;
+-    long long wanted;
+-    BOOL images;
+-}
+-- (void)show:(long long)message;
+-- (void)showNotice:(NSString *)text;
+-- (void)layout;
+-@end
+-
+-@interface MailView : HitView <NSTextFieldDelegate> {
+-@public
+-    NSArray *accounts, *boxes, *drafts, *outbox;
+-    // what the list shows: title, kind and what the service needs for it
+-    NSDictionary *place;
+-    ListView *listView;
+-    ReaderView *reader;
+-    NSTextField *search;
+-    NSString *searched;
+-    BOOL unreadOnly, connected, asked, everything;
+-    long long wantedMessage;
+-    int limit, serial;
+-    CGFloat sideScroll, sideHeight;
+-    // a message that can still be taken back
+-    NSView *over;
+-    long long sentId;
+-    NSTimeInterval sentUntil;
+-    NSTimer *clock;
+-    NSString *bubble;
+-}
+-- (void)event:(NSDictionary *)event;
+-- (void)takeBack:(long long)outgoing;
+-- (void)perform:(NSArray *)arguments;
+-- (void)chosen;
+-- (void)open:(NSInteger)row;
+-- (void)more;
+-- (void)sent:(long long)outgoing until:(NSTimeInterval)when;
+-- (void)say:(NSString *)text;
+-- (NSMenu *)menuForMessages;
+-- (NSArray *)picked;
+-- (void)act:(NSString *)what;
+-@end
+-
+-extern MailView *mainMail;
+diff --git a/linux/mail/app/MailView.m b/linux/mail/app/MailView.m
+deleted file mode 100644
+index 82adc85a..00000000
+--- a/linux/mail/app/MailView.m
++++ /dev/null
+@@ -1,1399 +0,0 @@
+-// MailView.m - the main window: mailboxes, the messages of one, and the message itself
+-// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+-#import "MailView.h"
+-#include <math.h>
+-
+-#define ROW 80
+-#define SIDE_ROW 30
+-
+-static void drawKnob(NSRect b, CGFloat scroll, CGFloat height)
+-{
+-    CGFloat view = NSHeight(b);
+-
+-    if (height <= view + 1)
+-        return;
+-    CGFloat h = MAX(28, view * view / height);
+-    PDFillRounded(NSMakeRect(NSMaxX(b) - 9, NSMinY(b) + 2 + (view - h - 4) * scroll / (height - view), 6, h), 3, shade(.26));
+-}
+-
+-@interface BubbleView : HitView
+-@end
+-
+-#pragma mark the list
+-
+-@implementation ListView
+-
+-- (id)initWithFrame:(NSRect)frame
+-{
+-    if ((self = [super initWithFrame:frame]) != nil)
+-        chosen = [[NSMutableArray alloc] init];
+-    return self;
+-}
+-
+-- (void)dealloc { [rows release]; [chosen release]; [anchor release]; [super dealloc]; }
+-- (BOOL)acceptsFirstResponder { return YES; }
+-- (BOOL)becomeFirstResponder { [self setNeedsDisplay:YES]; return YES; }
+-- (BOOL)resignFirstResponder { [self setNeedsDisplay:YES]; return YES; }
+-- (CGFloat)height { return [rows count] * ROW; }
+-
+-- (void)setScroll:(CGFloat)to
+-{
+-    to = MAX(0, MIN(to, [self height] - NSHeight([self bounds])));
+-    if (to != scroll) {
+-        scroll = to;
+-        [self setNeedsDisplay:YES];
+-    }
+-    if ([rows count] > 0 && scroll + NSHeight([self bounds]) * 2 > [self height])
+-        [mail more];
+-}
+-
+-- (void)setFrameSize:(NSSize)size
+-{
+-    [super setFrameSize:size];
+-    [self setScroll:scroll];
+-}
+-
+-- (NSInteger)indexOf:(id)key
+-{
+-    for (NSUInteger i = 0; i < [rows count]; i++)
+-        if ([rows[i][@"id"] isEqual:key])
+-            return i;
+-    return -1;
+-}
+-
+-- (NSInteger)current
+-{
+-    NSInteger i = [self indexOf:anchor];
+-
+-    return i >= 0 ? i : [chosen count] ? [self indexOf:chosen[0]] : -1;
+-}
+-
+-- (void)reveal:(NSInteger)i
+-{
+-    CGFloat view = NSHeight([self bounds]);
+-
+-    if (i < 0)
+-        return;
+-    if (i * ROW < scroll)
+-        [self setScroll:i * ROW];
+-    else if ((i + 1) * ROW > scroll + view)
+-        [self setScroll:(i + 1) * ROW - view];
+-}
+-
+-- (void)choose:(NSInteger)i extending:(BOOL)extend toggling:(BOOL)toggle
+-{
+-    if (i < 0 || i >= (NSInteger)[rows count])
+-        return;
+-    id key = rows[i][@"id"];
+-    NSInteger from = [self indexOf:anchor];
+-
+-    if (extend && from >= 0) {
+-        [chosen removeAllObjects];
+-        for (NSInteger k = MIN(i, from); k <= MAX(i, from); k++)
+-            [chosen addObject:rows[k][@"id"]];
+-    } else {
+-        if (toggle && [chosen containsObject:key])
+-            [chosen removeObject:key];
+-        else {
+-            if (!toggle)
+-                [chosen removeAllObjects];
+-            [chosen addObject:key];
+-        }
+-        [anchor autorelease];
+-        anchor = [key retain];
+-    }
+-    [self setNeedsDisplay:YES];
+-    [mail chosen];
+-}
+-
+-- (void)drawRow:(NSDictionary *)m in:(NSRect)r
+-{
+-    BOOL on = [chosen containsObject:m[@"id"]], active = on && [[self window] isKeyWindow] && [[self window] firstResponder] == self;
+-    NSString *kind = str(mail->place, @"kind");
+-    BOOL local = [kind isEqualToString:@"drafts"] || [kind isEqualToString:@"outbox"];
+-    NSDictionary *draft = m[@"draft"];
+-    NSColor *main = active ? [NSColor whiteColor] : ink(), *less = active ? PDAlpha([NSColor whiteColor], .82) : soft();
+-    CGFloat x = NSMinX(r) + 26, right = NSMaxX(r) - 16, y = NSMinY(r) + 10;
+-    BOOL out = [str(m, @"role") isEqualToString:@"sent"];
+-    NSString *who, *subject, *preview;
+-    long long when = local ? num(m, [kind isEqualToString:@"drafts"] ? @"changed" : @"due") : num(m, @"date");
+-
+-    if (local) {
+-        who = [str(draft, @"to") length] ? str(draft, @"to") : L(@"No recipient");
+-        subject = str(draft, @"subject");
+-        preview = [str(m, @"error") length] ? str(m, @"error") : str(draft, @"text");
+-    } else {
+-        who = out || [str(mail->place, @"role") isEqualToString:@"sent"] ? [NSString stringWithFormat:L(@"To: %@"), str(m, @"recipients")] : person(m);
+-        subject = str(m, @"subject");
+-        preview = str(m, @"preview");
+-    }
+-    if (on)
+-        PDFillRounded(NSInsetRect(r, 8, 2), 9, active ? [NSColor controlAccentColor] : shade(.09));
+-    else {
+-        [line() setFill];
+-        NSRectFillUsingOperation(NSMakeRect(x, NSMaxY(r) - 1, NSWidth(r) - 26, 1), NSCompositeSourceOver);
+-    }
+-    if (!local && num(m, @"seen") == 0)
+-        PDFillRounded(NSMakeRect(NSMinX(r) + 13, y + 5, 8, 8), 4, active ? [NSColor whiteColor] : [NSColor controlAccentColor]);
+-    CGFloat edge = putRight(shortDate(when), right, y + 2, plain(11.5, less));
+-    if (num(m, @"files") > 0 || [list(draft, @"files") count] > 0)
+-        glyph(@"clip", NSMakeRect(edge -= 19, y + 2, 13, 13), less, 1.4);
+-    if (num(m, @"answered"))
+-        glyph(@"reply", NSMakeRect(edge -= 19, y + 2, 13, 13), less, 1.4);
+-    put(who, x, y, edge - x - 8, num(m, @"seen") == 0 || local ? bold(13, main) : medium(13, main));
+-    CGFloat end = right;
+-    if (num(m, @"flagged"))
+-        glyph(@"flag", NSMakeRect(end -= 14, y + 21, 13, 13), active ? [NSColor whiteColor] : PDFixed(0xf08a24), 1.7);
+-    put([subject length] ? subject : L(@"No Subject"), x, y + 20, end - x - 6, plain(12.5, main));
+-    put(preview, x, y + 39, right - x, plain(12, [str(m, @"error") length] && !active ? PDFixed(0xd9443a) : less));
+-}
+-
+-- (void)drawRect:(NSRect)dirty
+-{
+-    NSRect b = [self bounds];
+-
+-    [self begin];
+-    [paper() setFill];
+-    NSRectFill(b);
+-    for (NSInteger i = MAX(0, (NSInteger)(scroll / ROW)); i < (NSInteger)[rows count] && i * ROW < scroll + NSHeight(b); i++) {
+-        NSRect r = NSMakeRect(0, i * ROW - scroll, NSWidth(b), ROW);
+-
+-        if (NSIntersectsRect(r, dirty))
+-            [self drawRow:rows[i] in:r];
+-    }
+-    if ([rows count] == 0 && rows != nil)
+-        putMiddle(mail->searched != nil ? L(@"Nothing found") : mail->unreadOnly ? L(@"No Unread Messages") : L(@"No Messages"), NSMidX(b), floor(NSHeight(b) * .4), plain(15, soft()));
+-    drawKnob(b, scroll, [self height]);
+-}
+-
+-- (void)mouseDown:(NSEvent *)event
+-{
+-    NSPoint p = [self convertPoint:[event locationInWindow] fromView:nil];
+-    NSUInteger mods = [event modifierFlags];
+-    NSInteger i = (p.y + scroll) / ROW;
+-
+-    [[self window] makeFirstResponder:self];
+-    grabbed = p.x > NSWidth([self bounds]) - 12 && [self height] > NSHeight([self bounds]);
+-    if (grabbed) {
+-        [self mouseDragged:event];
+-        return;
+-    }
+-    if ([event modifierFlags] & NSControlKeyMask && !(mods & NSCommandKeyMask) && [event type] == NSRightMouseDown)
+-        return;
+-    if ([event clickCount] == 2) {
+-        [mail open:i];
+-        return;
+-    }
+-    [self choose:i extending:(mods & NSShiftKeyMask) != 0 toggling:(mods & (NSCommandKeyMask | NSControlKeyMask)) != 0];
+-}
+-
+-- (void)mouseDragged:(NSEvent *)event
+-{
+-    CGFloat view = NSHeight([self bounds]), h = MAX(28, view * view / MAX(1, [self height]));
+-
+-    if (grabbed)
+-        [self setScroll:([self convertPoint:[event locationInWindow] fromView:nil].y - h / 2) / (view - h) * ([self height] - view)];
+-}
+-
+-- (NSMenu *)menuForEvent:(NSEvent *)event
+-{
+-    NSInteger i = ([self convertPoint:[event locationInWindow] fromView:nil].y + scroll) / ROW;
+-
+-    if (i < 0 || i >= (NSInteger)[rows count])
+-        return nil;
+-    [[self window] makeFirstResponder:self];
+-    if (![chosen containsObject:rows[i][@"id"]])
+-        [self choose:i extending:NO toggling:NO];
+-    return [mail menuForMessages];
+-}
+-
+-- (void)scrollWheel:(NSEvent *)event
+-{
+-    [self setScroll:scroll - ([event hasPreciseScrollingDeltas] ? [event scrollingDeltaY] : [event deltaY] * 24)];
+-}
+-
+-- (void)keyDown:(NSEvent *)event
+-{
+-    unichar c = [[event charactersIgnoringModifiers] length] ? [[event charactersIgnoringModifiers] characterAtIndex:0] : 0;
+-    BOOL shift = ([event modifierFlags] & NSShiftKeyMask) != 0;
+-    NSInteger i = [self current], last = (NSInteger)[rows count] - 1;
+-
+-    // with shift the far end of the selection moves
+-    if (shift && [chosen count] > 1)
+-        i = [self indexOf:[chosen[0] isEqual:anchor] ? [chosen lastObject] : chosen[0]];
+-    if (c == NSUpArrowFunctionKey || c == NSDownArrowFunctionKey || c == NSHomeFunctionKey || c == NSEndFunctionKey) {
+-        i = c == NSHomeFunctionKey ? 0 : c == NSEndFunctionKey ? last : i < 0 ? 0 : MIN(last, MAX(0, i + (c == NSUpArrowFunctionKey ? -1 : 1)));
+-        [self choose:i extending:shift toggling:NO];
+-        [self reveal:i];
+-    } else if (c == NSPageUpFunctionKey || c == NSPageDownFunctionKey)
+-        [self setScroll:scroll + (c == NSPageUpFunctionKey ? -1 : 1) * (NSHeight([self bounds]) - ROW)];
+-    else if (c == NSDeleteFunctionKey || c == 0x7f || c == 8)
+-        [mail act:@"trash"];
+-    else if (c == '\r' || c == 3)
+-        [mail open:i];
+-    else if (c == ' ')
+-        [mail->reader->html keyDown:event];
+-    else
+-        [super keyDown:event];
+-}
+-
+-- (IBAction)selectAll:(id)sender
+-{
+-    [chosen removeAllObjects];
+-    for (NSDictionary *m in rows)
+-        [chosen addObject:m[@"id"]];
+-    [self setNeedsDisplay:YES];
+-    [mail chosen];
+-}
+-
+-@end
+-
+-#pragma mark the message
+-
+-@implementation ReaderView
+-
+-- (id)initWithFrame:(NSRect)frame
+-{
+-    if ((self = [super initWithFrame:frame]) != nil) {
+-        html = [[HtmlView alloc] initWithFrame:NSMakeRect(0, 200, 100, 100)];
+-        [html setHidden:YES];
+-        [self addSubview:html];
+-    }
+-    return self;
+-}
+-
+-- (void)dealloc { [message release]; [thread release]; [notice release]; [html release]; [super dealloc]; }
+-
+-- (void)showNotice:(NSString *)text
+-{
+-    [message release];
+-    [thread release];
+-    [notice release];
+-    message = nil;
+-    thread = nil;
+-    notice = [text copy];
+-    wanted = 0;
+-    [html setHidden:YES];
+-    [html clear];
+-    [self setNeedsDisplay:YES];
+-}
+-
+-- (void)load
+-{
+-    long long which = wanted;
+-    BOOL dark = [[[self window] effectiveAppearance] _isDark];
+-
+-    [[MailClient shared] call:@"get" with:@{ @"id": @(which), @"images": @(images), @"dark": @(dark) } done:^(id m, NSString *error) {
+-        if (which != wanted)
+-            return;
+-        if (error != nil) {
+-            [self showNotice:error];
+-            return;
+-        }
+-        [message release];
+-        message = [m retain];
+-        [html showHTML:str(m, @"html") text:str(m, @"text") images:num(m, @"images") != 0 dark:dark && num(m, @"plain")];
+-        [html setHidden:NO];
+-        [self layout];
+-        if (num(m, @"seen") == 0)
+-            [[MailClient shared] call:@"flag" with:@{ @"ids": @[ @(which) ], @"flag": @"seen", @"on": @YES } done:nil];
+-        [[MailClient shared] call:@"thread" with:@{ @"id": @(which) } done:^(id t, NSString *e) {
+-            if (which != wanted)
+-                return;
+-            [thread release];
+-            thread = [t isKindOfClass:[NSArray class]] ? [t retain] : nil;
+-            [self layout];
+-        }];
+-    }];
+-}
+-
+-- (void)show:(long long)which
+-{
+-    if (which == wanted && message != nil)
+-        return;
+-    [notice release];
+-    notice = nil;
+-    [thread release];
+-    thread = nil;
+-    wanted = which;
+-    images = NO;
+-    [self load];
+-}
+-
+-- (void)viewDidChangeEffectiveAppearance
+-{
+-    if (message != nil)
+-        [self load];
+-}
+-
+-- (CGFloat)drawHeader:(BOOL)draw
+-{
+-    CGFloat W = NSWidth([self bounds]), x = 24, y = 18, right = W - 24;
+-    NSString *subject = [str(message, @"subject") length] ? str(message, @"subject") : L(@"No Subject");
+-
+-    y += putLines(subject, NSMakeRect(x, y, right - x, 56), bold(19, ink()), draw) + 12;
+-    if (draw)
+-        drawFace(person(message), str(message, @"address"), NSMakeRect(x, y, 38, 38));
+-    if (draw) {
+-        CGFloat edge = putRight(longDate(num(message, @"date")), right, y + 2, plain(11.5, soft()));
+-        NSString *who = person(message), *address = str(message, @"address");
+-        NSDictionary *a = medium(13.5, ink());
+-        CGFloat w = MIN([who sizeWithAttributes:a].width, edge - x - 62);
+-
+-        put(who, x + 50, y, edge - x - 62, a);
+-        if (![who isEqualToString:address])
+-            put(address, x + 50 + w + 8, y + 2, edge - x - 70 - w, plain(12, soft()));
+-        NSMutableArray *names = [NSMutableArray array];
+-        for (NSString *key in @[ @"to", @"cc" ])
+-            for (NSDictionary *p in list(message, key))
+-                [names addObject:person(p)];
+-        put([NSString stringWithFormat:L(@"To: %@"), [names count] ? [names componentsJoinedByString:@", "] : L(@"nobody named")], x + 50, y + 20, right - x - 50 - ([thread count] > 1 ? 170 : 0), plain(12, soft()));
+-        if ([thread count] > 1) {
+-            NSDictionary *t = medium(11.5, [NSColor controlAccentColor]);
+-            NSString *text = [NSString stringWithFormat:L(@"%d in conversation"), (int)[thread count]];
+-            NSRect r = NSMakeRect(right - ceil([text sizeWithAttributes:t].width) - 16, y + 20, ceil([text sizeWithAttributes:t].width) + 16, 18);
+-
+-            [text drawAtPoint:NSMakePoint(NSMinX(r), y + 20) withAttributes:t];
+-            glyph(@"down", NSMakeRect(right - 12, y + 22, 12, 12), [NSColor controlAccentColor], 1.8);
+-            [self hit:r do:^{ [self showThread:r]; }];
+-        }
+-    }
+-    y += 50;
+-    // attachments
+-    NSArray *files = list(message, @"attachments");
+-    if ([files count] > 0) {
+-        CGFloat fx = x;
+-        NSUInteger i = 0;
+-
+-        for (NSDictionary *f in files) {
+-            NSString *size = PDBytes(num(f, @"size"));
+-            CGFloat w = MIN(230, MAX([str(f, @"name") sizeWithAttributes:medium(12, ink())].width, 60) + 46);
+-            NSRect r;
+-
+-            if (fx + w > right && fx > x) {
+-                fx = x;
+-                y += 48;
+-            }
+-            r = NSMakeRect(fx, y, w, 40);
+-            if (draw) {
+-                PDFillRounded(r, 8, shade([self over:r] ? .1 : .055));
+-                glyph(@"clip", NSMakeRect(NSMinX(r) + 9, y + 12, 16, 16), soft(), 1.3);
+-                put(str(f, @"name"), NSMinX(r) + 34, y + 5, w - 42, medium(12, ink()));
+-                put(size, NSMinX(r) + 34, y + 21, w - 42, plain(11, soft()));
+-                [self hit:r tip:str(f, @"name") do:^{ [self showFile:f at:r]; }];
+-            }
+-            fx += w + 8;
+-            i++;
+-        }
+-        y += 50;
+-    }
+-    // nothing is fetched from the sender's servers before the person says so
+-    if (num(message, @"remote") && !num(message, @"images")) {
+-        NSRect r = NSMakeRect(x, y, right - x, 40);
+-        CGFloat load = [self widthOfButton:L(@"Load Pictures")], always = [self widthOfButton:L(@"Always for This Sender")];
+-        BOOL both = NSWidth(r) > load + always + 240;
+-
+-        if (draw) {
+-            PDFillRounded(r, 9, PDColor(0xfdf3dc, 0x3a3222));
+-            CGFloat bx = NSMaxX(r) - 6 - load;
+-            [self button:L(@"Load Pictures") at:NSMakePoint(bx, y + 6) go:NO do:^{ images = YES; [self load]; }];
+-            if (both)
+-                [self button:L(@"Always for This Sender") at:NSMakePoint(bx -= always + 6, y + 6) go:NO do:^{
+-                    [[MailClient shared] call:@"trust_pictures" with:@{ @"address": str(message, @"address") } done:^(id result, NSString *error) { [self load]; }];
+-                }];
+-            put(L(@"Pictures are held back"), x + 14, y + 13, bx - x - 24, plain(12, ink()));
+-        }
+-        y += 50;
+-    }
+-    return y;
+-}
+-
+-- (void)layout
+-{
+-    NSRect b = [self bounds];
+-    CGFloat y = message != nil ? MIN([self drawHeader:NO], NSHeight(b) * .6) : 0;
+-
+-    [html setFrame:NSMakeRect(0, y + 1, NSWidth(b), MAX(20, NSHeight(b) - y - 1))];
+-    [self setNeedsDisplay:YES];
+-}
+-
+-- (void)setFrameSize:(NSSize)size
+-{
+-    [super setFrameSize:size];
+-    [self layout];
+-}
+-
+-- (void)drawRect:(NSRect)dirty
+-{
+-    NSRect b = [self bounds];
+-
+-    [self begin];
+-    [paper() setFill];
+-    NSRectFill(b);
+-    if (message != nil) {
+-        [self drawHeader:YES];
+-        [line() setFill];
+-        NSRectFillUsingOperation(NSMakeRect(0, NSMinY([html frame]) - 1, NSWidth(b), 1), NSCompositeSourceOver);
+-    } else if (notice != nil) {
+-        NSDictionary *a = plain(15, soft());
+-        CGFloat w = MIN(420, NSWidth(b) - 40), x = [notice sizeWithAttributes:a].width;
+-
+-        if (x < w)
+-            putMiddle(notice, NSMidX(b), floor(NSHeight(b) * .4), a);
+-        else
+-            putLines(notice, NSMakeRect(NSMidX(b) - w / 2, floor(NSHeight(b) * .4), w, 200), a, YES);
+-    }
+-}
+-
+-- (void)popUp:(NSMenu *)menu under:(NSRect)r
+-{
+-    NSEvent *now = [NSApp currentEvent];
+-    NSPoint p = [self convertPoint:NSMakePoint(NSMinX(r), NSMaxY(r) + 4) toView:nil];
+-
+-    [NSMenu popUpContextMenu:menu withEvent:[NSEvent mouseEventWithType:NSLeftMouseDown location:p modifierFlags:0 timestamp:[now timestamp] windowNumber:[[self window] windowNumber]
+-                                                                context:nil eventNumber:0 clickCount:1 pressure:1] forView:self];
+-}
+-
+-- (void)showThread:(NSRect)r
+-{
+-    NSMenu *menu = [[[NSMenu alloc] initWithTitle:@""] autorelease];
+-
+-    for (NSDictionary *m in thread) {
+-        NSMenuItem *i = PDAddItem(menu, PDFitted([NSString stringWithFormat:@"%@  %@", person(m), shortDate(num(m, @"date"))], plain(13, ink()), 340), @selector(pickThread:), @"", 0);
+-
+-        [i setTarget:self];
+-        [i setRepresentedObject:m[@"id"]];
+-        [i setState:num(m, @"id") == wanted ? NSOnState : NSOffState];
+-    }
+-    [self popUp:menu under:r];
+-}
+-
+-- (void)pickThread:(NSMenuItem *)item
+-{
+-    [self show:[[item representedObject] longLongValue]];
+-}
+-
+-- (void)showFile:(NSDictionary *)file at:(NSRect)r
+-{
+-    NSMenu *menu = [[[NSMenu alloc] initWithTitle:@""] autorelease];
+-
+-    [[self item:L(@"Open") in:menu action:@selector(openFile:)] setRepresentedObject:file];
+-    [[self item:L(@"Save to Downloads") in:menu action:@selector(saveFile:)] setRepresentedObject:file];
+-    if ([list(message, @"attachments") count] > 1)
+-        [self item:L(@"Save All to Downloads") in:menu action:@selector(saveAll:)];
+-    [self popUp:menu under:r];
+-}
+-
+-- (NSMenuItem *)item:(NSString *)title in:(NSMenu *)menu action:(SEL)action
+-{
+-    NSMenuItem *i = PDAddItem(menu, title, action, @"", 0);
+-
+-    [i setTarget:self];
+-    return i;
+-}
+-
+-- (void)save:(NSDictionary *)file then:(void (^)(NSString *path))then
+-{
+-    [[MailClient shared] call:@"save_attachment" with:@{ @"id": @(num(message, @"id")), @"index": @(num(file, @"index")) } done:^(id result, NSString *error) {
+-        if (error != nil)
+-            [mail say:error];
+-        else
+-            then(str(result, @"path"));
+-    }];
+-}
+-
+-- (void)openFile:(NSMenuItem *)item
+-{
+-    [self save:[item representedObject] then:^(NSString *path) {
+-        // what would run as a program is only saved. A stranger sent it
+-        NSString *kind = [[path pathExtension] lowercaseString];
+-
+-        if ([@[ @"desktop", @"sh", @"run", @"appimage", @"exe", @"msi", @"bat", @"cmd", @"com", @"scr", @"js", @"vbs", @"jar", @"py", @"pl", @"bin", @"app", @"pkg", @"command" ] containsObject:kind])
+-            [mail say:L(@"This attachment is a program. It was saved to Downloads and not opened.")];
+-        else if (![[NSWorkspace sharedWorkspace] openFile:path])
+-            [mail say:L(@"No application can open it. It is in Downloads.")];
+-    }];
+-}
+-
+-- (void)saveFile:(NSMenuItem *)item
+-{
+-    [self save:[item representedObject] then:^(NSString *path) { [mail say:[NSString stringWithFormat:L(@"%@ is in Downloads."), [path lastPathComponent]]]; }];
+-}
+-
+-- (void)saveAll:(id)sender
+-{
+-    int count = (int)[list(message, @"attachments") count];
+-
+-    for (NSDictionary *f in list(message, @"attachments"))
+-        [self save:f then:^(NSString *path) { [mail say:[NSString stringWithFormat:L(@"%d attachments are in Downloads."), count]]; }];
+-}
+-
+-@end
+-
+-#pragma mark the window
+-
+-@implementation MailView
+-
+-- (id)initWithFrame:(NSRect)frame
+-{
+-    if ((self = [super initWithFrame:frame]) != nil) {
+-        listView = [[ListView alloc] initWithFrame:NSMakeRect(220, BAR_H, 320, 400)];
+-        reader = [[ReaderView alloc] initWithFrame:NSMakeRect(540, BAR_H, 400, 400)];
+-        listView->mail = reader->mail = self;
+-        [self addSubview:listView];
+-        [self addSubview:reader];
+-        search = [mailField(L(@"Search"), self, NO) retain];
+-        [self addSubview:search];
+-        over = [[[BubbleView alloc] initWithFrame:NSMakeRect(0, 0, 560, 44)] autorelease];
+-        [over setHidden:YES];
+-        [self addSubview:over];
+-        limit = 200;
+-        place = [@{ @"title": L(@"Inbox"), @"kind": @"role", @"role": @"inbox" } retain];
+-        [self place];
+-    }
+-    return self;
+-}
+-
+-- (CGFloat)side { return 216; }
+-- (CGFloat)listWidth { return MIN(360, MAX(270, floor(NSWidth([self bounds]) * .29))); }
+-- (NSRect)searchRect
+-{
+-    CGFloat w = MIN(230, NSWidth([self bounds]) - [self side] - [self listWidth] - 330);
+-
+-    return NSMakeRect(NSWidth([self bounds]) - MAX(w, 110) - 14, 12, MAX(w, 110), 28);
+-}
+-
+-- (void)place
+-{
+-    NSRect b = [self bounds], s = [self searchRect];
+-    CGFloat x = [self side] + 1, w = [self listWidth], h = NSHeight(b) - BAR_H - 1;
+-    BOOL ready = [accounts count] > 0;
+-
+-    [listView setFrame:NSMakeRect(x, BAR_H + 1, w, h)];
+-    [reader setFrame:NSMakeRect(x + w + 1, BAR_H + 1, MAX(100, NSWidth(b) - x - w - 1), h)];
+-    [search setFrame:NSMakeRect(NSMinX(s) + 28, NSMinY(s) + 5, NSWidth(s) - 50, 18)];
+-    [listView setHidden:!ready];
+-    [reader setHidden:!ready];
+-    [search setHidden:!ready];
+-    [over setFrame:NSMakeRect(floor(NSMidX(b) - 280), NSHeight(b) - 60, 560, 44)];
+-    [self setNeedsDisplay:YES];
+-}
+-
+-- (void)setFrameSize:(NSSize)size
+-{
+-    [super setFrameSize:size];
+-    [self place];
+-}
+-
+-- (void)viewDidChangeEffectiveAppearance
+-{
+-    [search setTextColor:[[[self window] effectiveAppearance] _isDark] ? PDFixed(0xe8e8ea) : PDFixed(0x1d1d1f)];
+-    [self setNeedsDisplay:YES];
+-}
+-
+-#pragma mark what the service says
+-
+-- (void)set:(id *)where to:(id)value
+-{
+-    [*where autorelease];
+-    *where = [value retain];
+-}
+-
+-- (void)refresh
+-{
+-    MailClient *c = [MailClient shared];
+-
+-    [c call:@"accounts" with:nil done:^(id result, NSString *error) {
+-        if (error != nil)
+-            return;
+-        BOOL had = accounts != nil;
+-        [self set:&accounts to:result];
+-        asked = YES;
+-        [self place];
+-        [AccountWindow accountsChanged];
+-        if (!had && [accounts count] > 0)
+-            [[self window] makeFirstResponder:listView];
+-    }];
+-    [c call:@"mailboxes" with:nil done:^(id result, NSString *error) {
+-        if (error != nil)
+-            return;
+-        long long unread = 0;
+-        [self set:&boxes to:result];
+-        for (NSDictionary *b in boxes)
+-            if ([str(b, @"role") isEqualToString:@"inbox"])
+-                unread += num(b, @"unread");
+-        [[NSApp dockTile] setBadgeLabel:unread > 0 ? [NSString stringWithFormat:@"%lld", unread] : nil];
+-        [self setNeedsDisplay:YES];
+-    }];
+-    [c call:@"drafts" with:nil done:^(id result, NSString *error) {
+-        if (error == nil)
+-            [self set:&drafts to:result];
+-        [self setNeedsDisplay:YES];
+-    }];
+-    [c call:@"outbox" with:nil done:^(id result, NSString *error) {
+-        if (error == nil)
+-            [self set:&outbox to:result];
+-        [self setNeedsDisplay:YES];
+-    }];
+-    [self fetch];
+-}
+-
+-- (void)refreshSoon
+-{
+-    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(refresh) object:nil];
+-    [self performSelector:@selector(refresh) withObject:nil afterDelay:.15];
+-}
+-
+-- (void)event:(NSDictionary *)event
+-{
+-    NSString *what = str(event, @"event");
+-
+-    if ([what isEqualToString:@"connected"]) {
+-        connected = YES;
+-        [self refresh];
+-    } else if ([what isEqualToString:@"lost"]) {
+-        connected = NO;
+-        [self setNeedsDisplay:YES];
+-    } else if ([what isEqualToString:@"sent"]) {
+-        [NSSound argonPlayEffect:@"Mail Sent"];
+-        [self refresh];
+-    } else if ([what isEqualToString:@"show"]) {
+-        [NSApp activateIgnoringOtherApps:YES];
+-        if ([[self window] isMiniaturized])
+-            [[self window] deminiaturize:nil];
+-        [[self window] makeKeyAndOrderFront:nil];
+-        [self perform:list(event, @"args")];
+-    } else
+-        [self refreshSoon];
+-}
+-
+-// --message ID, --mailto URL or --search WORDS
+-- (void)perform:(NSArray *)arguments
+-{
+-    for (NSUInteger i = 0; i + 1 < [arguments count]; i++) {
+-        NSString *what = arguments[i], *value = arguments[i + 1];
+-
+-        if ([what isEqualToString:@"--mailto"])
+-            [ComposeWindow open:mailtoDraft(value) from:self];
+-        else if ([what isEqualToString:@"--search"]) {
+-            [search setStringValue:value];
+-            [self find];
+-        } else if ([what isEqualToString:@"--message"]) {
+-            long long which = [value longLongValue];
+-
+-            wantedMessage = which;
+-            [self go:@{ @"title": L(@"Inbox"), @"kind": @"role", @"role": @"inbox" }];
+-            [reader show:which];
+-        }
+-    }
+-}
+-
+-#pragma mark the list
+-
+-- (void)take:(NSArray *)rows
+-{
+-    NSInteger was = [listView current];
+-    NSMutableArray *left = [NSMutableArray array];
+-
+-    // the one being read stays in "unread only" although it is read now
+-    [self set:&listView->rows to:rows ?: @[]];
+-    if (wantedMessage != 0) {
+-        [listView->chosen setArray:@[ @(wantedMessage) ]];
+-        [self set:&listView->anchor to:@(wantedMessage)];
+-        for (NSUInteger i = 0; i < [rows count]; i++)
+-            if (num(rows[i], @"id") == wantedMessage)
+-                [listView reveal:i];
+-        wantedMessage = 0;
+-        [listView setNeedsDisplay:YES];
+-        [self setNeedsDisplay:YES];
+-        return;
+-    }
+-    for (NSDictionary *m in rows)
+-        if ([listView->chosen containsObject:m[@"id"]])
+-            [left addObject:m[@"id"]];
+-    BOOL gone = [listView->chosen count] > 0 && [left count] == 0 && ![listView->chosen containsObject:@(reader->wanted)];
+-    if ([listView->chosen count] > 0 && [left count] == 0 && [rows count] > 0 && was < 0) {
+-        // what was selected left the list: the message that moved into its place is next
+-        NSInteger next = MIN((NSInteger)[rows count] - 1, serial);
+-        [listView choose:MAX(0, next) extending:NO toggling:NO];
+-    } else {
+-        [listView->chosen setArray:left];
+-        if ([left count] == 0 && (gone || [rows count] == 0 || reader->message == nil))
+-            [self chosen];
+-    }
+-    [listView setScroll:listView->scroll];
+-    [listView setNeedsDisplay:YES];
+-    [self setNeedsDisplay:YES];
+-}
+-
+-- (void)fetch
+-{
+-    static int asking;
+-    int now = ++asking;
+-    NSString *kind = str(place, @"kind");
+-    NSMutableDictionary *p = [NSMutableDictionary dictionaryWithObject:@(limit) forKey:@"limit"];
+-
+-    // the place of the selection, for when it is gone from the new list
+-    if ([listView current] >= 0)
+-        serial = (int)[listView current];
+-    if (searched == nil && ([kind isEqualToString:@"drafts"] || [kind isEqualToString:@"outbox"])) {
+-        [[MailClient shared] call:kind with:nil done:^(id result, NSString *error) {
+-            if (now == asking && error == nil)
+-                [self take:result];
+-        }];
+-        return;
+-    }
+-    if (searched != nil) {
+-        p[@"query"] = searched;
+-        if (place[@"mailbox"] != nil && !everything)
+-            p[@"mailbox"] = place[@"mailbox"];
+-    } else {
+-        for (NSString *k in @[ @"mailbox", @"role", @"flagged" ])
+-            if (place[k] != nil)
+-                p[k] = place[k];
+-        if (unreadOnly)
+-            p[@"unread"] = @YES;
+-    }
+-    [[MailClient shared] call:searched != nil ? @"search" : @"list" with:p done:^(id result, NSString *error) {
+-        if (now == asking && error == nil)
+-            [self take:result];
+-    }];
+-}
+-
+-- (void)more
+-{
+-    if ((int)[listView->rows count] >= limit && limit < 5000) {
+-        limit += 400;
+-        [self fetch];
+-    }
+-}
+-
+-- (void)go:(NSDictionary *)where
+-{
+-    [self set:&place to:where];
+-    [searched release];
+-    searched = nil;
+-    [search setStringValue:@""];
+-    [listView->chosen removeAllObjects];
+-    [self set:&listView->anchor to:nil];
+-    [self set:&listView->rows to:nil];
+-    listView->scroll = 0;
+-    limit = 200;
+-    serial = 0;
+-    [reader showNotice:nil];
+-    [self fetch];
+-    [self setNeedsDisplay:YES];
+-}
+-
+-- (void)chosen
+-{
+-    NSUInteger n = [listView->chosen count];
+-    NSString *kind = str(place, @"kind");
+-
+-    if (n == 1 && searched == nil && [kind isEqualToString:@"outbox"])
+-        [reader showNotice:L(@"This message is waiting to be sent. Double-click it to change it.")];
+-    else if (n == 1 && searched == nil && [kind isEqualToString:@"drafts"])
+-        [reader showNotice:L(@"This is a draft. Double-click it to go on writing.")];
+-    else if (n == 1)
+-        [reader show:[listView->chosen[0] longLongValue]];
+-    else
+-        [reader showNotice:n > 1 ? [NSString stringWithFormat:L(@"%d messages selected"), (int)n] : L(@"No Message Selected")];
+-    [self setNeedsDisplay:YES];
+-}
+-
+-- (void)open:(NSInteger)row
+-{
+-    NSString *kind = str(place, @"kind");
+-
+-    if (row < 0 || row >= (NSInteger)[listView->rows count] || searched != nil)
+-        return;
+-    NSDictionary *m = listView->rows[row];
+-    if ([kind isEqualToString:@"drafts"])
+-        [ComposeWindow open:m[@"draft"] from:self];
+-    else if ([kind isEqualToString:@"outbox"])
+-        [self takeBack:num(m, @"id")];
+-}
+-
+-- (BOOL)local
+-{
+-    return searched == nil && ([str(place, @"kind") isEqualToString:@"drafts"] || [str(place, @"kind") isEqualToString:@"outbox"]);
+-}
+-
+-- (NSArray *)picked
+-{
+-    NSMutableArray *all = [NSMutableArray array];
+-
+-    for (NSDictionary *m in listView->rows)
+-        if ([listView->chosen containsObject:m[@"id"]])
+-            [all addObject:m];
+-    if ([all count] == 0 && reader->message != nil)
+-        [all addObject:reader->message];
+-    return all;
+-}
+-
+-- (NSString *)roleOf:(NSDictionary *)message
+-{
+-    for (NSDictionary *b in boxes)
+-        if (num(b, @"id") == num(message, @"mailbox"))
+-            return str(b, @"role");
+-    return @"";
+-}
+-
+-#pragma mark what can be done with messages
+-
+-- (void)call:(NSString *)method with:(NSDictionary *)params
+-{
+-    [[MailClient shared] call:method with:params done:^(id result, NSString *error) {
+-        if (error != nil)
+-            [self say:error];
+-    }];
+-}
+-
+-- (void)act:(NSString *)what
+-{
+-    NSArray *all = [self picked], *ids = [all valueForKey:@"id"];
+-
+-    if ([all count] == 0)
+-        return;
+-    if ([what isEqualToString:@"trash"] && [self local]) {
+-        for (id i in ids) {
+-            if ([str(place, @"kind") isEqualToString:@"drafts"])
+-                [self call:@"delete_draft" with:@{ @"id": i }];
+-            else
+-                [[MailClient shared] call:@"unsend" with:@{ @"id": i } done:^(id draft, NSString *error) {
+-                    if (draft != nil)
+-                        [self call:@"save_draft" with:@{ @"draft": draft }];
+-                    [self refreshSoon];
+-                }];
+-        }
+-        return;
+-    }
+-    if ([self local])
+-        return;
+-    if ([what isEqualToString:@"seen"] || [what isEqualToString:@"flagged"]) {
+-        BOOL on = NO;
+-
+-        for (NSDictionary *m in all)
+-            on |= num(m, what) == 0;
+-        [self call:@"flag" with:@{ @"ids": ids, @"flag": what, @"on": @(on) }];
+-    } else if ([what isEqualToString:@"reply"] || [what isEqualToString:@"replyall"] || [what isEqualToString:@"forward"]) {
+-        long long which = [ids count] == 1 ? [ids[0] longLongValue] : 0;
+-
+-        // a message picked from its conversation is the one answered
+-        if (reader->message != nil && [ids count] == 1)
+-            which = reader->wanted;
+-        if (which != 0)
+-            [[MailClient shared] call:@"reply" with:@{ @"id": @(which), @"all": @([what isEqualToString:@"replyall"]), @"forward": @([what isEqualToString:@"forward"]) } done:^(id draft, NSString *error) {
+-                if (error != nil)
+-                    [self say:error];
+-                else
+-                    [ComposeWindow open:draft from:self];
+-            }];
+-    } else if ([what isEqualToString:@"trash"] && ([[self roleOf:all[0]] isEqualToString:@"trash"] || [[self roleOf:all[0]] isEqualToString:@"junk"])) {
+-        [PDSheet showInView:self icon:@"AppIcon" title:[ids count] > 1 ? [NSString stringWithFormat:L(@"Delete %d messages for good?"), (int)[ids count]] : L(@"Delete this message for good?")
+-                    message:L(@"They are deleted from the mail server too. This cannot be undone.") field:nil mono:nil buttons:@[ L(@"Cancel"), L(@"Delete") ] styles:@[ @"", @"danger" ]
+-                       done:^(NSInteger index, NSString *field) {
+-            if (index == 1)
+-                [self call:@"delete" with:@{ @"ids": ids }];
+-        }];
+-    } else {
+-        // moving it out of the junk is the same button
+-        NSString *role = [what isEqualToString:@"junk"] && [[self roleOf:all[0]] isEqualToString:@"junk"] ? @"inbox" : what;
+-
+-        [self call:@"move" with:@{ @"ids": ids, @"role": role }];
+-    }
+-}
+-
+-- (void)menuAct:(NSMenuItem *)item { [self act:[item representedObject]]; }
+-- (void)menuMove:(NSMenuItem *)item { [self call:@"move" with:@{ @"ids": [[self picked] valueForKey:@"id"], @"mailbox": [item representedObject] }]; }
+-- (void)menuOpen:(NSMenuItem *)item { [self open:[listView current]]; }
+-
+-- (NSMenu *)moveMenu
+-{
+-    NSMenu *menu = [[[NSMenu alloc] initWithTitle:L(@"Move To")] autorelease];
+-    NSArray *all = [self picked];
+-    long long account = [all count] ? num(all[0], @"account") : 0;
+-
+-    for (NSDictionary *b in boxes)
+-        if (num(b, @"account") == account && num(b, @"id") != num(all[0], @"mailbox") && ![@[ @"all", @"flagged", @"drafts" ] containsObject:str(b, @"role")]) {
+-            NSMenuItem *i = PDAddItem(menu, [self nameOf:b], @selector(menuMove:), @"", 0);
+-
+-            [i setTarget:self];
+-            [i setRepresentedObject:b[@"id"]];
+-        }
+-    return menu;
+-}
+-
+-- (NSMenu *)menuForMessages
+-{
+-    NSMenu *menu = [[[NSMenu alloc] initWithTitle:@""] autorelease];
+-    NSArray *all = [self picked];
+-    BOOL unread = NO, plainFlag = NO;
+-
+-    if ([self local]) {
+-        [PDAddItem(menu, L(@"Edit"), @selector(menuOpen:), @"", 0) setTarget:self];
+-        NSMenuItem *i = PDAddItem(menu, [str(place, @"kind") isEqualToString:@"drafts"] ? L(@"Delete Draft") : L(@"Do Not Send"), @selector(menuAct:), @"", 0);
+-        [i setTarget:self];
+-        [i setRepresentedObject:@"trash"];
+-        return menu;
+-    }
+-    for (NSDictionary *m in all) {
+-        unread |= num(m, @"seen") == 0;
+-        plainFlag |= num(m, @"flagged") == 0;
+-    }
+-    BOOL junk = [all count] && [[self roleOf:all[0]] isEqualToString:@"junk"];
+-    for (NSArray *e in @[ @[ L(@"Reply"), @"reply" ], @[ L(@"Reply All"), @"replyall" ], @[ L(@"Forward"), @"forward" ], @[], @[ unread ? L(@"Mark as Read") : L(@"Mark as Unread"), @"seen" ],
+-                          @[ plainFlag ? L(@"Flag") : L(@"Unflag"), @"flagged" ], @[], @[ L(@"Archive"), @"archive" ], @[ junk ? L(@"Not Junk") : L(@"Move to Junk"), @"junk" ],
+-                          @[ L(@"Move to Trash"), @"trash" ] ]) {
+-        if ([e count] == 0) {
+-            [menu addItem:[NSMenuItem separatorItem]];
+-            continue;
+-        }
+-        if ([all count] > 1 && [@[ @"reply", @"replyall", @"forward" ] containsObject:e[1]])
+-            continue;
+-        NSMenuItem *i = PDAddItem(menu, e[0], @selector(menuAct:), @"", 0);
+-        [i setTarget:self];
+-        [i setRepresentedObject:e[1]];
+-    }
+-    if ([[menu itemArray] count] && [[menu itemAtIndex:0] isSeparatorItem])
+-        [menu removeItemAtIndex:0];
+-    [PDAddItem(menu, L(@"Move To"), NULL, @"", 0) setSubmenu:[self moveMenu]];
+-    return menu;
+-}
+-
+-- (void)menuNeedsUpdate:(NSMenu *)menu
+-{
+-    NSMenu *now = [self moveMenu];
+-
+-    [menu removeAllItems];
+-    for (NSMenuItem *i in [[[now itemArray] copy] autorelease]) {
+-        [[i retain] autorelease];
+-        [now removeItem:i];
+-        [menu addItem:i];
+-    }
+-}
+-
+-#pragma mark the menu bar
+-
+-- (IBAction)newMessage:(id)sender { [ComposeWindow open:@{} from:self]; }
+-- (IBAction)checkMail:(id)sender { [self call:@"check" with:nil]; [self say:L(@"Checking for new mail")]; }
+-- (IBAction)findMail:(id)sender { [[self window] makeFirstResponder:search]; }
+-- (IBAction)toggleUnread:(id)sender { unreadOnly = !unreadOnly; [self go:[[place retain] autorelease]]; }
+-- (IBAction)zoomIn:(id)sender { [reader->html zoomBy:1.15]; }
+-- (IBAction)zoomOut:(id)sender { [reader->html zoomBy:1 / 1.15]; }
+-- (IBAction)zoomNone:(id)sender { [reader->html zoomBy:0]; }
+-- (IBAction)goPlace:(NSMenuItem *)item { NSArray *s = [self smartPlaces]; if ([item tag] < (NSInteger)[s count]) [self go:s[[item tag]]]; }
+-
+-- (BOOL)validateMenuItem:(NSMenuItem *)item
+-{
+-    SEL a = [item action];
+-    BOOL here = [[self window] isKeyWindow];
+-
+-    if (a == @selector(menuAct:)) {
+-        NSString *what = [item representedObject];
+-        NSUInteger n = [[self picked] count];
+-
+-        if ([self local])
+-            return [what isEqualToString:@"trash"] && n > 0;
+-        return here && ([@[ @"reply", @"replyall", @"forward" ] containsObject:what] ? n == 1 : n > 0);
+-    }
+-    if (a == @selector(toggleUnread:))
+-        [item setState:unreadOnly ? NSOnState : NSOffState];
+-    if (a == @selector(newMessage:) || a == @selector(checkMail:) || a == @selector(goPlace:) || a == @selector(findMail:))
+-        return [accounts count] > 0;
+-    return YES;
+-}
+-
+-#pragma mark searching
+-
+-- (void)find
+-{
+-    NSString *words = [[search stringValue] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+-
+-    [listView->chosen removeAllObjects];
+-    [self set:&listView->anchor to:nil];
+-    listView->scroll = 0;
+-    [searched release];
+-    searched = [words length] ? [words copy] : nil;
+-    limit = 200;
+-    [self setNeedsDisplay:YES];
+-    [self fetch];
+-}
+-
+-- (void)controlTextDidChange:(NSNotification *)note
+-{
+-    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(find) object:nil];
+-    [self performSelector:@selector(find) withObject:nil afterDelay:.18];
+-    [self setNeedsDisplay:YES];
+-}
+-
+-- (void)leaveSearch
+-{
+-    [search setStringValue:@""];
+-    [self find];
+-    [[self window] makeFirstResponder:listView];
+-}
+-
+-- (BOOL)control:(NSControl *)control textView:(NSTextView *)view doCommandBySelector:(SEL)s
+-{
+-    if (sel_isEqual(s, @selector(cancelOperation:))) {
+-        [self performSelector:@selector(leaveSearch) withObject:nil afterDelay:0];
+-        return YES;
+-    }
+-    if (sel_isEqual(s, @selector(insertNewline:)) || sel_isEqual(s, @selector(moveDown:)) || sel_isEqual(s, @selector(insertTab:))) {
+-        [[self window] performSelector:@selector(makeFirstResponder:) withObject:listView afterDelay:0];
+-        if ([listView current] < 0)
+-            [listView choose:0 extending:NO toggling:NO];
+-        return YES;
+-    }
+-    return NO;
+-}
+-
+-#pragma mark what was sent, and short news
+-
+-- (void)tick:(NSTimer *)timer
+-{
+-    if (sentId == 0 || [NSDate timeIntervalSinceReferenceDate] >= sentUntil) {
+-        sentId = 0;
+-        [clock invalidate];
+-        [clock release];
+-        clock = nil;
+-    }
+-    [self showBubble];
+-}
+-
+-- (void)showBubble
+-{
+-    [over setHidden:bubble == nil && sentId == 0];
+-    [over setNeedsDisplay:YES];
+-}
+-
+-- (void)sent:(long long)outgoing until:(NSTimeInterval)when
+-{
+-    sentId = outgoing;
+-    sentUntil = when;
+-    [clock invalidate];
+-    [clock release];
+-    clock = [[NSTimer scheduledTimerWithTimeInterval:.25 target:self selector:@selector(tick:) userInfo:nil repeats:YES] retain];
+-    [self showBubble];
+-}
+-
+-- (void)takeBack:(long long)which
+-{
+-    if (which == sentId)
+-        sentId = 0;
+-    [self showBubble];
+-    [[MailClient shared] call:@"unsend" with:@{ @"id": @(which) } done:^(id draft, NSString *error) {
+-        if (error != nil)
+-            [self say:error];
+-        else
+-            [ComposeWindow open:draft from:self];
+-        [self refreshSoon];
+-    }];
+-}
+-
+-- (void)quiet
+-{
+-    [bubble release];
+-    bubble = nil;
+-    [self showBubble];
+-}
+-
+-- (void)say:(NSString *)text
+-{
+-    [bubble autorelease];
+-    bubble = [text copy];
+-    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(quiet) object:nil];
+-    [self performSelector:@selector(quiet) withObject:nil afterDelay:5];
+-    [self showBubble];
+-}
+-
+-#pragma mark drawing
+-
+-- (NSArray *)smartPlaces
+-{
+-    NSMutableArray *all = [NSMutableArray arrayWithObject:@{ @"title": [accounts count] > 1 ? L(@"All Inboxes") : L(@"Inbox"), @"kind": @"role", @"role": @"inbox", @"glyph": @"inbox" }];
+-
+-    [all addObject:@{ @"title": L(@"Flagged"), @"kind": @"flagged", @"flagged": @YES, @"glyph": @"flag" }];
+-    [all addObject:@{ @"title": L(@"Drafts"), @"kind": @"drafts", @"glyph": @"drafts" }];
+-    [all addObject:@{ @"title": L(@"Sent"), @"kind": @"role", @"role": @"sent", @"glyph": @"sent" }];
+-    if ([outbox count] > 0)
+-        [all addObject:@{ @"title": L(@"Outbox"), @"kind": @"outbox", @"glyph": @"outbox" }];
+-    return all;
+-}
+-
+-- (NSString *)nameOf:(NSDictionary *)box
+-{
+-    NSDictionary *names = @{ @"inbox": L(@"Inbox"), @"sent": L(@"Sent"), @"drafts": L(@"Drafts"), @"archive": L(@"Archive"), @"junk": L(@"Junk"), @"trash": L(@"Trash"), @"all": L(@"All Mail"), @"flagged": L(@"Flagged") };
+-
+-    return names[str(box, @"role")] ?: [[str(box, @"name") componentsSeparatedByString:@"/"] lastObject];
+-}
+-
+-- (BOOL)isPlace:(NSDictionary *)p
+-{
+-    return searched == nil && [str(place, @"kind") isEqualToString:str(p, @"kind")] && [str(place, @"role") isEqualToString:str(p, @"role")] && num(place, @"mailbox") == num(p, @"mailbox");
+-}
+-
+-- (void)drawPlace:(NSDictionary *)p at:(CGFloat)y count:(long long)count indent:(CGFloat)indent
+-{
+-    NSRect r = NSMakeRect(10, y, [self side] - 20, SIDE_ROW - 2);
+-    BOOL on = [self isPlace:p];
+-
+-    if (on)
+-        PDFillRounded(r, 7, shade(.11));
+-    else if ([self over:r])
+-        PDFillRounded(r, 7, shade(.045));
+-    glyph(str(p, @"glyph"), NSMakeRect(20 + indent, y + 6, 16, 16), [NSColor controlAccentColor], 1.35);
+-    CGFloat edge = NSMaxX(r) - 10;
+-    if (count > 0)
+-        edge = putRight([NSString stringWithFormat:@"%lld", count], edge, y + 7, medium(11.5, soft())) - 6;
+-    put(str(p, @"title"), 45 + indent, y + 6, edge - 45 - indent, on ? medium(13, ink()) : plain(13, ink()));
+-    [self hit:r do:^{
+-        [self go:p];
+-        [[self window] makeFirstResponder:listView];
+-    }];
+-}
+-
+-// how many folders shown above hold this one, and what is left of its name below the last of them
+-- (NSUInteger)depthOf:(NSDictionary *)box title:(NSString **)title
+-{
+-    NSArray *parts = [str(box, @"name") componentsSeparatedByString:@"/"];
+-    NSUInteger depth = 0, from = 0;
+-
+-    for (NSUInteger i = 1; i < [parts count]; i++) {
+-        NSString *path = [[parts subarrayWithRange:NSMakeRange(0, i)] componentsJoinedByString:@"/"];
+-
+-        for (NSDictionary *m in boxes)
+-            if (num(m, @"account") == num(box, @"account") && [str(m, @"role") length] == 0 && [str(m, @"name") isEqualToString:path]) {
+-                depth++;
+-                from = i;
+-                break;
+-            }
+-    }
+-    *title = [[parts subarrayWithRange:NSMakeRange(from, [parts count] - from)] componentsJoinedByString:@"/"];
+-    return depth;
+-}
+-
+-- (long long)unreadOf:(NSString *)role
+-{
+-    long long n = 0;
+-
+-    for (NSDictionary *b in boxes)
+-        if ([str(b, @"role") isEqualToString:role])
+-            n += num(b, @"unread");
+-    return n;
+-}
+-
+-- (void)drawSide
+-{
+-    NSRect b = [self bounds], side = NSMakeRect(0, 0, [self side], NSHeight(b));
+-    CGFloat top = BAR_H + 4, bottom = NSHeight(b) - 38, y = top - sideScroll;
+-
+-    PDDrawSidebar(side);
+-    [NSGraphicsContext saveGraphicsState];
+-    [NSBezierPath clipRect:NSMakeRect(0, top, NSWidth(side), MAX(0, bottom - top))];
+-    for (NSDictionary *p in [self smartPlaces]) {
+-        NSString *kind = str(p, @"kind");
+-
+-        [self drawPlace:p at:y count:[kind isEqualToString:@"drafts"] ? [drafts count] : [kind isEqualToString:@"outbox"] ? [outbox count] : [str(p, @"role") isEqualToString:@"inbox"] ? [self unreadOf:@"inbox"] : 0 indent:0];
+-        y += SIDE_ROW;
+-    }
+-    for (NSDictionary *a in accounts) {
+-        BOOL password = [str(a, @"state") isEqualToString:@"password"];
+-
+-        y += 14;
+-        put(str(a, @"address"), 20, y, [self side] - (password ? 50 : 36), medium(11, soft()));
+-        if (password) {
+-            NSRect r = NSMakeRect(10, y - 4, [self side] - 20, 22);
+-
+-            putMiddle(@"!", [self side] - 23, y - 1, bold(13, PDFixed(0xd9443a)));
+-            [self hit:r tip:L(@"The password is not accepted any more. Click to enter it again.") do:^{ [AccountWindow fixPassword:a]; }];
+-        }
+-        y += 20;
+-        for (NSDictionary *m in boxes) {
+-            NSString *role = str(m, @"role"), *title = nil;
+-            NSUInteger depth = [role length] ? 0 : MIN(3, [self depthOf:m title:&title]);
+-
+-            if (num(m, @"account") != num(a, @"id") || [role isEqualToString:@"flagged"])
+-                continue;
+-            if (y > top - SIDE_ROW && y < bottom)
+-                [self drawPlace:@{ @"title": title ?: [self nameOf:m], @"kind": @"mailbox", @"mailbox": m[@"id"], @"role": role, @"glyph": [@[ @"", @"all" ] containsObject:role] ? @"folder" : role } at:y
+-                          count:[@[ @"sent", @"drafts", @"trash", @"all" ] containsObject:role] ? 0 : num(m, @"unread") indent:depth * 12];
+-            y += SIDE_ROW;
+-        }
+-    }
+-    [NSGraphicsContext restoreGraphicsState];
+-    sideHeight = y + sideScroll - top + 8;
+-    drawKnob(NSMakeRect(0, top, NSWidth(side) - 1, bottom - top), sideScroll, sideHeight);
+-
+-    // how things stand, and the accounts
+-    NSString *state = !connected ? L(@"Starting the mail service") : @"";
+-    for (NSDictionary *a in accounts) {
+-        NSString *s = str(a, @"state");
+-
+-        if ([s isEqualToString:@"offline"])
+-            state = L(@"No connection");
+-        else if ([s isEqualToString:@"password"])
+-            state = L(@"A password is needed");
+-        else if ([state length] == 0 && [s isEqualToString:@"connecting"])
+-            state = L(@"Connecting");
+-        else if ([state length] == 0 && [s isEqualToString:@"checking"])
+-            state = L(@"Loading messages");
+-    }
+-    [shade(.08) setFill];
+-    NSRectFillUsingOperation(NSMakeRect(0, bottom, NSWidth(side), 1), NSCompositeSourceOver);
+-    put([state length] ? state : L(@"Up to date"), 20, bottom + 12, [self side] - 60, plain(11, soft()));
+-    NSRect r = NSMakeRect([self side] - 36, bottom + 6, 26, 26);
+-    if ([self over:r])
+-        PDFillRounded(r, 6, shade(.08));
+-    glyph(@"person", NSInsetRect(r, 5, 5), soft(), 1.4);
+-    [self hit:r tip:L(@"Accounts") do:^{ [AccountWindow openAccounts]; }];
+-}
+-
+-- (CGFloat)tool:(NSString *)name tip:(NSString *)tip at:(CGFloat)x enabled:(BOOL)enabled colour:(NSColor *)colour do:(Act)act
+-{
+-    NSRect r = NSMakeRect(x, 11, 34, 30);
+-
+-    if (enabled && [self over:r])
+-        PDFillRounded(r, 7, shade(.075));
+-    glyph(name, NSInsetRect(r, 8.5, 6.5), enabled ? colour ?: PDColor(0x4a4a4c, 0xd0d0d3) : PDColor(0xc6c6c8, 0x55555a), 1.35);
+-    if (enabled)
+-        [self hit:r tip:tip do:act];
+-    return x + 36;
+-}
+-
+-- (void)drawBar
+-{
+-    CGFloat x = [self side] + 1, w = [self listWidth], W = NSWidth([self bounds]);
+-    NSArray *all = [self picked];
+-    NSUInteger n = [all count];
+-    BOOL can = n > 0 && ![self local], one = n == 1 && can, flagged = n > 0;
+-    NSString *title = searched != nil ? L(@"Search") : str(place, @"title"), *below;
+-    long long unread = place[@"mailbox"] == nil ? [self unreadOf:str(place, @"role")] : 0;
+-
+-    [paper() setFill];
+-    NSRectFill(NSMakeRect(x, 0, W - x, BAR_H));
+-    [line() setFill];
+-    NSRectFillUsingOperation(NSMakeRect(x, BAR_H, W - x, 1), NSCompositeSourceOver);
+-    NSRectFill(NSMakeRect(x + w, 0, 1, NSHeight([self bounds])));
+-    for (NSDictionary *b in boxes)
+-        if (place[@"mailbox"] != nil && num(b, @"id") == num(place, @"mailbox"))
+-            unread = num(b, @"unread");
+-    if (searched != nil)
+-        below = [NSString stringWithFormat:[listView->rows count] == 1 ? L(@"%d message found") : L(@"%d messages found"), (int)[listView->rows count]];
+-    else if (unread > 0 && ![str(place, @"role") isEqualToString:@"sent"])
+-        below = [NSString stringWithFormat:L(@"%lld unread"), unread];
+-    else
+-        below = unreadOnly ? L(@"Unread only") : @"";
+-    put(title, x + 18, [below length] ? 8 : 17, w - 110, bold(15, ink()));
+-    put(below, x + 18, 28, w - 110, plain(11, soft()));
+-    [self tool:@"mail" tip:unreadOnly ? L(@"Show all messages") : L(@"Show only unread messages") at:x + w - 80 enabled:YES colour:unreadOnly ? [NSColor controlAccentColor] : nil do:^{ [self toggleUnread:nil]; }];
+-    [self tool:@"compose" tip:L(@"New message") at:x + w - 44 enabled:YES colour:nil do:^{ [self newMessage:nil]; }];
+-
+-    for (NSDictionary *m in all)
+-        flagged &= num(m, @"flagged") != 0;
+-    CGFloat t = x + w + 12, edge = NSMinX([self searchRect]) - 8;
+-    BOOL junk = n > 0 && [[self roleOf:all[0]] isEqualToString:@"junk"];
+-    for (NSArray *e in @[ @[ @"reply", L(@"Reply"), @"reply", @(one) ], @[ @"replyall", L(@"Reply to everyone"), @"replyall", @(one) ], @[ @"forward", L(@"Forward"), @"forward", @(one) ], @[],
+-                          @[ @"archive", L(@"Archive"), @"archive", @(can) ], @[ @"trash", L(@"Delete"), @"trash", @(n > 0) ], @[ junk ? @"inbox" : @"junk", junk ? L(@"Not junk") : L(@"Move to Junk"), @"junk", @(can) ], @[],
+-                          @[ @"flag", flagged ? L(@"Remove the flag") : L(@"Flag"), @"flagged", @(can) ] ]) {
+-        if ([e count] == 0) {
+-            t += 8;
+-            continue;
+-        }
+-        if (t + 34 > edge)
+-            break;
+-        NSString *what = e[2];
+-        t = [self tool:e[0] tip:e[1] at:t enabled:[e[3] boolValue] colour:flagged && [what isEqualToString:@"flagged"] ? PDFixed(0xf08a24) : nil do:^{ [self act:what]; }];
+-    }
+-    NSRect s = [self searchRect];
+-    PDFillRounded(s, 8, shade(.07));
+-    glyph(@"search", NSMakeRect(NSMinX(s) + 9, NSMinY(s) + 7, 14, 14), soft(), 1.6);
+-    if ([[search stringValue] length] > 0) {
+-        NSRect r = NSMakeRect(NSMaxX(s) - 22, NSMinY(s) + 6, 16, 16);
+-
+-        glyph(@"close", r, soft(), 1.6);
+-        [self hit:NSInsetRect(r, -4, -4) do:^{ [self leaveSearch]; }];
+-    }
+-}
+-
+-- (void)drawWelcome
+-{
+-    NSRect b = [self bounds];
+-    CGFloat y = floor(NSMidY(b) - 130), x = NSMidX(b);
+-    NSString *go = L(@"Add an Account");
+-
+-    [paper() setFill];
+-    NSRectFill(b);
+-    if (!asked) {
+-        putMiddle(L(@"Starting the mail service"), x, NSMidY(b), plain(14, soft()));
+-        return;
+-    }
+-    [PDResourceImage(@"AppIcon") drawInRect:NSMakeRect(x - 52, y, 104, 104) fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:1 respectFlipped:YES hints:nil];
+-    putMiddle(L(@"Welcome to Mail"), x, y + 118, bold(24, ink()));
+-    putMiddle(L(@"Gmail, iCloud and every other provider with IMAP."), x, y + 156, plain(14, soft()));
+-    [self button:go at:NSMakePoint(floor(x - [self widthOfButton:go] / 2), y + 198) go:YES do:^{ [AccountWindow addAccount]; }];
+-}
+-
+-- (void)drawRect:(NSRect)dirty
+-{
+-    [self begin];
+-    if ([accounts count] == 0) {
+-        [self drawWelcome];
+-        return;
+-    }
+-    [self drawSide];
+-    [self drawBar];
+-}
+-
+-- (void)scrollWheel:(NSEvent *)event
+-{
+-    CGFloat view = NSHeight([self bounds]) - BAR_H - 42;
+-
+-    if ([self convertPoint:[event locationInWindow] fromView:nil].x >= [self side])
+-        return;
+-    sideScroll = MAX(0, MIN(sideHeight - view, sideScroll - ([event hasPreciseScrollingDeltas] ? [event scrollingDeltaY] : [event deltaY] * 24)));
+-    [self setNeedsDisplay:YES];
+-}
+-
+-- (void)mouseDown:(NSEvent *)event
+-{
+-    NSPoint p = [self convertPoint:[event locationInWindow] fromView:nil];
+-
+-    if ([self clickAt:p])
+-        return;
+-    if ([accounts count] > 0 && NSPointInRect(p, [self searchRect]))
+-        [self findMail:nil];
+-    else if (p.y < BAR_H && [event clickCount] == 2)
+-        [[self window] performZoom:nil];
+-    else if (p.y < BAR_H)
+-        [[self window] performWindowDragWithEvent:event];
+-}
+-
+-@end
+-
+-#pragma mark the bubble above everything: a message on its way, or a short answer
+-
+-@implementation BubbleView
+-- (void)drawRect:(NSRect)dirty
+-{
+-    MailView *mail = (MailView *)[self superview];
+-    NSRect b = [self bounds];
+-    NSColor *white = PDFixed(0xffffff);
+-    int left = MAX(0, (int)ceil(mail->sentUntil - [NSDate timeIntervalSinceReferenceDate]));
+-    NSString *text = mail->bubble != nil ? mail->bubble : left > 0 ? [NSString stringWithFormat:L(@"Sending in %d seconds"), left] : L(@"Sending");
+-
+-    [self begin];
+-    CGFloat undo = mail->bubble == nil && left > 0 ? 70 : 0, w = MIN(NSWidth(b) - 8, [text sizeWithAttributes:medium(13, white)].width + 40 + undo);
+-    NSRect r = NSMakeRect(floor(NSMidX(b) - w / 2), 4, w, 36);
+-    PDFillRounded(r, 18, [NSColor colorWithCalibratedWhite:.14 alpha:.94]);
+-    put(text, NSMinX(r) + 20, 14, w - 38 - undo, medium(13, white));
+-    if (undo > 0) {
+-        NSRect u = NSMakeRect(NSMaxX(r) - 72, 9, 62, 26);
+-
+-        PDFillRounded(u, 13, [NSColor colorWithCalibratedWhite:1 alpha:.2]);
+-        putMiddle(L(@"Cancel"), NSMidX(u), 14, medium(13, white));
+-        [self hit:u do:^{ [mail takeBack:mail->sentId]; }];
+-    }
+-}
+-@end
+diff --git a/linux/mail/app/en.lproj/Localizable.strings b/linux/mail/app/en.lproj/Localizable.strings
+index cbc91090..59f09db6 100644
+--- a/linux/mail/app/en.lproj/Localizable.strings
++++ b/linux/mail/app/en.lproj/Localizable.strings
+@@ -40,7 +40,6 @@
+ "Change Password" = "Change Password";
+ "Remove Account" = "Remove Account";
+ "The mail service stopped. It is started again." = "The mail service stopped. It is started again.";
+-"That could not be passed to the mail service." = "That could not be passed to the mail service.";
+ "Unknown sender" = "Unknown sender";
+ "Yesterday" = "Yesterday";
+ "at" = "at";
+@@ -159,3 +158,64 @@
+ "Flag or Unflag" = "Flag or Unflag";
+ "Junk or Not Junk" = "Junk or Not Junk";
+ "Window" = "Window";
++"The sender" = "The sender";
++"The subject" = "The subject";
++"Any part of it" = "Any part of it";
++"Rules" = "Rules";
++"From %@" = "From %@";
++"Subject has “%@”" = "Subject has “%@”";
++"Has “%@”" = "Has “%@”";
++"Move to %@" = "Move to %@";
++"Choose the mailbox it goes to." = "Choose the mailbox it goes to.";
++"No Rules" = "No Rules";
++"A rule deletes, archives or moves mail as soon as it arrives. What it deletes goes to Trash." = "A rule deletes, archives or moves mail as soon as it arrives. What it deletes goes to Trash.";
++"Its mailbox is gone" = "Its mailbox is gone";
++"Add a Rule" = "Add a Rule";
++"An address, a name, or everybody at a place such as @example.com" = "An address, a name, or everybody at a place such as @example.com";
++"Words in the subject. Capital letters make no difference" = "Words in the subject. Capital letters make no difference";
++"Words in the subject or in the message. Capital letters make no difference" = "Words in the subject or in the message. Capital letters make no difference";
++"Also the one message in the inbox now" = "Also the one message in the inbox now";
++"Also the %d messages in the inbox now" = "Also the %d messages in the inbox now";
++"Nothing in the inbox fits now" = "Nothing in the inbox fits now";
++"Remove Rule" = "Remove Rule";
++"New Rule" = "New Rule";
++"Change the Rule" = "Change the Rule";
++"Empty Junk…" = "Empty Junk…";
++"Empty Trash…" = "Empty Trash…";
++"Delete Old Junk" = "Delete Old Junk";
++"Moved to %@" = "Moved to %@";
++"One message is deleted for good, from the mail server too. This cannot be undone." = "One message is deleted for good, from the mail server too. This cannot be undone.";
++"Empty Junk?" = "Empty Junk?";
++"Empty Trash?" = "Empty Trash?";
++"Empty Junk" = "Empty Junk";
++"Empty Trash" = "Empty Trash";
++"After 7 Days" = "After 7 Days";
++"After 30 Days" = "After 30 Days";
++"Delete junk after %d days?" = "Delete junk after %d days?";
++"From now on, everything that has been in Junk for more than %d days is deleted for good, from the mail server too." = "From now on, everything that has been in Junk for more than %d days is deleted for good, from the mail server too.";
++"Always delete mail from this sender?" = "Always delete mail from this sender?";
++"New mail from %@ goes to Trash as soon as it arrives, without a notification." = "New mail from %@ goes to Trash as soon as it arrives, without a notification.";
++"The rule is made. It is under Rules in the Mail menu." = "The rule is made. It is under Rules in the Mail menu.";
++"Always Delete" = "Always Delete";
++"One message in the inbox is from there now." = "One message in the inbox is from there now.";
++"Only New Mail" = "Only New Mail";
++"Delete These Too" = "Delete These Too";
++"Always Delete From This Sender…" = "Always Delete From This Sender…";
++"New Rule From This Message…" = "New Rule From This Message…";
++"Rules…" = "Rules…";
++"Mailbox" = "Mailbox";
++"About %@" = "About %@";
++"Hide %@" = "Hide %@";
++"Quit %@" = "Quit %@";
++"Minimize" = "Minimize";
++"Zoom" = "Zoom";
++"%d messages are deleted for good, from the mail server too. This cannot be undone." = "%d messages are deleted for good, from the mail server too. This cannot be undone.";
++"%d messages in the inbox are from there now." = "%d messages in the inbox are from there now.";
++"%d messages moved to %@" = "%d messages moved to %@";
++"1 message so far" = "1 message so far";
++"%d messages so far" = "%d messages so far";
++"Never" = "Never";
++"If" = "If";
++"Has" = "Has";
++"Then" = "Then";
++"Delete It Too" = "Delete It Too";
+diff --git a/linux/mail/app/main.m b/linux/mail/app/main.m
+deleted file mode 100644
+index b0312820..00000000
+--- a/linux/mail/app/main.m
++++ /dev/null
+@@ -1,139 +0,0 @@
+-// main.m - Mail
+-// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+-#import "MailView.h"
+-#include <signal.h>
+-
+-MailView *mainMail;
+-
+-NSArray *knownAccounts(void) { return mainMail->accounts; }
+-void showMainWindow(void) { [[mainMail window] makeKeyAndOrderFront:nil]; }
+-BOOL forCalendars(void) { return NO; }
+-
+-@interface MailController : NSObject <NSApplicationDelegate, NSWindowDelegate> {
+-    NSWindow *_window;
+-}
+-@end
+-
+-@implementation MailController
+-
+-- (void)buildMenu
+-{
+-    NSMenu *windows, *bar = PDStandardMenus(L(@"Mail"), &windows), *app = [[bar itemAtIndex:0] submenu];
+-    NSUInteger shift = NSCommandKeyMask | NSShiftKeyMask;
+-
+-    NSMenuItem *accounts = [[[NSMenuItem alloc] initWithTitle:L(@"Accounts…") action:@selector(showAccounts:) keyEquivalent:@","] autorelease];
+-    [accounts setTarget:self];
+-    [app insertItem:accounts atIndex:2];
+-    [app insertItem:[NSMenuItem separatorItem] atIndex:3];
+-
+-    NSMenu *file = PDAddMenu(bar, L(@"File"));
+-    [PDAddItem(file, L(@"New Message"), @selector(newMessage:), @"n", 0) setTarget:mainMail];
+-    [PDAddItem(file, L(@"Check for New Mail"), @selector(checkMail:), @"n", shift) setTarget:mainMail];
+-    [file addItem:[NSMenuItem separatorItem]];
+-    PDAddItem(file, L(@"Attach Files…"), @selector(chooseFiles:), @"a", shift);
+-    PDAddItem(file, L(@"Send"), @selector(send:), @"d", shift);
+-    [file addItem:[NSMenuItem separatorItem]];
+-    PDAddItem(file, L(@"Close"), @selector(performClose:), @"w", 0);
+-
+-    NSMenu *edit = PDAddMenu(bar, L(@"Edit"));
+-    PDAddItem(edit, L(@"Undo"), @selector(undo:), @"z", 0);
+-    PDAddItem(edit, L(@"Redo"), @selector(redo:), @"z", shift);
+-    [edit addItem:[NSMenuItem separatorItem]];
+-    PDAddItem(edit, L(@"Cut"), @selector(cut:), @"x", 0);
+-    PDAddItem(edit, L(@"Copy"), @selector(copy:), @"c", 0);
+-    PDAddItem(edit, L(@"Paste"), @selector(paste:), @"v", 0);
+-    PDAddItem(edit, L(@"Select All"), @selector(selectAll:), @"a", 0);
+-    [edit addItem:[NSMenuItem separatorItem]];
+-    [PDAddItem(edit, L(@"Search Mail"), @selector(findMail:), @"f", 0) setTarget:mainMail];
+-
+-    NSMenu *look = PDAddMenu(bar, L(@"View"));
+-    [PDAddItem(look, L(@"Unread Only"), @selector(toggleUnread:), @"u", 0) setTarget:mainMail];
+-    [look addItem:[NSMenuItem separatorItem]];
+-    [PDAddItem(look, L(@"Zoom In"), @selector(zoomIn:), @"+", 0) setTarget:mainMail];
+-    [PDAddItem(look, L(@"Zoom Out"), @selector(zoomOut:), @"-", 0) setTarget:mainMail];
+-    [PDAddItem(look, L(@"Actual Size"), @selector(zoomNone:), @"0", 0) setTarget:mainMail];
+-    [look addItem:[NSMenuItem separatorItem]];
+-    NSArray *places = @[ L(@"Go to Inbox"), L(@"Go to Flagged"), L(@"Go to Drafts"), L(@"Go to Sent") ];
+-    for (NSUInteger i = 0; i < [places count]; i++) {
+-        NSMenuItem *m = PDAddItem(look, places[i], @selector(goPlace:), [NSString stringWithFormat:@"%d", (int)i + 1], 0);
+-
+-        [m setTag:i];
+-        [m setTarget:mainMail];
+-    }
+-
+-    NSMenu *message = PDAddMenu(bar, L(@"Message"));
+-    for (NSArray *e in @[ @[ L(@"Reply"), @"reply", @"r", @0 ], @[ L(@"Reply All"), @"replyall", @"r", @1 ], @[ L(@"Forward"), @"forward", @"f", @1 ], @[], @[ L(@"Mark as Read or Unread"), @"seen", @"u", @1 ],
+-                          @[ L(@"Flag or Unflag"), @"flagged", @"l", @1 ], @[], @[ L(@"Archive"), @"archive", @"e", @0 ], @[ L(@"Junk or Not Junk"), @"junk", @"j", @1 ], @[ L(@"Delete"), @"trash", @"\x7f", @0 ] ]) {
+-        if ([e count] == 0) {
+-            [message addItem:[NSMenuItem separatorItem]];
+-            continue;
+-        }
+-        NSMenuItem *m = PDAddItem(message, e[0], @selector(menuAct:), e[2], [e[3] boolValue] ? shift : 0);
+-        [m setRepresentedObject:e[1]];
+-        [m setTarget:mainMail];
+-    }
+-    [PDAddItem(bar, L(@"Window"), NULL, @"", 0) setSubmenu:windows];
+-    [NSApp setMainMenu:bar];
+-}
+-
+-- (void)showAccounts:(id)sender { [AccountWindow openAccounts]; }
+-
+-- (void)applicationDidFinishLaunching:(NSNotification *)note
+-{
+-    NSArray *arguments = [[NSProcessInfo processInfo] arguments];
+-
+-    _window = [PDMakeWindow(NSMakeSize(1180, 740), NSMakeSize(860, 460), 0, self) retain];
+-    if ([_window respondsToSelector:@selector(_pdSetTitlebarBandHeight:)])
+-        [_window _pdSetTitlebarBandHeight:BAR_H];
+-    [_window setTitle:L(@"Mail")];
+-    [_window setAcceptsMouseMovedEvents:YES];
+-    mainMail = [[MailView alloc] initWithFrame:[[_window contentView] bounds]];
+-    [self buildMenu];
+-    [_window setContentView:mainMail];
+-    [mainMail viewDidChangeEffectiveAppearance];
+-    [_window makeKeyAndOrderFront:nil];
+-    __block BOOL first = YES;
+-    [[MailClient shared] start:^(NSDictionary *event) {
+-        [mainMail event:event];
+-        // what it was opened for, once the accounts are known
+-        if (first && [str(event, @"event") isEqualToString:@"connected"]) {
+-            first = NO;
+-            [[MailClient shared] call:@"mailboxes" with:nil done:^(id result, NSString *error) {
+-                if ([arguments count] > 1)
+-                    [mainMail perform:[arguments subarrayWithRange:NSMakeRange(1, [arguments count] - 1)]];
+-            }];
+-        }
+-    }];
+-}
+-
+-- (void)windowDidBecomeKey:(NSNotification *)note { [mainMail setNeedsDisplay:YES]; [mainMail->listView setNeedsDisplay:YES]; }
+-- (void)windowDidResignKey:(NSNotification *)note { [mainMail setNeedsDisplay:YES]; [mainMail->listView setNeedsDisplay:YES]; }
+-
+-- (void)windowWillClose:(NSNotification *)note
+-{
+-    // a message being written stays open, everything else ends with the window
+-    if (![ComposeWindow anyOpen])
+-        [NSApp terminate:nil];
+-}
+-
+-- (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)app { return YES; }
+-
+-- (BOOL)applicationShouldHandleReopen:(NSApplication *)app hasVisibleWindows:(BOOL)any
+-{
+-    [_window makeKeyAndOrderFront:nil];
+-    return YES;
+-}
+-
+-@end
+-
+-int main(int argc, const char *argv[])
+-{
+-    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+-
+-    // the viewer or the service may end while something is written to it
+-    signal(SIGPIPE, SIG_IGN);
+-    [[NSApplication sharedApplication] setDelegate:[[MailController alloc] init]];
+-    [NSApp run];
+-    [pool release];
+-    return 0;
+-}
