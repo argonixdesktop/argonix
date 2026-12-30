@@ -47,6 +47,10 @@ for s in "$u"/Settings/Resources/symbolic/*.svg; do
 done
 r -w 256 -h 256 "$u/Settings/Resources/colour/settings.svg" -o "$d/AppIcon.png"
 r -w 256 -h 256 "$u/Screenshot/Resources/screenshot.svg" -o "$(res "$out/Applications/Utilities/Screenshot")/AppIcon.png"
+for a in TextEditor ImageViewer Disks Logs; do
+    d=$tmp/app-$a; mkdir "$d"; r -w 256 -h 256 "$u/$a/Resources/${a,,}.svg" -o "$d/AppIcon.png"
+    for s in "$u/$a"/Resources/*.svg; do b=$(basename "$s" .svg); r -w 128 -h 128 "$s" -o "$d/$b.png"; r -w 32 -h 32 "$s" -o "$d/$b-small.png"; done
+done
 r -w 256 -h 256 "$u/Terminal/Resources/terminal.svg" -o "$(res "$out/Applications/Utilities/Terminal")/AppIcon.png"
 # made aside, the jobs take no spaces
 d=$tmp/monitor; mkdir "$d"; m=$src/linux/monitor
@@ -89,7 +93,8 @@ xargs -0 -P 8 -I{} sh -c 'rsvg-convert $1' _ {} < "$jobs"
 for a in loginwindow Dock; do cp "$plymouth/logo.png" "$(res "$out/System/Library/CoreServices/$a")/boot-logo.png"; done
 cp "$tmp"/monitor/*.png "$(res "$out/Applications/Utilities/System Monitor")/"
 cp "$tmp"/installer/*.png "$(res "$out/Applications/Install Argonix")/"
-mkdir -p "$(res "$out/Applications/Utilities/System Information")"; cp "$tmp"/sysinfo/*.png "$(res "$out/Applications/Utilities/System Information")/"
+mkdir -p "$(res "$out/Applications/Utilities/System Information")"; for n in "Text Editor" "Image Viewer" Utilities/Disks Utilities/Logs; do a=${n##*/}; cp "$tmp/app-${a// /}"/*.png "$(res "$out/Applications/$n")/"; done
+cp "$tmp"/sysinfo/*.png "$(res "$out/Applications/Utilities/System Information")/"
 
 mkdir -p "$out/System/Library/Desktop Pictures/.thumbnails" "$out/System/Library/Fonts" "$out/Library/Preferences" "$out/etc/fonts"
 pictures=$top/build/pictures
@@ -146,7 +151,7 @@ sed "s|@argonRoot@|\$(cd \"\$(dirname \"\$(readlink -f \"\$0\")\")/..\" \&\& pwd
 sed "s|@argonRoot@|\"\$(cd \"\$(dirname \"\$(readlink -f \"\$0\")\")/..\" \&\& pwd)\"|" "$src/linux/login/argon-login" > "$out/bin/argon-login"; chmod 755 "$out/bin/argon-login"
 install -m755 "$src/linux/login/argon-display-wait" "$out/bin/"
 rm -f "$out"/bin/argonix-*.py   # some of an earlier build are Rust programs now
-install -m755 "$top"/build/rust/release/argonix-{archive,assistant,bridge,disk,mail-notify,maild,mailview,share,update} "$out/bin/"
+install -m755 "$top"/build/rust/release/argonix-{archive,assistant,bridge,disk,disks,mail-notify,maild,mailview,share,update} "$out/bin/"
 # the same libraries for newer processors, configure.py. All or none: one that is missing would come from the other set
 fast=$out/lib/glibc-hwcaps/x86-64-v3; rm -rf "$out/lib/glibc-hwcaps"; mkdir -p "$fast"
 for f in "$out"/lib/lib*.so*; do f=$(basename "$f"); [ $f = libobjc.so ] || install -m755 "$top/build/v3/stage/lib/$f" "$fast/"; done

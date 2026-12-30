@@ -93,7 +93,17 @@ enum { LevelInfo, LevelWarn, LevelError };
 - (IBAction)clear:(id)sender;
 - (IBAction)toggleProblems:(id)sender;
 - (IBAction)find:(id)sender;
+- (void)count:(LogLine *)l by:(int)n;
+- (void)trim;
+- (BOOL)matches:(LogLine *)l;
 @end
+
+#ifdef __linux__
+static BOOL journalWhole(void);
+@interface LogsView (Journal)
+- (void)readJournal;
+@end
+#endif
 
 static NSString *nowStamp(void)
 {
@@ -202,6 +212,10 @@ static int levelOf(NSString *msg)
 
     [self addSource:@"all" title:NSLocalizedString(@"All Messages", @"") path:nil group:nil];
     [self addSource:@"kernel" title:NSLocalizedString(@"Kernel", @"") path:nil group:nil];
+#ifdef __linux__
+    [self addSource:@"system" title:NSLocalizedString(@"System", @"") path:nil group:nil];
+    [self addSource:@"apps" title:NSLocalizedString(@"My Programs", @"") path:nil group:nil];
+#endif
     [self addSource:@"problems" title:NSLocalizedString(@"Errors and Faults", @"") path:nil group:nil];
     for (NSString *n in [[fm contentsOfDirectoryAtPath:@"/var/log" error:NULL] sortedArrayUsingSelector:@selector(compare:)]) {
         BOOL dir = NO;
@@ -293,6 +307,7 @@ static int levelOf(NSString *msg)
         [_shown removeObjectsInRange:NSMakeRange(0, gone)];
 }
 
+#ifndef __linux__
 // the kernel buffer has no positions, so only lines after the last one seen are new
 - (void)readKernel
 {
@@ -318,6 +333,8 @@ static int levelOf(NSString *msg)
     _kernelSeen = [[all substringFromIndex:MAX(0, (NSInteger)[all length] - 160)] retain];
     [self append:fresh source:@"kernel" proc:@"kernel[0]"];
 }
+
+#endif
 
 - (void)readFile:(LogSource *)s
 {
@@ -354,6 +371,7 @@ static int levelOf(NSString *msg)
     [self append:text source:s->key proc:proc];
 }
 
+#ifndef __linux__
 - (void)readCrashes
 {
     static NSMutableSet *seen;
@@ -369,18 +387,26 @@ static int levelOf(NSString *msg)
     }
 }
 
+#endif
+
 - (void)poll:(NSTimer *)timer
 {
     LogLine *newest = [_lines lastObject], *newestShown = [_shown lastObject];
 
     if (_paused && timer != nil)
         return;
+#ifdef __linux__
+    [self readJournal];
+#else
     [self readKernel];
+#endif
     for (LogSource *s in _sources) {
         if (s->path != nil)
             [self readFile:s];
     }
+#ifndef __linux__
     [self readCrashes];
+#endif
     if (timer == nil) {
         [self filterLines];
         return;
@@ -560,6 +586,10 @@ static int levelOf(NSString *msg)
 
 - (NSString *)sourceDescription
 {
+#ifdef __linux__
+    if (![_selected hasPrefix:@"/"])
+        return journalWhole() ? NSLocalizedString(@"since the computer started", @"") : NSLocalizedString(@"only an administrator sees those of the system", @"");
+#endif
     if ([_selected isEqualToString:@"all"])
         return NSLocalizedString(@"kernel buffer and /var/log", @"");
     if ([_selected isEqualToString:@"kernel"])
@@ -683,6 +713,10 @@ static int levelOf(NSString *msg)
 }
 
 @end
+
+#ifdef __linux__
+#include "LogsLinux.inc"
+#endif
 
 @interface LogsController : NSObject {
     NSWindow *_window;

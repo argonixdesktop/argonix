@@ -193,3 +193,176 @@
 /* No comment provided by engineer. */
 "“%@” couldn’t be unmounted." = "“%@” couldn’t be unmounted.";
 
+/* No comment provided by engineer. */
+"btrfs, for Argonix and Linux" = "btrfs, for Argonix and Linux";
+
+/* No comment provided by engineer. */
+"exFAT, for every computer" = "exFAT, for every computer";
+
+/* No comment provided by engineer. */
+"FAT32, for every computer and older devices" = "FAT32, for every computer and older devices";
+
+/* No comment provided by engineer. */
+"NTFS, for Windows" = "NTFS, for Windows";
+
+/* No comment provided by engineer. */
+"ext4, for Linux" = "ext4, for Linux";
+
+/* No comment provided by engineer. */
+"Encrypted" = "Encrypted";
+
+/* No comment provided by engineer. */
+"Unformatted" = "Unformatted";
+
+/* No comment provided by engineer. */
+"%@, encrypted" = "%@, encrypted";
+
+/* No comment provided by engineer. */
+"SD card" = "SD card";
+
+/* No comment provided by engineer. */
+"Free Space" = "Free Space";
+
+/* No comment provided by engineer. */
+"This can take a while. Leave the drive connected." = "This can take a while. Leave the drive connected.";
+
+/* No comment provided by engineer. */
+"Mounting “%@”…" = "Mounting “%@”…";
+
+/* No comment provided by engineer. */
+"Unmounting “%@”…" = "Unmounting “%@”…";
+
+/* No comment provided by engineer. */
+"Ejecting “%@”…" = "Ejecting “%@”…";
+
+/* No comment provided by engineer. */
+"“%@” couldn’t be ejected." = "“%@” couldn’t be ejected.";
+
+/* No comment provided by engineer. */
+"Repairing “%@”…" = "Repairing “%@”…";
+
+/* No comment provided by engineer. */
+"Checking “%@”…" = "Checking “%@”…";
+
+/* No comment provided by engineer. */
+"“%@” couldn’t be repaired." = "“%@” couldn’t be repaired.";
+
+/* No comment provided by engineer. */
+"“%@” couldn’t be checked." = "“%@” couldn’t be checked.";
+
+/* No comment provided by engineer. */
+"“%@” appears to be OK." = "“%@” appears to be OK.";
+
+/* No comment provided by engineer. */
+"The damage was repaired." = "The damage was repaired.";
+
+/* No comment provided by engineer. */
+"No damage was found." = "No damage was found.";
+
+/* No comment provided by engineer. */
+"“%@” is damaged." = "“%@” is damaged.";
+
+/* No comment provided by engineer. */
+"Copy the files you need to another drive, then erase this one." = "Copy the files you need to another drive, then erase this one.";
+
+/* No comment provided by engineer. */
+"Copy files you cannot lose to another drive before you repair it, if you still can." = "Copy files you cannot lose to another drive before you repair it, if you still can.";
+
+/* No comment provided by engineer. */
+"Cancel" = "Cancel";
+
+/* No comment provided by engineer. */
+"Repair" = "Repair";
+
+/* No comment provided by engineer. */
+"Name:" = "Name:";
+
+/* No comment provided by engineer. */
+"Untitled" = "Untitled";
+
+/* No comment provided by engineer. */
+"Format:" = "Format:";
+
+/* No comment provided by engineer. */
+"Scheme:" = "Scheme:";
+
+/* No comment provided by engineer. */
+"Erase “%@”?" = "Erase “%@”?";
+
+/* No comment provided by engineer. */
+"Everything on the whole drive (%@, %@) is deleted, with all its volumes. This cannot be undone." = "Everything on the whole drive (%@, %@) is deleted, with all its volumes. This cannot be undone.";
+
+/* No comment provided by engineer. */
+"Everything on this volume (%@, %@) is deleted. This cannot be undone." = "Everything on this volume (%@, %@) is deleted. This cannot be undone.";
+
+/* No comment provided by engineer. */
+"Erasing “%@”…" = "Erasing “%@”…";
+
+/* No comment provided by engineer. */
+"“%@” couldn’t be erased." = "“%@” couldn’t be erased.";
+
+/* No comment provided by engineer. */
+"Size:" = "Size:";
+
+/* No comment provided by engineer. */
+"Resize" = "Resize";
+
+/* No comment provided by engineer. */
+"Delete…" = "Delete…";
+
+/* No comment provided by engineer. */
+"Partition “%@”" = "Partition “%@”";
+
+/* No comment provided by engineer. */
+"Click free space to add a volume, or a volume to resize or delete it. To make room, make a volume smaller first." = "Click free space to add a volume, or a volume to resize or delete it. To make room, make a volume smaller first.";
+
+/* No comment provided by engineer. */
+"Add" = "Add";
+
+/* No comment provided by engineer. */
+"Up to %@ GB." = "Up to %@ GB.";
+
+/* No comment provided by engineer. */
+"The size of this format cannot be changed." = "The size of this format cannot be changed.";
+
+/* No comment provided by engineer. */
+"Mount it first to make it smaller." = "Mount it first to make it smaller.";
+
+/* No comment provided by engineer. */
+"From %@ to %@ GB. Its files stay, but keep a copy of what you cannot lose." = "From %@ to %@ GB. Its files stay, but keep a copy of what you cannot lose.";
+
+/* No comment provided by engineer. */
+"Delete “%@”?" = "Delete “%@”?";
+
+/* No comment provided by engineer. */
+"Delete" = "Delete";
+
+/* No comment provided by engineer. */
+"Deleting “%@”…" = "Deleting “%@”…";
+
+/* No comment provided by engineer. */
+"“%@” couldn’t be deleted." = "“%@” couldn’t be deleted.";
+
+/* No comment provided by engineer. */
+"This size is not possible." = "This size is not possible.";
+
+/* No comment provided by engineer. */
+"It can be from %@ to %@ GB." = "It can be from %@ to %@ GB.";
+
+/* No comment provided by engineer. */
+"Adding “%@”…" = "Adding “%@”…";
+
+/* No comment provided by engineer. */
+"The volume couldn’t be added." = "The volume couldn’t be added.";
+
+/* No comment provided by engineer. */
+"Resizing “%@”…" = "Resizing “%@”…";
+
+/* No comment provided by engineer. */
+"The size of “%@” couldn’t be changed." = "The size of “%@” couldn’t be changed.";
+
+/* No comment provided by engineer. */
+"1 partition, %@" = "1 partition, %@";
+
+/* No comment provided by engineer. */
+"Close" = "Close";

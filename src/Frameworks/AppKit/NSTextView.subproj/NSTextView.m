@@ -799,6 +799,9 @@ static NSDictionary *defaultLinkAttributes(void)
     if(range.length==0){
         if(range.location>=[_textStorage length]) {
             result=[[self layoutManager] extraLineFragmentRect];
+            // where the text of that line will start
+            if (!NSIsEmptyRect(result))
+                result.origin.x += [[self textContainer] lineFragmentPadding];
             if (NSIsEmptyRect(result) && [_textStorage length]) {
                 NSUInteger    rectCount=0;
                 // Get the last used fragment rect

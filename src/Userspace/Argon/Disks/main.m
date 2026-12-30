@@ -1,12 +1,14 @@
 // main.m - Disks: the drives, their partitions and volumes, how full each is, mount and unmount
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 
-// Erase, Partition, Check and New Disk Image stay disabled until the command-line tool exists
+// On Linux all of it works through argonix-disks, see linux/disks. Elsewhere Erase, Partition and Check stay disabled until a tool for them exists
 
 #import <objc/runtime.h>
 #import <AppKit/AppKit.h>
 #import "PDUtility.h"
+#ifndef __linux__
 #include <IOKit/IOKitLib.h>
+#endif
 #include <sys/mount.h>
 #include <sys/stat.h>
 #include <spawn.h>
@@ -31,6 +33,13 @@ extern char **environ;
     double used;
     unsigned color;
     BOOL boot;
+    // the computer runs from it, so it stays mounted and whole
+    BOOL system;
+    // the format by its short name, the place on the drive, free space, and a partition that only holds others
+    NSString *format;
+    double offset;
+    BOOL empty;
+    BOOL container;
 }
 @end
 
@@ -45,6 +54,7 @@ extern char **environ;
     [typeGUID release];
     [uuid release];
     [mount release];
+    [format release];
     [super dealloc];
 }
 
@@ -61,7 +71,12 @@ extern char **environ;
     BOOL internal;
     BOOL image;
     BOOL removable;
+    BOOL system;
+    BOOL readonly;
+    BOOL table;
     NSMutableArray *vols;
+    // the volumes and the free space between them
+    NSArray *map;
 }
 @end
 
@@ -74,6 +89,7 @@ extern char **environ;
     [bus release];
     [scheme release];
     [vols release];
+    [map release];
     [super dealloc];
 }
 
@@ -95,6 +111,7 @@ static unsigned colorFor(NSString *fs, BOOL boot, NSString *name)
     return 0x8a72b8;
 }
 
+#ifndef __linux__
 // partition type GUIDs to what they hold
 static NSArray *typeFor(NSString *guid)
 {
@@ -168,7 +185,14 @@ static int run(NSArray *args)
     return status;
 }
 
+#endif
+
 @interface DisksView : NSView {
+    // the drives as last read, reading them now, asking something, and doing it
+    NSString *_seen;
+    BOOL _loading;
+    BOOL _asking;
+    BOOL _busy;
     NSMutableArray *_disks;
     id _selected;
     NSArray *_buttons;
@@ -184,6 +208,20 @@ static int run(NSArray *args)
 - (IBAction)showInfo:(id)sender;
 @end
 
+#ifdef __linux__
+@interface DisksView (Linux)
+- (IBAction)check:(id)sender;
+- (IBAction)partition:(id)sender;
+- (IBAction)erase:(id)sender;
+- (BOOL)canCheck;
+- (BOOL)canPartition;
+- (BOOL)canErase;
+- (BOOL)busy;
+- (void)mount:(Volume *)v;
+- (void)unmount:(Volume *)v;
+@end
+#endif
+
 @implementation DisksView
 
 - (instancetype)initWithFrame:(NSRect)frame
@@ -198,9 +236,17 @@ static int run(NSArray *args)
                    [PDToolButton buttonWithGlyph:@"partition" label:NSLocalizedString(@"Partition", @"") target:nil action:NULL],
                    [PDToolButton buttonWithGlyph:@"erase" label:NSLocalizedString(@"Erase", @"") target:nil action:NULL],
                    _mount, [PDToolButton buttonWithGlyph:@"info" label:nil target:self action:@selector(showInfo:)] ] retain];
+#ifdef __linux__
+    SEL does[] = { @selector(check:), @selector(partition:), @selector(erase:) };
+    for (int i = 0; i < 3; i++) {
+        ((PDToolButton *)_buttons[i])->target = self;
+        ((PDToolButton *)_buttons[i])->action = does[i];
+    }
+#else
     // the destructive actions are placeholders until the command-line tool behind them exists
     for (int i = 0; i < 3; i++)
         ((PDToolButton *)_buttons[i])->enabled = NO;
+#endif
     [self setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
     [self reload];
     return self;
@@ -225,6 +271,7 @@ static int run(NSArray *args)
     return YES;
 }
 
+#ifndef __linux__
 - (void)reload
 {
     NSMutableDictionary *mounts = [NSMutableDictionary dictionary], *byName = [NSMutableDictionary dictionary];
@@ -299,7 +346,7 @@ static int run(NSArray *args)
                 v->mount = [[NSString stringWithUTF8String:s->f_mntonname] copy];
                 v->size = (double)s->f_blocks * s->f_bsize;
                 v->used = (double)(s->f_blocks - s->f_bfree) * s->f_bsize;
-                v->boot = [v->mount isEqualToString:@"/"];
+                v->boot = v->system = [v->mount isEqualToString:@"/"];
                 [v->fs release];
                 v->fs = [([@(s->f_fstypename) isEqualToString:@"msdos"] ? @"FAT32" : [@(s->f_fstypename) isEqualToString:@"apfs"] ? @"APFS" : @(s->f_fstypename)) copy];
             }
@@ -335,6 +382,8 @@ static int run(NSArray *args)
         _selected = _disks[0];
     [self setNeedsDisplay:YES];
 }
+
+#endif
 
 - (Disk *)diskOf:(Volume *)v
 {
@@ -514,14 +563,15 @@ static int run(NSArray *args)
     CGFloat x = NSMinX(bar), y;
 
     [self drawHeader:d->name sub:d->bus big:PDBytes(d->size)
-               small:[NSString stringWithFormat:NSLocalizedString(@"%lu partitions, %@", @""), (unsigned long)[d->vols count], d->scheme]
+               small:[d->vols count] == 1 ? [NSString stringWithFormat:NSLocalizedString(@"1 partition, %@", @""), d->scheme]
+                                                  : [NSString stringWithFormat:NSLocalizedString(@"%lu partitions, %@", @""), (unsigned long)[d->vols count], d->scheme]
                glyph:^(NSRect r) { [[self glyphForDisk:d] drawInRect:r fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:1 respectFlipped:YES hints:nil]; } at:m];
 
     // the partition map, wide partitions carry their name
     PDFillRounded(bar, 8, PDColor(0xe4e1de, 0x3a3a3c));
     [NSGraphicsContext saveGraphicsState];
     [[NSBezierPath bezierPathWithRoundedRect:bar xRadius:8 yRadius:8] addClip];
-    for (Volume *v in d->vols) {
+    for (Volume *v in d->map ?: d->vols) {
         CGFloat w = MAX(3, NSWidth(bar) * v->size / MAX(d->size, 1));
         NSDictionary *a = PDText(PDFont(@"Inter-SemiBold", 11), [NSColor whiteColor]);
 
@@ -542,7 +592,8 @@ static int run(NSArray *args)
     [_partRows removeAllObjects];
     NSRect list = NSMakeRect(NSMinX(m) + 26, y, NSWidth(m) - 52, 32 * [d->vols count]);
     [PDColor(0xece8e4, 0x2e2e30) setStroke];
-    [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(list, .5, .5) xRadius:9 yRadius:9] stroke];
+    if ([d->vols count] > 0)
+        [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(list, .5, .5) xRadius:9 yRadius:9] stroke];
     for (NSUInteger i = 0; i < [d->vols count]; i++) {
         Volume *v = d->vols[i];
         CGFloat ry = y + i * 32, cx = NSMinX(list) + 12, cw = NSWidth(list) - 24;
@@ -585,7 +636,14 @@ static int run(NSArray *args)
     [_mount->label release];
     _mount->glyph = [(v != nil && v->mount == nil ? @"mount" : @"eject") copy];
     _mount->label = [(v != nil ? (v->mount == nil ? NSLocalizedString(@"Mount", @"") : NSLocalizedString(@"Unmount", @"")) : NSLocalizedString(@"Eject", @"")) copy];
-    _mount->enabled = v != nil ? !v->boot : (d != nil && !d->internal);
+    _mount->enabled = v != nil ? !v->system : (d != nil && !d->internal && !d->system);
+#ifdef __linux__
+    if (v != nil && v->mount == nil)
+        _mount->enabled = [@[ @"btrfs", @"ext4", @"ext3", @"ext2", @"vfat", @"exfat", @"ntfs", @"xfs", @"f2fs", @"iso9660", @"udf" ] containsObject:v->format];
+    ((PDToolButton *)_buttons[0])->enabled = [self canCheck];
+    ((PDToolButton *)_buttons[1])->enabled = [self canPartition];
+    ((PDToolButton *)_buttons[2])->enabled = [self canErase];
+#endif
     PDLayoutButtons(_buttons, NSWidth(b) - 10, PD_TOOLBAR_H, NO);
 
     [self drawSidebarIn:NSMakeRect(0, PD_TOOLBAR_H + 1, SIDE_W, NSHeight(b) - PD_TOOLBAR_H - 1)];
@@ -616,6 +674,7 @@ static int run(NSArray *args)
     }
 }
 
+#ifndef __linux__
 - (void)failed:(NSString *)what
 {
     [PDSheet showInView:self icon:@"disks" title:what message:NSLocalizedString(@"Check that nothing is using the volume, then try again.", @"")
@@ -658,6 +717,8 @@ static int run(NSArray *args)
     [self reload];
 }
 
+#endif
+
 - (IBAction)mountVolume:(id)sender
 {
     if ([_selected isKindOfClass:[Volume class]])
@@ -683,7 +744,7 @@ static int run(NSArray *args)
     mono = [NSString stringWithFormat:@"Device Identifier:  %@\nDevice Node:        /dev/%@\nPart of Whole:      %@\nProtocol:           %@\nFile System:        %@\nMount Point:        %@\nDisk Size:          %@ (%.0f Bytes)\nDevice Block Size:  %u Bytes",
             v ? v->bsd : d->bsd, v ? v->bsd : d->bsd, d->bsd, d->bus, v ? v->fs : @"none", v && v->mount ? v->mount : @"Not mounted",
             PDBytes(v ? v->size : d->size), v ? v->size : d->size, d->blockSize];
-    [PDSheet showInView:self icon:@"disks" title:v ? v->name : d->name message:[@"diskutil info " stringByAppendingString:v ? v->bsd : d->bsd]
+    [PDSheet showInView:self icon:@"disks" title:v ? v->name : d->name message:[@"/dev/" stringByAppendingString:v ? v->bsd : d->bsd]
                   field:nil mono:mono buttons:@[ NSLocalizedString(@"Done", @"") ] styles:@[ @"go" ] done:nil];
 }
 
@@ -694,11 +755,23 @@ static int run(NSArray *args)
     if (sel_isEqual([item action], @selector(mountVolume:)))
         return v != nil && v->mount == nil;
     if (sel_isEqual([item action], @selector(unmountVolume:)))
-        return v != nil && v->mount != nil && !v->boot;
+        return v != nil && v->mount != nil && !v->system;
+#ifdef __linux__
+    if (sel_isEqual([item action], @selector(check:)))
+        return [self canCheck];
+    if (sel_isEqual([item action], @selector(partition:)))
+        return [self canPartition];
+    if (sel_isEqual([item action], @selector(erase:)))
+        return [self canErase];
+#endif
     return [item action] != NULL;
 }
 
 @end
+
+#ifdef __linux__
+#include "DisksLinux.inc"
+#endif
 
 @interface DisksController : NSObject {
     NSWindow *_window;
@@ -716,14 +789,24 @@ static int run(NSArray *args)
     NSMenu *disk = PDAddMenu(main, NSLocalizedString(@"Disk", @""));
     NSMenu *view = PDAddMenu(main, NSLocalizedString(@"View", @""));
 
+#ifndef __linux__
     [PDAddItem(file, NSLocalizedString(@"New Disk Image…", @""), NULL, @"n", 0) setEnabled:NO];
     [PDAddItem(file, NSLocalizedString(@"Open Disk Image…", @""), NULL, @"o", NSCommandKeyMask | NSAlternateKeyMask) setEnabled:NO];
+#else
+    PDAddItem(file, NSLocalizedString(@"Close", @""), @selector(performClose:), @"w", 0);
+#endif
     PDAddItem(disk, NSLocalizedString(@"Mount", @""), @selector(mountVolume:), @"", 0);
     PDAddItem(disk, NSLocalizedString(@"Unmount", @""), @selector(unmountVolume:), @"e", 0);
     [disk addItem:[NSMenuItem separatorItem]];
+#ifdef __linux__
+    PDAddItem(disk, NSLocalizedString(@"Check", @""), @selector(check:), @"", 0);
+    PDAddItem(disk, NSLocalizedString(@"Partition…", @""), @selector(partition:), @"", 0);
+    PDAddItem(disk, NSLocalizedString(@"Erase…", @""), @selector(erase:), @"e", NSCommandKeyMask | NSShiftKeyMask);
+#else
     [PDAddItem(disk, NSLocalizedString(@"Check and Repair…", @""), NULL, @"", 0) setEnabled:NO];
     [PDAddItem(disk, NSLocalizedString(@"Partition…", @""), NULL, @"", 0) setEnabled:NO];
     [PDAddItem(disk, NSLocalizedString(@"Erase…", @""), NULL, @"e", NSCommandKeyMask | NSShiftKeyMask) setEnabled:NO];
+#endif
     [disk addItem:[NSMenuItem separatorItem]];
     PDAddItem(disk, NSLocalizedString(@"Get Info", @""), @selector(showInfo:), @"i", 0);
     [PDAddItem(view, NSLocalizedString(@"Refresh", @""), @selector(refresh:), @"r", 0) setTarget:self];
@@ -748,6 +831,19 @@ static int run(NSArray *args)
     // disks come and go, the list follows every few seconds
     [NSTimer scheduledTimerWithTimeInterval:3 target:self selector:@selector(refresh:) userInfo:nil repeats:YES];
 }
+
+#ifdef __linux__
+// in the middle of a change the window stays, so that its end is seen
+- (BOOL)windowShouldClose:(id)sender
+{
+    return ![_view busy];
+}
+
+- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)app
+{
+    return [_view busy] ? NSTerminateCancel : NSTerminateNow;
+}
+#endif
 
 - (void)windowWillClose:(NSNotification *)note
 {

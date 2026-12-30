@@ -25,6 +25,28 @@ static NSString *updateLeft(void)
     return need ?: [packages count] > 0 ? @"available" : nil;
 }
 
+// the new Argonix that can be installed as its number, "r132", or nil. HAD is the one that is there
+static NSString *updateArgonix(NSString **had)
+{
+    NSDictionary *state = UpdateFile(UPDATE_STATE);
+
+    for (NSDictionary *p in [state[@"packages"] isKindOfClass:[NSArray class]] ? state[@"packages"] : @[]) {
+        if (![p isKindOfClass:[NSDictionary class]] || ![p[@"name"] isEqual:@"argonix"])
+            continue;
+        NSString *numbers[2] = { nil, nil }, *versions[2] = { p[@"version"], p[@"had"] };
+
+        for (int i = 0; i < 2; i++) {
+            for (NSString *part in [versions[i] isKindOfClass:[NSString class]] ? [versions[i] componentsSeparatedByString:@"."] : @[]) {
+                if ([part length] > 1 && [part hasPrefix:@"r"] && [[part substringFromIndex:1] intValue] > 0)
+                    numbers[i] = part;
+            }
+        }
+        *had = numbers[1];
+        return numbers[0];
+    }
+    return nil;
+}
+
 @implementation MenuBarView (Updates)
 
 - (void)openUpdate:(id)sender
@@ -61,7 +83,7 @@ static NSString *updateLeft(void)
 
 - (void)remindOfUpdate
 {
-    NSString *left = updateLeft(), *last = updateKept(UpdatePrefs, @"Said");
+    NSString *left = updateLeft(), *last = updateKept(UpdatePrefs, @"Said"), *had = nil, *argonix = nil;
     double when = [updateKept(UpdatePrefs, @"SaidAt") doubleValue], now = [[NSDate date] timeIntervalSince1970];
     BOOL available = [left isEqualToString:@"available"];
 
@@ -70,16 +92,25 @@ static NSString *updateLeft(void)
             updateKeep(UpdatePrefs, @"Said", @"");
         return;
     }
-    // what is new is said at once, and again after a day. That there is an update every third day at most: there nearly always is one
-    if ((available || [left isEqualToString:last]) && now >= when && now - when < (available ? 3 : 1) * 86400.0)
+    if (available)
+        argonix = updateArgonix(&had);
+    BOOL fresh = argonix != nil && ![argonix isEqual:updateKept(UpdatePrefs, @"SaidVersion")];
+    // what is new is said at once, and again after a day. A new Argonix is said at once, and that there are updates every third day at most: there nearly always are
+    if (!fresh && (available || [left isEqualToString:last]) && now >= when && now - when < (available ? 3 : 1) * 86400.0)
         return;
     updateKeep(UpdatePrefs, @"Said", left);
     updateKeep(UpdatePrefs, @"SaidAt", @(now));
+    if (argonix != nil)
+        updateKeep(UpdatePrefs, @"SaidVersion", argonix);
 
     NSString *title = available ? NSLocalizedString(@"An update is available", @"") : NSLocalizedString(@"The update is installed", @"");
     NSString *text = available ? NSLocalizedString(@"Install it whenever you like.", @"")
                    : [left isEqualToString:@"restart"] ? NSLocalizedString(@"Restart when it suits you to finish it.", @"")
                                                        : NSLocalizedString(@"Save your work, then log out and back in to finish it.", @"");
+    if (argonix != nil) {
+        title = [NSString stringWithFormat:NSLocalizedString(@"Argonix %@ is available", @""), argonix];
+        text = had != nil ? [NSString stringWithFormat:NSLocalizedString(@"You have %@. Click to install it.", @""), had] : NSLocalizedString(@"Click to install it.", @"");
+    }
     NSString *root = [[NSProcessInfo processInfo] environment][@"ARGON_ROOT"] ?: @"/usr/lib/argonix";
     NSString *program = [root stringByAppendingPathComponent:@"bin/argonix-update-notify"];
     NSTask *task = [[[NSTask alloc] init] autorelease];

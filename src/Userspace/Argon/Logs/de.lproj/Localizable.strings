@@ -76,3 +76,14 @@
 /* No comment provided by engineer. */
 "kernel buffer and /var/log" = "Kernelpuffer und /var/log";
 
+/* No comment provided by engineer. */
+"System" = "System";
+
+/* No comment provided by engineer. */
+"My Programs" = "Meine Programme";
+
+/* No comment provided by engineer. */
+"since the computer started" = "seit dem Start des Computers";
+
+/* No comment provided by engineer. */
+"only an administrator sees those of the system" = "die des Systems sieht nur ein Administrator";

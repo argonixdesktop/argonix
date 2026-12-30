@@ -61,6 +61,9 @@ kept encrypted. What you ask, and the files or mail it needs to answer, go to th
 | **Mail** | Gmail, iCloud and other providers, several accounts |
 | **Calendar** | the same accounts, invitations and reminders |
 | **System Monitor** | what runs, what it uses, and the services behind it |
+| **Disks** | drives and volumes: check and repair, erase, add, resize and delete volumes, mount and eject |
+| **Logs** | what the kernel, the system and your programs report, live, with errors and crashes by themselves |
+| **Text Editor, Image Viewer** | text files and pictures |
 | **Terminal, Calculator, Screenshot, System Information** | what the names say |
 | **Settings** | all of the computer in one place, from displays to fans |
 

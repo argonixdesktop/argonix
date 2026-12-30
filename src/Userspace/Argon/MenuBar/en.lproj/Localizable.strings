@@ -198,3 +198,36 @@
 "You will lose any unsaved changes." = "You will lose any unsaved changes.";
 "“%@” could not be ended." = "“%@” could not be ended.";
 "System Monitor" = "System Monitor";
+
+/* No comment provided by engineer. */
+"Update Available…" = "Update Available…";
+
+/* No comment provided by engineer. */
+"Restart to Finish Update…" = "Restart to Finish Update…";
+
+/* No comment provided by engineer. */
+"Log Out to Finish Update…" = "Log Out to Finish Update…";
+
+/* No comment provided by engineer. */
+"An update is available" = "An update is available";
+
+/* No comment provided by engineer. */
+"The update is installed" = "The update is installed";
+
+/* No comment provided by engineer. */
+"Install it whenever you like." = "Install it whenever you like.";
+
+/* No comment provided by engineer. */
+"Restart when it suits you to finish it." = "Restart when it suits you to finish it.";
+
+/* No comment provided by engineer. */
+"Save your work, then log out and back in to finish it." = "Save your work, then log out and back in to finish it.";
+
+/* No comment provided by engineer. */
+"Argonix %@ is available" = "Argonix %@ is available";
+
+/* No comment provided by engineer. */
+"You have %@. Click to install it." = "You have %@. Click to install it.";
+
+/* No comment provided by engineer. */
+"Click to install it." = "Click to install it.";

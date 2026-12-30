@@ -193,3 +193,176 @@
 /* No comment provided by engineer. */
 "“%@” couldn’t be unmounted." = "„%@“ konnte nicht deaktiviert werden.";
 
+/* No comment provided by engineer. */
+"btrfs, for Argonix and Linux" = "btrfs, für Argonix und Linux";
+
+/* No comment provided by engineer. */
+"exFAT, for every computer" = "exFAT, für jeden Computer";
+
+/* No comment provided by engineer. */
+"FAT32, for every computer and older devices" = "FAT32, für jeden Computer und ältere Geräte";
+
+/* No comment provided by engineer. */
+"NTFS, for Windows" = "NTFS, für Windows";
+
+/* No comment provided by engineer. */
+"ext4, for Linux" = "ext4, für Linux";
+
+/* No comment provided by engineer. */
+"Encrypted" = "Verschlüsselt";
+
+/* No comment provided by engineer. */
+"Unformatted" = "Nicht formatiert";
+
+/* No comment provided by engineer. */
+"%@, encrypted" = "%@, verschlüsselt";
+
+/* No comment provided by engineer. */
+"SD card" = "SD-Karte";
+
+/* No comment provided by engineer. */
+"Free Space" = "Freier Speicher";
+
+/* No comment provided by engineer. */
+"This can take a while. Leave the drive connected." = "Das kann dauern. Lass das Laufwerk angeschlossen.";
+
+/* No comment provided by engineer. */
+"Mounting “%@”…" = "„%@“ wird aktiviert …";
+
+/* No comment provided by engineer. */
+"Unmounting “%@”…" = "„%@“ wird deaktiviert …";
+
+/* No comment provided by engineer. */
+"Ejecting “%@”…" = "„%@“ wird ausgeworfen …";
+
+/* No comment provided by engineer. */
+"“%@” couldn’t be ejected." = "„%@“ konnte nicht ausgeworfen werden.";
+
+/* No comment provided by engineer. */
+"Repairing “%@”…" = "„%@“ wird repariert …";
+
+/* No comment provided by engineer. */
+"Checking “%@”…" = "„%@“ wird geprüft …";
+
+/* No comment provided by engineer. */
+"“%@” couldn’t be repaired." = "„%@“ konnte nicht repariert werden.";
+
+/* No comment provided by engineer. */
+"“%@” couldn’t be checked." = "„%@“ konnte nicht geprüft werden.";
+
+/* No comment provided by engineer. */
+"“%@” appears to be OK." = "„%@“ scheint in Ordnung zu sein.";
+
+/* No comment provided by engineer. */
+"The damage was repaired." = "Der Schaden wurde repariert.";
+
+/* No comment provided by engineer. */
+"No damage was found." = "Es wurde kein Schaden gefunden.";
+
+/* No comment provided by engineer. */
+"“%@” is damaged." = "„%@“ ist beschädigt.";
+
+/* No comment provided by engineer. */
+"Copy the files you need to another drive, then erase this one." = "Kopiere die Dateien, die du brauchst, auf ein anderes Laufwerk und lösche dieses dann.";
+
+/* No comment provided by engineer. */
+"Copy files you cannot lose to another drive before you repair it, if you still can." = "Kopiere unersetzliche Dateien auf ein anderes Laufwerk, bevor du es reparierst, falls das noch geht.";
+
+/* No comment provided by engineer. */
+"Cancel" = "Abbrechen";
+
+/* No comment provided by engineer. */
+"Repair" = "Reparieren";
+
+/* No comment provided by engineer. */
+"Name:" = "Name:";
+
+/* No comment provided by engineer. */
+"Untitled" = "Ohne Titel";
+
+/* No comment provided by engineer. */
+"Format:" = "Format:";
+
+/* No comment provided by engineer. */
+"Scheme:" = "Schema:";
+
+/* No comment provided by engineer. */
+"Erase “%@”?" = "„%@“ löschen?";
+
+/* No comment provided by engineer. */
+"Everything on the whole drive (%@, %@) is deleted, with all its volumes. This cannot be undone." = "Alles auf dem ganzen Laufwerk (%@, %@) wird gelöscht, mit allen Volumes. Das lässt sich nicht rückgängig machen.";
+
+/* No comment provided by engineer. */
+"Everything on this volume (%@, %@) is deleted. This cannot be undone." = "Alles auf diesem Volume (%@, %@) wird gelöscht. Das lässt sich nicht rückgängig machen.";
+
+/* No comment provided by engineer. */
+"Erasing “%@”…" = "„%@“ wird gelöscht …";
+
+/* No comment provided by engineer. */
+"“%@” couldn’t be erased." = "„%@“ konnte nicht gelöscht werden.";
+
+/* No comment provided by engineer. */
+"Size:" = "Größe:";
+
+/* No comment provided by engineer. */
+"Resize" = "Größe ändern";
+
+/* No comment provided by engineer. */
+"Delete…" = "Löschen …";
+
+/* No comment provided by engineer. */
+"Partition “%@”" = "„%@“ partitionieren";
+
+/* No comment provided by engineer. */
+"Click free space to add a volume, or a volume to resize or delete it. To make room, make a volume smaller first." = "Klicke auf freien Speicher, um ein Volume hinzuzufügen, oder auf ein Volume, um es zu ändern oder zu löschen. Um Platz zu schaffen, verkleinere zuerst ein Volume.";
+
+/* No comment provided by engineer. */
+"Add" = "Hinzufügen";
+
+/* No comment provided by engineer. */
+"Up to %@ GB." = "Bis zu %@ GB.";
+
+/* No comment provided by engineer. */
+"The size of this format cannot be changed." = "Die Größe dieses Formats lässt sich nicht ändern.";
+
+/* No comment provided by engineer. */
+"Mount it first to make it smaller." = "Aktiviere es zuerst, um es zu verkleinern.";
+
+/* No comment provided by engineer. */
+"From %@ to %@ GB. Its files stay, but keep a copy of what you cannot lose." = "Von %@ bis %@ GB. Die Dateien bleiben, aber behalte eine Kopie von allem Unersetzlichen.";
+
+/* No comment provided by engineer. */
+"Delete “%@”?" = "„%@“ löschen?";
+
+/* No comment provided by engineer. */
+"Delete" = "Löschen";
+
+/* No comment provided by engineer. */
+"Deleting “%@”…" = "„%@“ wird gelöscht …";
+
+/* No comment provided by engineer. */
+"“%@” couldn’t be deleted." = "„%@“ konnte nicht gelöscht werden.";
+
+/* No comment provided by engineer. */
+"This size is not possible." = "Diese Größe ist nicht möglich.";
+
+/* No comment provided by engineer. */
+"It can be from %@ to %@ GB." = "Möglich sind %@ bis %@ GB.";
+
+/* No comment provided by engineer. */
+"Adding “%@”…" = "„%@“ wird hinzugefügt …";
+
+/* No comment provided by engineer. */
+"The volume couldn’t be added." = "Das Volume konnte nicht hinzugefügt werden.";
+
+/* No comment provided by engineer. */
+"Resizing “%@”…" = "Die Größe von „%@“ wird geändert …";
+
+/* No comment provided by engineer. */
+"The size of “%@” couldn’t be changed." = "Die Größe von „%@“ konnte nicht geändert werden.";
+
+/* No comment provided by engineer. */
+"1 partition, %@" = "1 Partition, %@";
+
+/* No comment provided by engineer. */
+"Close" = "Schließen";

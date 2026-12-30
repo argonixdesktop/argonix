@@ -210,3 +210,12 @@
 "Save your work, then log out and back in to finish it." = "Sichere deine Arbeit, melde dich ab und wieder an, um es abzuschließen.";
 "Log back in to finish the update." = "Melde dich wieder an, um das Update abzuschließen.";
 "This finishes the update." = "Damit ist das Update abgeschlossen.";
+
+/* No comment provided by engineer. */
+"Argonix %@ is available" = "Argonix %@ ist verfügbar";
+
+/* No comment provided by engineer. */
+"You have %@. Click to install it." = "Du hast %@. Klicke, um es zu installieren.";
+
+/* No comment provided by engineer. */
+"Click to install it." = "Klicke, um es zu installieren.";

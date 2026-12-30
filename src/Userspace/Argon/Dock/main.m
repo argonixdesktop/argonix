@@ -1209,6 +1209,13 @@ static void restoreTileOrder(NSMutableArray *items)
 }
 
 // label, icon and bundle of each tile, nil marks the separator before the trash
+#ifdef __linux__
+static BOOL notByItself(NSString *path)
+{
+    return [@[ @"/Applications/Text Editor.app", @"/Applications/Image Viewer.app", @"/Applications/Utilities/Disks.app", @"/Applications/Utilities/Logs.app" ] containsObject:path];
+}
+#endif
+
 - (NSArray *)makeItems
 {
     NSArray *spec = @[
@@ -1273,6 +1280,11 @@ static void restoreTileOrder(NSMutableArray *items)
             // an image without the app gets no tile for it
             if ([entry[2] length] > 0 && ![[NSFileManager defaultManager] fileExistsAtPath:entry[2]])
                 continue;
+#ifdef __linux__
+            // these are in Applications, who wants them in the Dock keeps them there
+            if (notByItself(entry[2]))
+                continue;
+#endif
             // a tile taken out with Remove from Dock comes back only while its app runs
             if ([[self removedApps] containsObject:entry[2]])
                 continue;
@@ -2021,6 +2033,10 @@ static BOOL processesChanged(void)
 
 - (BOOL)isFixedApp:(NSString *)path
 {
+#ifdef __linux__
+    if (notByItself(path))
+        return NO;
+#endif
     for (NSString *fixed in @[ @"/System/Library/CoreServices/Finder.app", @"/Applications/Ladybird.app", @"/Applications/Calculator.app",
                                @"/Applications/Maps.app", @"/Applications/Settings.app", @"/Applications/Utilities/Terminal.app",
                                @"/Applications/Text Editor.app", @"/Applications/Utilities/Activity.app", @"/Applications/Utilities/Logs.app",

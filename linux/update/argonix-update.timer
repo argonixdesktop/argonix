@@ -1,9 +1,9 @@
 [Unit]
-Description=Looks for updates once a day
+Description=Looks for updates every three hours
 
 [Timer]
-OnCalendar=daily
+OnCalendar=0/3:00
 # one that was off then looks soon after its start, and not all computers at the same time
 Persistent=yes
-RandomizedDelaySec=2h
+RandomizedDelaySec=30min
 OnBootSec=5min

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Text Editor
+Comment=Reads and writes text files
+NoDisplay=true
+Exec="/usr/lib/argonix/Applications/Text Editor.app/Contents/MacOS/TextEditor" %f
+Icon=/usr/lib/argonix/Applications/Text Editor.app/Contents/Resources/AppIcon.png
+MimeType=text/plain;text/markdown;text/x-log;text/x-csrc;text/x-chdr;text/x-c++src;text/x-objcsrc;text/x-python;application/x-shellscript;application/json;application/xml;text/xml;application/yaml;application/x-yaml;text/csv;

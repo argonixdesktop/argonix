@@ -220,8 +220,21 @@ extern NSImage *PDCautionBadge(void);
    _needsLayout=YES;
 }
 
+// Return is the first button, unless its key equivalent was taken away: that is how an app keeps Return from deleting something
+-(void)chooseDefaultButton {
+   NSButton *first=[_buttons objectAtIndex:0];
+
+   if([[first keyEquivalent] isEqualToString:@"\r"])
+    [_window setDefaultButtonCell:[first cell]];
+   else
+    [_window setDefaultButtonCell:nil];
+}
+
 -(NSButton *)addButtonWithTitle:(NSString *)title {
    NSButton *result=[[NSButton alloc] init];
+
+   if([_buttons count]==0)
+    [result setKeyEquivalent:@"\r"];
    [result setTitle:title];
    [result setTarget:self];
    [result setAction:@selector(_alertButton:)];
@@ -491,7 +504,7 @@ extern NSImage *PDCautionBadge(void);
 -(void)beginSheetModalForWindow:(NSWindow *)window modalDelegate:delegate didEndSelector:(SEL)selector contextInfo:(void *)info {
    [_window setStyleMask:NSDocModalWindowMask];
    [self layoutIfNeeded];
-   [_window setDefaultButtonCell:[[_buttons objectAtIndex:0] cell]];
+   [self chooseDefaultButton];
    _sheetDelegate=delegate;
    _sheetDidEnd=selector;
 
@@ -503,7 +516,7 @@ extern NSImage *PDCautionBadge(void);
    [_window setLevel: NSModalPanelWindowLevel];
    [_window setStyleMask:NSTitledWindowMask|NSFullSizeContentViewWindowMask];
    [self layoutIfNeeded];
-   [_window setDefaultButtonCell:[[_buttons objectAtIndex:0] cell]];
+   [self chooseDefaultButton];
    return [NSApp runModalForWindow:_window];
 }
 

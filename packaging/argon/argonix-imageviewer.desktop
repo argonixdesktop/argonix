@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Image Viewer
+Comment=Shows pictures
+NoDisplay=true
+Exec="/usr/lib/argonix/Applications/Image Viewer.app/Contents/MacOS/ImageViewer" %f
+Icon=/usr/lib/argonix/Applications/Image Viewer.app/Contents/Resources/AppIcon.png
+MimeType=image/png;image/jpeg;image/gif;image/tiff;image/bmp;
