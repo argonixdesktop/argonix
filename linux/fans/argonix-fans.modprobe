@@ -1,0 +1,2 @@
+# a ThinkPad's fan can be set, by root only. Without this the driver just tells its speed
+options thinkpad_acpi fan_control=1

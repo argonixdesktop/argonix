@@ -1,12 +1,19 @@
-// argon-fans - sets the power profile and fan curves. Settings runs it as root through pkexec, the start of the computer too
+// argon-fans - sets the fans and the power profile. Settings runs it as root through pkexec, the start of the computer too
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 //
-// usage: argon-fans status | profile NAME | curve FAN auto | curve FAN T:P,T:P,... (8 points) | apply
-// The curves belong to a profile, as in the firmware, and are kept in /etc/argonix/fans.
-// Where asusd runs (ROG Control Center's service) it is asked instead and keeps them: two programs setting fans would fight
+// usage: argon-fans status
+//        argon-fans set FAN auto | manual PERCENT | curve HEAT T:P,T:P,...   (8 points, degrees and 0 to 255)
+//        argon-fans name FAN WORDS | profile NAME
+//        argon-fans apply | run | release | probe                            for the services
+// FAN and HEAT are what status shows in brackets, HEAT may be "hottest" too. All of it is kept in /etc/argonix/fans.
+// Some firmware takes a curve and does the rest (ASUS laptops). Everywhere else "run" looks at the heat and sets the speed, only
+// where somebody asked for it, and gives the fans back when it ends. "release" does that for one that crashed.
+// "probe" finds the driver for the chip on a desktop's board that has the fans, no other part of the system looks for it.
+// Where asusd runs (ROG Control Center's service) it is asked instead and keeps the curves: two programs setting fans would fight
 #define _GNU_SOURCE
 #include "fans.h"
 #include <errno.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -14,11 +21,20 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <ctype.h>
+#include <dirent.h>
+#include <fcntl.h>
+#include <glob.h>
+#include <poll.h>
+#include <signal.h>
+#include <sys/signalfd.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <sys/utsname.h>
+#include <time.h>
 #include <unistd.h>
 
-#define KEPT "/etc/argonix/fans"
-enum { LINES = 64 };
-static char kept[LINES][160];
+enum { LINES = 200, LONGEST = 320 };
+static char kept[LINES][LONGEST];
 static int lines;
 
 extern char **environ;
@@ -64,7 +80,7 @@ static int put(const char *path, const char *value)
 
 static void load(void)
 {
-    FILE *f = fopen(KEPT, "r");
+    FILE *f = fopen(FansKept(), "r");
     while (f && lines < LINES && fgets(kept[lines], sizeof(kept[0]), f)) {
         kept[lines][strcspn(kept[lines], "\n")] = 0;
         lines += kept[lines][0] != 0;
@@ -98,27 +114,19 @@ static int keep(const char *key, const char *value)
     } else if (at < lines) {
         memmove(kept[at], kept[at + 1], sizeof(kept[0]) * (size_t)(--lines - at));
     }
-    mkdir("/etc/argonix", 0755);
-    FILE *f = fopen(KEPT ".new", "w");
+    char new[400];
+    if (geteuid() == 0)
+        mkdir("/etc/argonix", 0755);
+    snprintf(new, sizeof(new), "%s.new", FansKept());
+    FILE *f = fopen(new, "w");
     if (!f)
-        return perror("argon-fans: " KEPT), 0;
+        return perror("argon-fans: what was chosen is not kept"), 0;
     for (int i = 0; i < lines; i++)
         fprintf(f, "%s\n", kept[i]);
     fchmod(fileno(f), 0644);
-    if (fclose(f) != 0 || rename(KEPT ".new", KEPT) != 0)
-        return perror("argon-fans: " KEPT), 0;
+    if (fclose(f) != 0 || rename(new, FansKept()) != 0)
+        return perror("argon-fans: what was chosen is not kept"), 0;
     return 1;
-}
-
-static int parse(const char *s, FanPoint p[FAN_POINTS])
-{
-    for (int i = 0; i < FAN_POINTS; i++) {
-        int used = 0;
-        if (sscanf(s, "%3d:%3d%n", &p[i].temp, &p[i].pwm, &used) != 2 || s[used] != (i == FAN_POINTS - 1 ? 0 : ','))
-            return 0;
-        s += used + 1;
-    }
-    return FansCurveCheck(p);
 }
 
 static int asus_curve(const char *profile, int fan, const char *value)
@@ -130,7 +138,7 @@ static int asus_curve(const char *profile, int fan, const char *value)
     FanPoint p[FAN_POINTS];
 
     if (value) {
-        if (!parse(value, p))
+        if (!FansParse(value, p))
             return fprintf(stderr, "argon-fans: not a curve: %s\n", value), 0;
         for (int i = 0, n = 0; i < FAN_POINTS; i++)
             n += snprintf(data + n, sizeof(data) - (size_t)n, "%s%dc:%d", i ? "," : "", p[i].temp, p[i].pwm);
@@ -150,7 +158,7 @@ static int set_curve(int fan, const char *value)
     if (!FansCurveFolder(dir, sizeof(dir)))
         return fprintf(stderr, "argon-fans: this computer has no fan curves\n"), 0;
     if (value) {
-        if (!parse(value, p))
+        if (!FansParse(value, p))
             return fprintf(stderr, "argon-fans: not a curve: %s\n", value), 0;
         for (int i = 0; i < FAN_POINTS && ok; i++) {
             snprintf(path, sizeof(path), "%s/pwm%d_auto_point%d_temp", dir, fan, i + 1);
@@ -194,53 +202,534 @@ static int set_profile(const FanState *s, const char *name)
     return fprintf(stderr, "argon-fans: this computer has no profile %s\n", name), 0;
 }
 
+
+// what a fan was before it was taken, one file for each, so that whoever comes later can give it back
+static const char *taken(void)
+{
+    const char *test = geteuid() != 0 ? getenv("ARGON_FANS_RUN") : NULL;
+    return test ? test : "/run/argonix-fans";
+}
+
+static void taken_as(const char *id, char *path, size_t size)
+{
+    int n = snprintf(path, size, "%s/", taken());
+    snprintf(path + n, size - (size_t)n, "%s", id);
+    for (char *c = path + n; *c; c++)
+        if (*c == '/')
+            *c = '+';
+}
+
+static int sys_get(const char *dir, const char *form, int n)
+{
+    char path[420], file[64], s[32] = "";
+    snprintf(file, sizeof(file), form, n);
+    snprintf(path, sizeof(path), "%s/%s", dir, file);
+    FILE *f = fopen(path, "r");
+    int ok = f && fgets(s, sizeof(s), f);
+    if (f)
+        fclose(f);
+    return ok ? atoi(s) : -1;
+}
+
+static int sys_put(const char *dir, const char *form, int n, int value)
+{
+    char path[420], file[64], s[16];
+    snprintf(file, sizeof(file), form, n);
+    snprintf(path, sizeof(path), "%s/%s", dir, file);
+    snprintf(s, sizeof(s), "%d", value);
+    return put(path, s);
+}
+
+static const char *switch_of(const Fan *f) { return f->apple ? "fan%d_manual" : "pwm%d_enable"; }
+
+// 1 is "by hand" for all drivers. What else there is differs, so the number from before goes back later
+static int take(const Fan *f)
+{
+    char path[400];
+
+    mkdir(taken(), 0755);
+    taken_as(f->id, path, sizeof(path));
+    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
+    if (fd >= 0) {
+        int nvidia = !f->path[0], was = nvidia ? 0 : sys_get(f->path, switch_of(f), f->number);
+        // a few drivers do not tell, 2 is automatic there
+        if (was < 0)
+            was = 2;
+        dprintf(fd, "%s\n%d\n%d\n%d\n%d\n%s\n", nvidia ? "nvidia" : f->path, f->number, f->apple, was, nvidia || f->apple ? 0 : sys_get(f->path, "pwm%d", f->number), f->id);
+        close(fd);
+    } else if (errno != EEXIST) {
+        return fprintf(stderr, "argon-fans: %s: %s\n", path, strerror(errno)), 0;
+    }
+    return !f->path[0] || sys_put(f->path, switch_of(f), f->number, 1);
+}
+
+static int give_back(const char *file)
+{
+    char path[330] = "", id[100] = "";
+    int n = 0, apple = 0, was = 0, pwm = 0, ok = 0;
+    FILE *f = fopen(file, "r");
+
+    if (!f)
+        return 1;
+    int whole = fscanf(f, "%319[^\n]\n%d\n%d\n%d\n%d\n%99[^\n]", path, &n, &apple, &was, &pwm, id) == 6;
+    fclose(f);
+    if (whole && strcmp(path, "nvidia") == 0) {
+        ok = FansNvidiaSet(id, -1);
+    } else if (whole) {
+        ok = sys_put(path, apple ? "fan%d_manual" : "pwm%d_enable", n, was);
+        // it was set by hand before too
+        if (ok && !apple && was == 1 && pwm >= 0)
+            ok = sys_put(path, "pwm%d", n, pwm);
+        // rather too fast than too hot
+        if (!ok && !apple)
+            sys_put(path, "pwm%d", n, 255);
+    }
+    unlink(file);
+    return ok;
+}
+
+static int give_back_one(const char *id)
+{
+    char path[400];
+    taken_as(id, path, sizeof(path));
+    return give_back(path);
+}
+
+static int release(void)
+{
+    DIR *d = opendir(taken());
+    char path[600];
+    int ok = 1;
+
+    for (struct dirent *e; d && (e = readdir(d));)
+        if (e->d_name[0] != '.' && snprintf(path, sizeof(path), "%s/%s", taken(), e->d_name) < (int)sizeof(path))
+            ok &= give_back(path);
+    if (d)
+        closedir(d);
+    return ok;
+}
+
+// PWM of 0 to 255
+static int turn(const Fan *f, int pwm)
+{
+    int percent = (pwm * 100 + 127) / 255;
+
+    if (!f->path[0])
+        return FansNvidiaSet(f->id, percent < f->least ? f->least : percent);
+    if (!f->apple)
+        return sys_put(f->path, "pwm%d", f->number, pwm);
+    int low = sys_get(f->path, "fan%d_min", f->number), high = sys_get(f->path, "fan%d_max", f->number);
+    return low >= 0 && high > low && sys_put(f->path, "fan%d_output", f->number, low + (high - low) * pwm / 255);
+}
+
+// one of its own, with how warm it takes its part to be: a processor jumps by twenty degrees in a moment, and the fan would howl along
+typedef struct { double heat; int set, lost, off; } Hold;
+
+static double follow(double was, int now)
+{
+    if (was < 0 || now >= 85)
+        return now;
+    return was + (now - was) * (now > was ? .4 : .12);
+}
+
+static int wanted(const FanState *s, const Fan *f, Hold *h)
+{
+    int now = FansHeat(s, f->mode == FAN_CURVE ? f->follows : f->own >= 0 ? s->heat[f->own].id : FANS_PROCESSOR);
+    int part = f->own >= 0 ? s->heat[f->own].temp : s->temperature;
+
+    if (now < 0 && f->mode == FAN_CURVE)
+        return -1;
+    h->heat = now < 0 ? h->heat : follow(h->heat, now);
+    int pwm = f->mode == FAN_MANUAL ? (f->manual * 255 + 50) / 100 : FansAt(f->points, h->heat);
+    // the part it sits on is kept from getting too hot, whichever heat it goes by
+    int least = FansLeast(h->heat > part ? (int)h->heat : part);
+    return pwm < least ? least : pwm;
+}
+
+static void tell(const char *what)
+{
+    const char *to = getenv("NOTIFY_SOCKET");
+    struct sockaddr_un a = { .sun_family = AF_UNIX };
+
+    if (!to || strlen(to) >= sizeof(a.sun_path))
+        return;
+    int s = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    strcpy(a.sun_path, to);
+    if (a.sun_path[0] == '@')
+        a.sun_path[0] = 0;
+    if (s >= 0) {
+        sendto(s, what, strlen(what), MSG_NOSIGNAL, (struct sockaddr *)&a, (socklen_t)(offsetof(struct sockaddr_un, sun_path) + strlen(to)));
+        close(s);
+    }
+}
+
+static int run_on(void)
+{
+    static FanState s;
+    static Hold hold[FAN_MAX];
+    int step = 2000, again = 1, round = 0;
+    sigset_t set;
+    const char *quick = geteuid() != 0 ? getenv("ARGON_FANS_STEP") : NULL;
+
+    if (quick && atoi(quick) > 0)
+        step = atoi(quick);
+    sigemptyset(&set);
+    sigaddset(&set, SIGHUP); sigaddset(&set, SIGTERM); sigaddset(&set, SIGINT);
+    sigprocmask(SIG_BLOCK, &set, NULL);
+    int signals = signalfd(-1, &set, SFD_CLOEXEC);
+    if (signals < 0)
+        return perror("argon-fans"), 1;
+    for (;;) {
+        // every so often all anew: a graphics card that came late, and a chip that went back to its own ways in sleep
+        int whole = again || ++round % 15 == 0;
+        if (whole) {
+            static char was[FAN_MAX][96];
+            static Hold old[FAN_MAX];
+            static int count;
+            count = again == 1 ? 0 : s.count;
+            for (int i = 0; i < count; i++)
+                memcpy(was[i], s.fans[i].id, sizeof(was[i])), old[i] = hold[i];
+            FansRead(&s);
+            for (int i = 0; i < s.count; i++) {
+                hold[i] = (Hold){ -1, -1, 0, 0 };
+                for (int k = 0; k < count; k++)
+                    if (strcmp(was[k], s.fans[i].id) == 0)
+                        hold[i].heat = old[k].heat, hold[i].lost = old[k].lost, hold[i].off = again ? 0 : old[k].off;
+            }
+            again = 0;
+        } else {
+            FansWarm(&s);
+        }
+        for (int i = 0; i < s.count; i++) {
+            const Fan *f = &s.fans[i];
+            Hold *h = &hold[i];
+
+            // one that said no is asked again every now and then, it may just have woken up
+            if (f->control != FAN_OURS || (h->off && !whole))
+                continue;
+            if (f->mode == FAN_AUTO) {
+                if (whole)
+                    give_back_one(f->id);
+                continue;
+            }
+            int pwm = wanted(&s, f, h);
+            if (pwm < 0) {
+                // nobody knows how hot it is: soon the computer looks after it by itself again
+                if (h->lost < 6 && ++h->lost == 5) {
+                    fprintf(stderr, "argon-fans: %s: the heat it goes by is not told, it is automatic for now\n", f->name);
+                    give_back_one(f->id);
+                    h->set = -1;
+                }
+                continue;
+            }
+            h->lost = 0;
+            if (pwm == h->set && !whole)
+                continue;
+            if ((h->set < 0 && !take(f)) || !turn(f, pwm)) {
+                if (!h->off)
+                    fprintf(stderr, "argon-fans: %s cannot be set, it is automatic for now\n", f->name);
+                give_back_one(f->id);
+                h->off = 1;
+                h->set = -1;
+                continue;
+            }
+            h->off = 0;
+            h->set = pwm;
+        }
+        tell(round ? "WATCHDOG=1" : "READY=1\nWATCHDOG=1");
+        round += round == 0;
+        struct pollfd p = { signals, POLLIN, 0 };
+        if (poll(&p, 1, step) > 0) {
+            struct signalfd_siginfo got;
+            if (read(signals, &got, sizeof(got)) == sizeof(got) && got.ssi_signo != SIGHUP)
+                break;
+            // it goes on from where it is, with the new choices
+            again = 2;
+        }
+    }
+    return !release();
+}
+
+static int quiet(char *const argv[])
+{
+    posix_spawn_file_actions_t a;
+    pid_t pid;
+    int status = 1;
+
+    posix_spawn_file_actions_init(&a);
+    posix_spawn_file_actions_addopen(&a, 2, "/dev/null", O_WRONLY, 0);
+    if (posix_spawn(&pid, argv[0], &a, NULL, argv, environ) == 0)
+        while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
+            ;
+    posix_spawn_file_actions_destroy(&a);
+    return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
+
+// the service runs while there is something for it to do, and only then
+#define SERVICE "argonix-fans.service"
+static int serve(void)
+{
+    int any = 0;
+
+    for (int i = 0; i < lines; i++)
+        any |= strncmp(kept[i], "mode.", 5) == 0;
+    if (geteuid() != 0)
+        return 1;
+    char *enable[] = { "/usr/bin/systemctl", "--quiet", "enable", SERVICE, NULL }, *go[] = { "/usr/bin/systemctl", "--quiet", "reload-or-restart", SERVICE, NULL };
+    char *off[] = { "/usr/bin/systemctl", "--quiet", "disable", "--now", SERVICE, NULL };
+    if (!any)
+        return quiet(off);
+    return (access("/etc/systemd/system/multi-user.target.wants/" SERVICE, F_OK) == 0 || quiet(enable)) && run(go);
+}
+
+static int others(void)
+{
+    static const char *const all[] = { "coolercontrold.service", "fancontrol.service", "thinkfan.service", "nbfc_service.service", "mbpfan.service", "amdfand.service", "lactd.service" };
+    for (size_t i = 0; geteuid() == 0 && i < sizeof(all) / sizeof(*all); i++) {
+        char *ask[] = { "/usr/bin/systemctl", "--quiet", "is-active", (char *)all[i], NULL };
+        if (quiet(ask))
+            return fprintf(stderr, "argon-fans: %s controls the fans\n", all[i]), 1;
+    }
+    return 0;
+}
+
+static int set_fan(FanState *s, Fan *f, int argc, char **argv)
+{
+    char key[160], text[200];
+    FanPoint p[FAN_POINTS];
+    int mode = strcmp(argv[0], "auto") == 0 && argc == 1 ? FAN_AUTO : strcmp(argv[0], "manual") == 0 && argc == 2 ? FAN_MANUAL : strcmp(argv[0], "curve") == 0 && argc == 3 ? FAN_CURVE : -1;
+    char *end = "";
+    long percent = mode == FAN_MANUAL ? strtol(argv[1], &end, 10) : 0;
+
+    if (mode < 0 || *end || percent < 0 || percent > 100 || (mode == FAN_CURVE && !FansParse(argv[2], p)))
+        return fprintf(stderr, "argon-fans: that is no way to set a fan\n"), 2;
+    if (f->control == FAN_FIRMWARE) {
+        // the firmware does as it is told, so what is hot is cooled by the curve itself. The last point counts for all above it
+        for (int i = 0, n = 0; i < FAN_POINTS && mode != FAN_AUTO; i++) {
+            if (mode == FAN_MANUAL)
+                p[i] = (FanPoint){ 30 + 10 * i, (int)(percent * 255 / 100) };
+            int least = FansLeast(i == FAN_POINTS - 1 ? 100 : p[i].temp);
+            n += snprintf(text + n, sizeof(text) - (size_t)n, "%s%d:%d", i ? "," : "", p[i].temp, p[i].pwm < least ? least : p[i].pwm);
+        }
+        const char *value = mode == FAN_AUTO ? NULL : text;
+        int asus = asusd();
+        if (!(asus ? asus_curve(s->profile, f->curve, value) : set_curve(f->curve, value)))
+            return 1;
+        snprintf(key, sizeof(key), "flat.%s.%d", s->profile, f->curve);
+        if (!keep(key, mode == FAN_MANUAL ? argv[1] : NULL))
+            return 1;
+        snprintf(key, sizeof(key), "curve.%s.%d", s->profile, f->curve);
+        return !(asus || keep(key, value));
+    }
+    if (f->control != FAN_OURS)
+        return fprintf(stderr, "argon-fans: this fan cannot be set\n"), 1;
+    if (mode != FAN_AUTO) {
+        if (mode == FAN_CURVE && strcmp(argv[1], FANS_HOTTEST) != 0) {
+            int known = 0;
+            for (int i = 0; i < s->heats; i++)
+                known |= strcmp(s->heat[i].id, argv[1]) == 0;
+            if (!known)
+                return fprintf(stderr, "argon-fans: there is no heat %s\n", argv[1]), 2;
+        }
+        if (others())
+            return 4;
+        // some drivers have the files and still say no: tried before it is kept
+        int now = f->percent < 0 ? 128 : (f->percent * 255 + 50) / 100, least = FansLeast(s->temperature);
+        if (!take(f) || !turn(f, now < least ? least : now)) {
+            give_back_one(f->id);
+            return 1;
+        }
+    }
+    if (mode == FAN_MANUAL) {
+        snprintf(key, sizeof(key), "manual.%s", f->id);
+        snprintf(text, sizeof(text), "%ld", percent);
+        if (!keep(key, text))
+            return 1;
+    } else if (mode == FAN_CURVE) {
+        int n = 0;
+        snprintf(key, sizeof(key), "follows.%s", f->id);
+        if (!keep(key, argv[1]))
+            return 1;
+        for (int i = 0; i < FAN_POINTS; i++)
+            n += snprintf(text + n, sizeof(text) - (size_t)n, "%s%d:%d", i ? "," : "", p[i].temp, p[i].pwm);
+        snprintf(key, sizeof(key), "points.%s", f->id);
+        if (!keep(key, text))
+            return 1;
+    }
+    snprintf(key, sizeof(key), "mode.%s", f->id);
+    int ok = keep(key, mode == FAN_AUTO ? NULL : argv[0]) && serve();
+    // nobody would look after it, so it does not stay by hand
+    if (mode != FAN_AUTO && !ok) {
+        keep(key, NULL);
+        serve();
+    }
+    if (mode == FAN_AUTO || !ok)
+        ok &= give_back_one(f->id);
+    return !ok;
+}
+
+// a name goes on one line, and nowhere but on the screen
+static int name_fan(const Fan *f, const char *words)
+{
+    char key[160], clean[41];
+    size_t n = 0;
+
+    for (; *words && n < sizeof(clean) - 1; words++)
+        if ((unsigned char)*words >= 0x20 && *words != 0x7f)
+            clean[n++] = *words;
+    // not in the middle of a letter
+    if (*words)
+        while (n > 0 && ((unsigned char)clean[n - 1] & 0xc0) == 0x80)
+            n--;
+    if (*words && n > 0 && (unsigned char)clean[n - 1] >= 0xc0)
+        n--;
+    clean[n] = 0;
+    snprintf(key, sizeof(key), "name.%s", f->id);
+    return !keep(key, n ? clean : NULL);
+}
+
+// does the computer itself show a fan, not a graphics card and nothing on a cable
+static int board_has_fans(void)
+{
+    static FanState s;
+    char real[600];
+
+    FansRead(&s);
+    for (int i = 0; i < s.count; i++) {
+        if (s.fans[i].graphics)
+            continue;
+        snprintf(real, sizeof(real), "%s", s.fans[i].path);
+        char *at = realpath(real, NULL);
+        int cable = at && strstr(at, "/usb");
+        free(at);
+        if (!cable)
+            return 1;
+    }
+    return 0;
+}
+
+#define FOUND "/var/lib/argonix/fan-chip"
+#define TRYING "/var/lib/argonix/fan-chip.trying"
+// These drivers look at the two places a board has such a chip at and leave when it is not theirs. Nothing in the kernel says which
+// it is. What is found is kept, and one that brought the computer down is not tried again
+static int probe(void)
+{
+    static const char *const all[] = { "nct6775", "it87", "f71882fg", "w83627ehf", "f71805f", "nct6683", "sch5627", "sch5636", "dme1737", "smsc47m1", "smsc47b397", "w83627hf", "pc87427", "pc87360" };
+    char was[200] = "", maker[64] = "", line[200];
+    struct utsname u;
+    FILE *f;
+
+    if (geteuid() != 0)
+        return fprintf(stderr, "argon-fans: only root can do that\n"), 1;
+    if ((f = fopen("/sys/class/dmi/id/sys_vendor", "r"))) {
+        if (!fgets(maker, sizeof(maker), f))
+            maker[0] = 0;
+        fclose(f);
+    }
+    mkdir("/var/lib/argonix", 0755);
+    uname(&u);
+    // some laptops say they are something else
+    glob_t batteries;
+    int battery = glob("/sys/class/power_supply/BAT*", 0, NULL, &batteries) == 0;
+    globfree(&batteries);
+    if (battery || FansPortable() || strncmp(maker, "Apple", 5) == 0 || strncmp(maker, "QEMU", 4) == 0 || board_has_fans())
+        return put(FOUND, "not needed\n") ? 0 : 1;
+    if (access(TRYING, F_OK) == 0)
+        return fprintf(stderr, "argon-fans: the computer stopped while its fan chip was looked for, it is left alone. " TRYING " says so\n"), 0;
+    if ((f = fopen(FOUND, "r"))) {
+        if (!fgets(was, sizeof(was), f))
+            was[0] = 0;
+        fclose(f);
+    }
+    // nothing for this kernel, it would be the same again
+    snprintf(line, sizeof(line), "none %.100s\n", u.release);
+    if (strcmp(was, line) == 0)
+        return 0;
+    if (!put(TRYING, "a driver for the fan chip is being tried\n"))
+        return 1;
+    sync();
+    const char *found = NULL;
+    was[strcspn(was, "\n")] = 0;
+    for (size_t i = 0; i <= sizeof(all) / sizeof(*all) && !found; i++) {
+        // the one from last time first
+        const char *one = i ? all[i - 1] : was;
+        int known = i > 0;
+        for (size_t k = 0; !known && k < sizeof(all) / sizeof(*all); k++)
+            known = strcmp(all[k], one) == 0;
+        char *load[] = { "/usr/bin/modprobe", "-q", (char *)one, NULL }, *away[] = { "/usr/bin/modprobe", "-qr", (char *)one, NULL };
+        if (!known || !quiet(load))
+            continue;
+        if (board_has_fans())
+            found = one;
+        else
+            quiet(away);
+    }
+    if (found)
+        snprintf(line, sizeof(line), "%s\n", found);
+    put(FOUND, line);
+    unlink(TRYING);
+    printf("the fan chip's driver: %s\n", found ? found : "none fits");
+    return 0;
+}
+
+static int status(const FanState *s)
+{
+    static const char *const modes[] = { "automatic", "by hand", "curve" }, *const who[] = { "cannot be set", "curve in the firmware", "can be set" };
+
+    printf("profile %s of", s->profile[0] ? s->profile : "none");
+    for (int i = 0; i < s->profiles; i++)
+        printf(" %s", s->choices[i]);
+    printf("\n");
+    for (int i = 0; i < s->heats; i++)
+        printf("%s: %d degrees [%s]\n", s->heat[i].name, s->heat[i].temp, s->heat[i].id);
+    for (int i = 0; i < s->count; i++) {
+        const Fan *f = &s->fans[i];
+        printf("%s: %d rpm, %d%%, %s, %s", f->name, f->rpm, f->percent, who[f->control], modes[f->mode]);
+        if (f->mode == FAN_MANUAL)
+            printf(" %d%%", f->manual);
+        for (int p = 0; f->mode == FAN_CURVE && p < FAN_POINTS; p++)
+            printf(" %d:%d", f->points[p].temp, f->points[p].pwm);
+        printf("%s%s [%s]\n", f->mode == FAN_CURVE ? " by " : "", f->mode == FAN_CURVE ? f->follows : "", f->id);
+    }
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
-    FanState s;
+    static FanState s;
+    const char *verb = argc > 1 ? argv[1] : "";
 
     umask(022);
+    if (argc == 2 && strcmp(verb, "run") == 0)
+        return run_on();
+    if (argc == 2 && strcmp(verb, "release") == 0)
+        return !release();
+    if (argc == 2 && strcmp(verb, "probe") == 0)
+        return probe();
     FansRead(&s);
     load();
-    if (argc == 2 && strcmp(argv[1], "status") == 0) {
-        printf("profile %s of", s.profile[0] ? s.profile : "none");
-        for (int i = 0; i < s.profiles; i++)
-            printf(" %s", s.choices[i]);
-        printf("\nprocessor %d degrees\n", s.temperature);
-        for (int i = 0; i < s.count; i++) {
-            printf("%s: %d rpm%s", s.fans[i].name, s.fans[i].rpm, !s.fans[i].curve ? "" : s.fans[i].custom ? ", own curve" : ", firmware's curve");
-            for (int p = 0; s.fans[i].curve && p < FAN_POINTS; p++)
-                printf(" %d:%d", s.fans[i].points[p].temp, s.fans[i].points[p].pwm);
-            printf("\n");
-        }
-        return 0;
-    }
-    int asus = asusd();
-    if (argc == 2 && strcmp(argv[1], "apply") == 0) {
-        if (asus)
+    if (argc == 2 && strcmp(verb, "status") == 0)
+        return status(&s);
+    if (argc == 2 && strcmp(verb, "apply") == 0) {
+        if (asusd())
             return 0;
         const char *profile = get("profile");
         return !(profile ? set_profile(&s, profile) : apply(&s, s.profile));
     }
-    if (asus && argc == 3 && strcmp(argv[1], "profile") == 0) {
+    if (argc == 3 && strcmp(verb, "profile") == 0) {
+        if (!asusd())
+            return !(set_profile(&s, argv[2]) && keep("profile", argv[2]));
         char *set[] = { "/usr/bin/asusctl", "profile", "set", asus_profile(argv[2]), NULL };
         for (int i = 0; i < s.profiles; i++)
             if (strcmp(s.choices[i], argv[2]) == 0)
                 return !run(set);
+        return 1;
     }
-    if (argc == 3 && strcmp(argv[1], "profile") == 0)
-        return !(set_profile(&s, argv[2]) && keep("profile", argv[2]));
-    if (argc == 4 && strcmp(argv[1], "curve") == 0) {
-        for (int i = 0; i < s.count; i++) {
-            char key[64];
-            if (!s.fans[i].curve || s.fans[i].curve != atoi(argv[2]))
-                continue;
-            const char *value = strcmp(argv[3], "auto") ? argv[3] : NULL;
-            if (asus)
-                return !asus_curve(s.profile, s.fans[i].curve, value);
-            snprintf(key, sizeof(key), "curve.%s.%d", s.profile, s.fans[i].curve);
-            return !(set_curve(s.fans[i].curve, value) && keep(key, value));
-        }
-        return fprintf(stderr, "argon-fans: fan %s takes no curve\n", argv[2]), 1;
+    if (argc >= 4 && (strcmp(verb, "set") == 0 || strcmp(verb, "name") == 0)) {
+        for (int i = 0; i < s.count; i++)
+            if (strcmp(s.fans[i].id, argv[2]) == 0)
+                return verb[0] == 's' ? set_fan(&s, &s.fans[i], argc - 3, argv + 3) : argc == 4 ? name_fan(&s.fans[i], argv[3]) : 2;
+        return fprintf(stderr, "argon-fans: there is no fan %s\n", argv[2]), 1;
     }
-    return fprintf(stderr, "usage: argon-fans status | profile NAME | curve FAN auto|T:P,... | apply\n"), 2;
+    return fprintf(stderr, "usage: argon-fans status | set FAN auto | set FAN manual PERCENT | set FAN curve HEAT T:P,... | name FAN WORDS | profile NAME | apply | run | release | probe\n"), 2;
 }

@@ -36,7 +36,10 @@ package_argonix() {
     # AppKit looks for its key bindings and pictures in the framework beside its library
     cp -dR --preserve=mode,timestamps "$s"/lib/*.so* "$s"/lib/*.framework "$s"/lib/glibc-hwcaps "$s/lib/argonix-mic.conf" "$r/lib/"
     local l=$ARGON_TOP/linux
-    install -Dm644 "$l/fans/argon-fans.service" "$pkgdir/usr/lib/systemd/system/argon-fans.service"
+    install -Dm644 -t "$pkgdir/usr/lib/systemd/system" "$l"/fans/{argon-fans,argonix-fans,argonix-fan-chip}.service
+    install -d "$pkgdir/usr/lib/systemd/system/multi-user.target.wants"
+    ln -s ../argonix-fan-chip.service "$pkgdir/usr/lib/systemd/system/multi-user.target.wants/argonix-fan-chip.service"
+    install -Dm644 "$l/fans/argonix-fans.modprobe" "$pkgdir/usr/lib/modprobe.d/argonix-fans.conf"
     install -Dm755 "$l/power/argon-power" "$r/bin/argon-power"
     install -Dm644 "$l/power/argon-power.service" "$pkgdir/usr/lib/systemd/system/argon-power.service"
     install -Dm644 "$l/power/90-argon-power.rules" "$pkgdir/usr/lib/udev/rules.d/90-argon-power.rules"

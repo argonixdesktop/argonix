@@ -1,0 +1,15 @@
+[Unit]
+Description=Driver for the fan chip of a desktop's board
+After=systemd-modules-load.service local-fs.target
+ConditionVirtualization=no
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/argonix/bin/argon-fans probe
+TimeoutStartSec=30
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_SYS_MODULE
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX

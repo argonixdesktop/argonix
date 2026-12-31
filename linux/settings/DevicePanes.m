@@ -20,6 +20,9 @@ static FanState fanState;
 // the curve as it is dragged, and which point of which fan
 static FanPoint fanHeld[FAN_POINTS];
 static int fanHeldFan = -1, fanHeldPoint;
+// the fan whose slider is held
+static int fanSlid = -1;
+static BOOL fanEmpty;
 static NSString *licenceShown;
 static NSArray *licenceLines;
 
@@ -332,13 +335,24 @@ static NSString *profileTitle(NSString *name)
     });
 }
 
-- (void)sendCurve:(const FanPoint *)p fan:(int)fan
+// WHAT is auto, manual PERCENT or curve HEAT POINTS
+- (void)setFan:(const Fan *)f to:(NSArray *)what
+{
+    [self runHelper:@"argon-fans" arguments:[@[ @"set", @(f->id) ] arrayByAddingObjectsFromArray:what] waiting:nil then:^(int status) {
+        [self setMessage:status == 0 || status == 126 ? nil : status == 4 ? NSLocalizedString(@"Another program controls the fans. Turn it off first.", @"")
+                                                                          : NSLocalizedString(@"This fan did not take the change.", @"")];
+        FansRead(&fanState);
+        [self setNeedsDisplay:YES];
+    }];
+}
+
+- (void)sendCurve:(const Fan *)f
 {
     NSMutableArray *points = [NSMutableArray array];
 
     for (int i = 0; i < FAN_POINTS; i++)
-        [points addObject:[NSString stringWithFormat:@"%d:%d", p[i].temp, p[i].pwm]];
-    [self runHelper:@"argon-fans" arguments:@[ @"curve", [NSString stringWithFormat:@"%d", fan], [points componentsJoinedByString:@"," ] ] waiting:nil];
+        [points addObject:[NSString stringWithFormat:@"%d:%d", f->points[i].temp, f->points[i].pwm]];
+    [self setFan:f to:@[ @"curve", @(f->follows), [points componentsJoinedByString:@","] ]];
 }
 
 - (NSDictionary *)curveRow:(int)index
@@ -375,9 +389,10 @@ static NSString *profileTitle(NSString *name)
         [line setLineJoinStyle:NSRoundLineJoinStyle];
         [accent() setStroke];
         [line stroke];
-        if (fanState.temperature > 0) {
+        int warm = FansHeat(&fanState, f->follows);
+        if (warm > 0) {
             [rgba(127, 127, 127, 0.5) setFill];
-            NSRectFillUsingOperation(NSMakeRect(px(fanState.temperature), NSMinY(g), 1, NSHeight(g)), NSCompositeSourceOver);
+            NSRectFillUsingOperation(NSMakeRect(px(warm), NSMinY(g), 1, NSHeight(g)), NSCompositeSourceOver);
         }
         for (int i = 0; i < FAN_POINTS; i++) {
             NSRect dot = NSMakeRect(px(p[i].temp) - 6, py(p[i].pwm) - 6, 12, 12);
@@ -411,23 +426,95 @@ static NSString *profileTitle(NSString *name)
             }
             int i = fanHeldPoint, t = (int)round(20 + (q.x - NSMinX(g)) / NSWidth(g) * 80), v = (int)round((NSMaxY(g) - q.y) / NSHeight(g) * 255);
             fanHeld[i].temp = MIN(MAX(t, i ? fanHeld[i - 1].temp : 20), i < FAN_POINTS - 1 ? fanHeld[i + 1].temp : 100);
-            fanHeld[i].pwm = MIN(MAX(v, i ? fanHeld[i - 1].pwm : 0), i < FAN_POINTS - 1 ? fanHeld[i + 1].pwm : 255);
+            fanHeld[i].pwm = MIN(MAX(v, i ? fanHeld[i - 1].pwm : (fanState.fans[index].least * 255 + 99) / 100), i < FAN_POINTS - 1 ? fanHeld[i + 1].pwm : 255);
             FansCurveCheck(fanHeld);
             if (!dragging) {
-                int fan = fanState.fans[index].curve;
                 memcpy(fanState.fans[index].points, fanHeld, sizeof(fanHeld));
                 fanHeldFan = -1;
-                [self sendCurve:fanState.fans[index].points fan:fan];
+                [self sendCurve:&fanState.fans[index]];
             }
             [self setNeedsDisplay:YES];
         }];
     }];
 }
 
+// "Fan 2" is made here, a name somebody gave stays as it is
+static NSString *fanName(const Fan *f)
+{
+    NSString *name = [NSString stringWithUTF8String:f->name] ?: @"";
+    int n = 0, used = 0;
+
+    if (sscanf(f->name, "Fan %d%n", &n, &used) == 1 && f->name[used] == 0)
+        return [NSString stringWithFormat:NSLocalizedString(@"Fan %d", @""), n];
+    return NSLocalizedString(name, @"");
+}
+
+// a connector on the board with nothing on it. A graphics card's fan rests while it is cool
+static BOOL fanUnused(const Fan *f) { return f->control == FAN_OURS && !f->graphics && f->rpm == 0 && f->mode == FAN_AUTO; }
+
+- (NSArray *)rowsForFan:(int)index
+{
+    Fan *f = &fanState.fans[index];
+    NSMutableArray *rows = [NSMutableArray array];
+
+    [rows addObject:[self popupRow:NSLocalizedString(@"Speed", @"") items:@[ NSLocalizedString(@"Automatic", @""), NSLocalizedString(@"Manual", @""), NSLocalizedString(@"Curve", @"") ] selected:(NSUInteger)f->mode pick:^(NSUInteger i) {
+        f->mode = (int)i;
+        if (i == FAN_CURVE)
+            [self sendCurve:f];
+        else
+            [self setFan:f to:i == FAN_MANUAL ? @[ @"manual", [NSString stringWithFormat:@"%d", f->manual] ] : @[ @"auto" ]];
+        [self setNeedsDisplay:YES];
+    }]];
+    if (f->mode == FAN_MANUAL)
+        [rows addObject:[self sliderRow:[NSString stringWithFormat:@"%d %%", f->manual] value:(CGFloat)(f->manual - f->least) / (100 - f->least) change:^(CGFloat v, BOOL dragging) {
+            f->manual = f->least + (int)round(v * (100 - f->least));
+            fanSlid = dragging ? index : -1;
+            if (!dragging)
+                [self setFan:f to:@[ @"manual", [NSString stringWithFormat:@"%d", f->manual] ]];
+            [self setNeedsDisplay:YES];
+        }]];
+    if (f->mode == FAN_CURVE && f->control == FAN_OURS) {
+        NSMutableArray *names = [NSMutableArray array];
+        NSUInteger chosen = NSNotFound;
+
+        for (int i = 0; i < fanState.heats; i++) {
+            [names addObject:NSLocalizedString(@(fanState.heat[i].name), @"")];
+            if (strcmp(fanState.heat[i].id, f->follows) == 0)
+                chosen = (NSUInteger)i;
+        }
+        [names addObject:NSLocalizedString(@"Whatever is hottest", @"")];
+        [rows addObject:[self popupRow:NSLocalizedString(@"Follows the temperature of", @"") items:names selected:chosen == NSNotFound ? [names count] - 1 : chosen pick:^(NSUInteger i) {
+            snprintf(f->follows, sizeof(f->follows), "%s", (int)i < fanState.heats ? fanState.heat[i].id : FANS_HOTTEST);
+            [self sendCurve:f];
+        }]];
+    }
+    if (f->mode == FAN_CURVE)
+        [rows addObject:[self curveRow:index]];
+    if (!f->graphics && f->control == FAN_OURS)
+        [rows addObject:[self buttonRow:NSLocalizedString(@"Rename…", @"") note:NSLocalizedString(@"A name to tell it from the others", @"") action:^{ [self renameFan:f]; }]];
+    return rows;
+}
+
+- (void)renameFan:(const Fan *)f
+{
+    NSString *which = @(f->id);
+
+    [AccountSheet showTitle:[NSString stringWithFormat:NSLocalizedString(@"What is “%@”?", @""), fanName(f)]
+                    message:NSLocalizedString(@"Set it to 100 % for a moment to hear or see which one it is. Without a name it has its number again.", @"")
+                     fields:@[ @[ NSLocalizedString(@"Name:", @""), @NO ] ]
+                      check:nil choices:nil pictures:nil selected:nil button:NSLocalizedString(@"Rename", @"") destructive:NO accent:accent()
+                     submit:^NSString *(NSArray *v, BOOL checked, NSInteger choice, NSString *picture) {
+        NSString *name = [[v[0] copy] autorelease];
+        dispatch_async(dispatch_get_main_queue(), ^{ [self runHelper:@"argon-fans" arguments:@[ @"name", which, name ] waiting:nil]; });
+        return nil;
+    } done:nil];
+}
+
 - (CGFloat)drawFansAt:(CGFloat)y
 {
     NSMutableArray *rows = [NSMutableArray array], *modes = [NSMutableArray array];
-    BOOL curves = NO;
+    BOOL settable = NO, firmware = NO;
+    int unused = 0;
 
     if (_message != nil)
         y = [self lead:_message at:y];
@@ -442,41 +529,41 @@ static NSString *profileTitle(NSString *name)
             [self runHelper:@"argon-fans" arguments:@[ @"profile", [NSString stringWithUTF8String:fanState.choices[i]] ] waiting:nil];
         }] ] at:y];
     }
-    if (fanState.temperature > 0)
-        [rows addObject:[self valueRow:NSLocalizedString(@"Processor", @"") value:[NSString stringWithFormat:@"%d °C", fanState.temperature]]];
+    for (int i = 0; i < fanState.heats; i++)
+        if (fanState.heat[i].temp > 0)
+            [rows addObject:[self valueRow:NSLocalizedString(@(fanState.heat[i].name), @"") value:[NSString stringWithFormat:@"%d °C", fanState.heat[i].temp]]];
     for (int i = 0; i < fanState.count; i++) {
         const Fan *f = &fanState.fans[i];
-        curves |= f->curve != 0;
-        [rows addObject:[self valueRow:[NSString stringWithUTF8String:f->name] ?: @"" value:f->rpm > 0 ? [NSString stringWithFormat:NSLocalizedString(@"%d rpm", @""), f->rpm]
-                                                                                                  : NSLocalizedString(@"Resting", @"")]];
+        NSString *share = f->percent >= 0 ? [NSString stringWithFormat:@"%d %%", f->percent] : nil, *speed = f->rpm > 0 ? [NSString stringWithFormat:NSLocalizedString(@"%d rpm", @""), f->rpm] : nil;
+
+        settable |= f->control != FAN_FIXED;
+        firmware |= f->control == FAN_FIRMWARE;
+        if (fanUnused(f)) {
+            unused++;
+            continue;
+        }
+        [rows addObject:[self valueRow:fanName(f) value:speed && share ? [NSString stringWithFormat:@"%@  ·  %@", speed, share] : speed ?: f->percent > 0 ? share : NSLocalizedString(@"Resting", @"")]];
     }
     if (fanState.count == 0)
         [rows addObject:[self valueRow:NSLocalizedString(@"Fans", @"") value:NSLocalizedString(@"This computer does not tell", @"")]];
     y = [self title:NSLocalizedString(@"Now", @"") at:y];
     y = [self card:rows at:y];
     for (int i = 0; i < fanState.count; i++) {
-        const Fan *f = &fanState.fans[i];
-        int fan = f->curve;
-
-        if (!fan)
+        if (fanState.fans[i].control == FAN_FIXED || (fanUnused(&fanState.fans[i]) && !fanEmpty))
             continue;
-        NSMutableArray *own = [NSMutableArray arrayWithObject:
-            [self switchRow:[NSString stringWithFormat:NSLocalizedString(@"Own curve for the %@", @""), [([NSString stringWithUTF8String:f->name] ?: @"") lowercaseString]] sub:f->custom ? NSLocalizedString(@"Drag the points: speed by temperature", @"") : NSLocalizedString(@"The computer decides", @"")
-                       code:NO dot:nil on:f->custom enabled:YES toggle:^(BOOL on) {
-                if (on)
-                    [self sendCurve:fanState.fans[i].points fan:fan];
-                else
-                    [self runHelper:@"argon-fans" arguments:@[ @"curve", [NSString stringWithFormat:@"%d", fan], @"auto" ] waiting:nil];
-            }]];
-        if (f->custom)
-            [own addObject:[self curveRow:i]];
-        y = [self title:[NSString stringWithUTF8String:f->name] ?: @"" at:y];
-        y = [self card:own at:y];
+        y = [self title:fanName(&fanState.fans[i]) at:y];
+        y = [self card:[self rowsForFan:i] at:y];
     }
-    if (curves)
-        y = [self lead:NSLocalizedString(@"Each mode has curves of its own. Hot parts are cooled whatever the curve says.", @"") at:y];
-    else if (fanState.count > 0)
-        y = [self lead:NSLocalizedString(@"The firmware of this computer runs its fans, there is no curve to change.", @"") at:y];
+    if (unused > 0)
+        y = [self card:@[ [self buttonRow:fanEmpty ? NSLocalizedString(@"Hide", @"") : NSLocalizedString(@"Show", @"")
+                                     note:unused == 1 ? NSLocalizedString(@"1 connector where no fan turns", @"") : [NSString stringWithFormat:NSLocalizedString(@"%d connectors where no fan turns", @""), unused]
+                                   action:^{ fanEmpty = !fanEmpty; [self setNeedsDisplay:YES]; }] ] at:y];
+    if (settable)
+        y = [self lead:firmware ? NSLocalizedString(@"Each mode has its own settings. Hot parts are cooled whatever you set.", @"") : NSLocalizedString(@"From 75 °C on, fans speed up whatever you set, so nothing gets too hot.", @"") at:y];
+    else if (fanState.count > 0 || FansPortable())
+        y = [self lead:NSLocalizedString(@"The firmware of this computer runs its fans and offers no way to set them.", @"") at:y];
+    else
+        y = [self lead:NSLocalizedString(@"No fans were found that this computer lets anybody set.", @"") at:y];
     return [self drawAddOnsAt:y];
 }
 
@@ -778,7 +865,7 @@ static NSString *zoneRegion;
 {
     static FanState was;
 
-    if (fanHeldFan >= 0)
+    if (fanHeldFan >= 0 || fanSlid >= 0)
         return;
     was = fanState;
     FansRead(&fanState);
@@ -793,7 +880,7 @@ static NSString *zoneRegion;
     deviceView = self;
     [deviceTimer invalidate];
     deviceTimer = nil;
-    fanHeldFan = -1;
+    fanHeldFan = fanSlid = -1;
     [licenceShown release];
     licenceShown = nil;
     if (blue && bt == NULL) {
@@ -806,8 +893,16 @@ static NSString *zoneRegion;
         BTScan(blue);
     if ([pane isEqualToString:@"printers"])
         [self printersOpened];
-    if ([pane isEqualToString:@"fans"])
+    if ([pane isEqualToString:@"fans"]) {
+        BOOL board = NO;
+
         FansRead(&fanState);
+        for (int i = 0; i < fanState.count; i++)
+            board |= !fanState.fans[i].graphics;
+        // looked for at each start, but not yet since an update brought it
+        if (!board && !FansPortable() && access("/var/lib/argonix/fan-chip", F_OK) != 0)
+            [self runHelper:@"argon-fans" arguments:@[ @"probe" ] waiting:NSLocalizedString(@"Looking for fans…", @"")];
+    }
     if ([pane isEqualToString:@"fans"])
         deviceTimer = [NSTimer scheduledTimerWithTimeInterval:2 target:self selector:@selector(deviceTick:) userInfo:nil repeats:YES];
 }

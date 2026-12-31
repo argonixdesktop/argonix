@@ -1,4 +1,8 @@
 [
+  { "version": 156, "pages": [
+    { "picture": "programs", "open": "fans",
+      "title": "Your fans, your way", "text": "Settings, Fans now has every fan the computer lets anybody set: the ones on a desktop's board, those of NVIDIA and AMD graphics cards and a Mac's. Leave a fan on Automatic, set its speed by hand, or draw a curve and choose the temperature it follows. When something gets hot, fans speed up whatever you set.",
+      "title_de": "Deine Lüfter, wie du sie willst", "text_de": "Unter Einstellungen, Lüfter findest du jetzt jeden Lüfter, der sich einstellen lässt: die an der Hauptplatine, die von NVIDIA- und AMD-Grafikkarten und die eines Mac. Lass ihn auf „Automatisch“, stell die Geschwindigkeit von Hand ein oder zeichne eine Kurve und wähle, nach welcher Temperatur sie sich richtet. Wird etwas heiß, drehen Lüfter immer schneller." } ] },
   { "version": 155, "pages": [
     { "picture": "programs",
       "title": "Windows open so that all of them fits", "text": "A program that wants a window larger than the screen, or remembers one from a larger display, now opens between the menu bar and the Dock. Nothing hangs over the edge. Where you move a window yourself, it stays.",
