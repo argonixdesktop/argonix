@@ -67,6 +67,7 @@
 #include "xdg_activation.h"
 #include "idle.h"
 #include "subcompositor.h"
+#include "tablet.h"
 #include "util.h"
 #include "window.h"
 #include "xdg_decoration.h"
@@ -264,6 +265,9 @@ may_see(const struct wl_client *client, const struct wl_global *global, void *da
 	const char *name = wl_global_get_interface(global)->name;
 
 	(void)data;
+	// it types, also at the lock screen
+	if (strcmp(name, "pd_tablet_v1") == 0)
+		return !wl_client_get_destroy_listener((struct wl_client *)client, boxed_gone) && tablet_is_helper(client);
 #ifdef ENABLE_XWAYLAND
 	// how Xwayland says which surface is which X11 window is between it and this
 	if (strcmp(name, "xwayland_shell_v1") == 0)
@@ -454,6 +458,10 @@ swc_initialize(struct wl_display *display, struct wl_event_loop *event_loop,
 
 	if (!primary_selection_create(display) || !xdg_activation_create(display) || !idle_create(display))
 		WARNING("Could not create the selection, activation and idle globals\n");
+
+	// optional, without it there is no on-screen keyboard
+	if (!tablet_create(display))
+		WARNING("Could not create the tablet global\n");
 
 	// optional, without it the screen cannot be locked
 	if (!session_lock_create(display))

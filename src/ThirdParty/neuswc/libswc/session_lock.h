@@ -14,6 +14,8 @@ bool session_lock_create(struct wl_display *display);
 bool session_locked(void);
 // whether a view may be drawn and get input now: every one, or the lock's own while locked
 bool session_lock_allows(struct compositor_view *view);
+// the on-screen keyboard came or went
+void session_lock_make_room(void);
 // the keyboard was refused to a view while locked, it gets it on unlock
 void session_lock_wants_keyboard(struct compositor_view *view);
 // frames made while locked are on these displays

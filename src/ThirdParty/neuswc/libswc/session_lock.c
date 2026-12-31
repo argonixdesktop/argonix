@@ -1,6 +1,7 @@
 // session_lock.c - ext-session-lock-v1: while locked only the lock program's surfaces are drawn and get input
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MIT
 #include "session_lock.h"
+#include "tablet.h"
 #include "compositor.h"
 #include "internal.h"
 #include "keyboard.h"
@@ -65,6 +66,8 @@ session_lock_allows(struct compositor_view *view)
 		return true;
 	while (view && view->parent && view->parent != view)
 		view = view->parent;
+	if (view && view->on_screen_keyboard)
+		return true;
 	wl_list_for_each(surface, &state.surfaces, link)
 		if (surface->view == view && surface->lock && surface->lock == state.owner)
 			return true;
@@ -176,6 +179,7 @@ lock_now(void)
 	session_lock_wants_keyboard(had);
 	pointer_set_focus(swc.seat->pointer, NULL);
 	compositor_damage_all();
+	tablet_lock_changed();
 }
 
 // what is under the pointer changed without it moving
@@ -202,13 +206,26 @@ unlock_now(void)
 	keyboard_set_focus(swc.seat->keyboard, view && view->visible ? view : NULL);
 	find_pointer();
 	compositor_damage_all();
+	tablet_lock_changed();
 }
 
 static void
 set_position(struct lock_surface *surface)
 {
+	// the password is at the bottom, it slides up for the on-screen keyboard
 	if (surface->screen)
-		view_move(&surface->view->base, surface->screen->base.geometry.x, surface->screen->base.geometry.y);
+		view_move(&surface->view->base, surface->screen->base.geometry.x,
+		          surface->screen->base.geometry.y - tablet_keyboard_height(surface->screen));
+}
+
+void
+session_lock_make_room(void)
+{
+	struct lock_surface *surface;
+
+	wl_list_for_each(surface, &state.surfaces, link)
+		if (surface->view->visible)
+			set_position(surface);
 }
 
 static void

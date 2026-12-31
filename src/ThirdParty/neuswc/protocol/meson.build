@@ -13,6 +13,7 @@ foreach proto : [
   'pd-window-position-v1.xml',
   'pd-surface-host-v1.xml',
   'pd-decoration-v1.xml',
+  'pd-tablet-v1.xml',
   'wayland-drm.xml',
   wl.find_protocol('xdg-shell', state: 'stable'),
   wl.find_protocol('viewporter', state: 'stable'),

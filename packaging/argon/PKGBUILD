@@ -31,7 +31,7 @@ package_argonix() {
     sed -i "/ProductUserVisibleVersion/s|<string>[^<]*|<string>$(sed 's/\.\(r[0-9]*\)\.g.*/ \1/' <<< "$pkgver")|" "$r/System/Library/CoreServices/SystemVersion.plist"
     # the login screen goes with the other package
     rm -rf "$r/System/Library/CoreServices/loginwindow.app" "$r/Applications/Install Argonix.app"
-    for f in argonix-addon argonix-archive argonix-assistant argonix-bridge argonix-browser argonix-disk argonix-disks argonix-feedback argonix-firewall argonix-graphics argonix-history argonix-image argonix-maild argonix-mic argonix-mail-notify argonix-mailview argonix-printers argonix-remote-login argonix-scan argonix-share argonix-sharing argonix-timezone argonix-update argonix-update-check argonix-update-notify argonix-voice argonix-volumes argon-fans argon-displays argon-gpu argon-polkit-agent argon-session neuswc; do install -m755 "$s/bin/$f" "$r/bin/"; done
+    for f in argonix-addon argonix-archive argonix-assistant argonix-bridge argonix-browser argonix-disk argonix-disks argonix-feedback argonix-firewall argonix-graphics argonix-history argonix-image argonix-maild argonix-mic argonix-mail-notify argonix-mailview argonix-printers argonix-remote-login argonix-scan argonix-share argonix-sharing argonix-tablet argonix-timezone argonix-update argonix-update-check argonix-update-notify argonix-voice argonix-volumes argon-fans argon-displays argon-gpu argon-polkit-agent argon-session neuswc; do install -m755 "$s/bin/$f" "$r/bin/"; done
     install -m644 "$s"/bin/argonix-name{.bin,s.txt} "$r/bin/"
     # AppKit looks for its key bindings and pictures in the framework beside its library
     cp -dR --preserve=mode,timestamps "$s"/lib/*.so* "$s"/lib/*.framework "$s"/lib/glibc-hwcaps "$s/lib/argonix-mic.conf" "$r/lib/"
@@ -40,6 +40,10 @@ package_argonix() {
     install -Dm755 "$l/power/argon-power" "$r/bin/argon-power"
     install -Dm644 "$l/power/argon-power.service" "$pkgdir/usr/lib/systemd/system/argon-power.service"
     install -Dm644 "$l/power/90-argon-power.rules" "$pkgdir/usr/lib/udev/rules.d/90-argon-power.rules"
+    # the rule only fits tablets
+    install -Dm755 "$l/tablet/argonix-motion" "$r/bin/argonix-motion"
+    install -Dm644 "$l/tablet/argonix-motion@.service" "$pkgdir/usr/lib/systemd/system/argonix-motion@.service"
+    install -Dm644 "$l/tablet/71-argonix-motion.rules" "$pkgdir/usr/lib/udev/rules.d/71-argonix-motion.rules"
     install -Dm755 "$l/power/argonix-8723de.shutdown" "$pkgdir/usr/lib/systemd/system-shutdown/argonix-8723de.shutdown"
     install -Dm644 "$l/power/argonix-session-stop.conf" "$pkgdir/usr/lib/systemd/system/session-.scope.d/argonix.conf"
     install -Dm644 "$l/power/argonix-user-stop.conf" "$pkgdir/usr/lib/systemd/system/user@.service.d/argonix.conf"

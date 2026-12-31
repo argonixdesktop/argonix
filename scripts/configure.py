@@ -297,7 +297,10 @@ w(f'build {D}/bin/argonix-volumes: run {S}/linux/volumes/argonix-volumes.c\n  de
 w(f'build {D}/bin/argon-screen-hold: run {S}/linux/login/argon-screen-hold.c\n  desc = argon-screen-hold\n  cmd = clang -std=gnu17 -pie -fPIE {HARD} {HARDLD} -D_GNU_SOURCE -Wall -O2 -o {D}/bin/argon-screen-hold {S}/linux/login/argon-screen-hold.c {pc("--cflags", "--libs", "libdrm", "libsystemd")}')
 w(f'build {D}/bin/argonix-voice: run {S}/linux/assistant/argonix-voice.c {S}/linux/assistant/sherpa-onnx.h {S}/linux/assistant/argonix-mics.h\n  desc = argonix-voice\n  cmd = clang -std=gnu17 -pie -fPIE {HARD} {HARDLD} -D_GNU_SOURCE -Wall -O2 -o {D}/bin/argonix-voice {S}/linux/assistant/argonix-voice.c {pc("--cflags", "--libs", "libpulse-simple")} -lm')
 w(f'build {LIB}/argonix-mic.so: run {S}/linux/assistant/argonix-mic.c {S}/linux/assistant/argonix-mics.h {S}/linux/assistant/sherpa-onnx.h\n  desc = argonix-mic.so\n  cmd = clang -std=gnu17 -shared -fPIC -fvisibility=hidden {HARD} {HARDLD} -D_GNU_SOURCE -Wall -O2 -o {LIB}/argonix-mic.so {S}/linux/assistant/argonix-mic.c -lm -ldl')
-tools = [f'{D}/bin/argonix-voice', f'{LIB}/argonix-mic.so', f'{D}/bin/argon-screen-hold', f'{D}/bin/argonix-volumes', f'{D}/bin/argonix-update-notify', f'{D}/bin/argon-fans', f'{D}/bin/argon-displays', f'{D}/bin/argon-gpu', f'{D}/bin/argon-polkit-agent']
+g = B/'gen/tablet'
+tab = [protocol(S/'src/ThirdParty/neuswc/protocol/pd-tablet-v1.xml', 'pd-tablet-v1', g), protocol(FW/'WindowServer/wlr-layer-shell-unstable-v1.xml', 'wlr-layer-shell-unstable-v1', g), protocol(wp/'stable/xdg-shell/xdg-shell.xml', 'xdg-shell', g)]
+w(f'build {D}/bin/argonix-tablet: run {S}/linux/tablet/argonix-tablet.c {" ".join(tab)}\n  desc = argonix-tablet\n  cmd = clang -std=gnu17 -pie -fPIE {HARD} {HARDLD} -D_GNU_SOURCE -Wall -O2 -I{g} -o {D}/bin/argonix-tablet {S}/linux/tablet/argonix-tablet.c {" ".join(tab)} {pc("--cflags", "--libs", "cairo", "xkbcommon", "wayland-client")} -lm')
+tools = [f'{D}/bin/argonix-tablet', f'{D}/bin/argonix-voice', f'{LIB}/argonix-mic.so', f'{D}/bin/argon-screen-hold', f'{D}/bin/argonix-volumes', f'{D}/bin/argonix-update-notify', f'{D}/bin/argon-fans', f'{D}/bin/argon-displays', f'{D}/bin/argon-gpu', f'{D}/bin/argon-polkit-agent']
 w(f'build frameworks: phony {" ".join(libs_built)}')
 w(f'build wm: phony {D}/bin/neuswc')
 w(f'build libraries: phony frameworks {B}/wm.stamp')

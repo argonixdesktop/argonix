@@ -110,6 +110,10 @@ struct compositor_view {
 	bool always_top;
 	// a layer surface that asked for keyboard focus on demand gets it when clicked
 	bool focus_on_click;
+	// people type with it at the lock screen too
+	bool on_screen_keyboard;
+	// how far a panel over the whole screen is moved up for that
+	int32_t slid;
 	// app windows get rounded corners and a drop shadow drawn around them, like macOS
 	uint32_t corner_radius;
 	uint32_t shadow;

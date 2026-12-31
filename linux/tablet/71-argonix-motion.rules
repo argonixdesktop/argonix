@@ -1,0 +1,2 @@
+# tablets, and computers whose keyboard folds away or comes off: who sits in front of it may hear the motion sensor
+ACTION!="remove", SUBSYSTEM=="iio", KERNEL=="iio:device*", TEST=="scan_elements/in_accel_x_en", ATTR{[dmi/id]chassis_type}=="30|31|32", TAG+="uaccess", TAG+="systemd", ENV{SYSTEMD_WANTS}+="argonix-motion@$kernel.service"

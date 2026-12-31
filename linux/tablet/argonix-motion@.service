@@ -1,0 +1,15 @@
+[Unit]
+Description=The motion sensor of a tablet tells when it is turned
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/argonix/bin/argonix-motion %i
+TimeoutStartSec=60
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+SystemCallArchitectures=native

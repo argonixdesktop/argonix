@@ -35,6 +35,12 @@ for try in 1 2 3; do
         sleep 0.05
     done
     if [ -f "$ARGON_DISPLAY_FILE" ]; then
+        # a tablet without its keyboard needs one to type the password with
+        read -r chassis 2> /dev/null < /sys/class/dmi/id/chassis_type || chassis=
+        case ${ARGONIX_CHASSIS:-$chassis} in 30|31|32)
+            ( set -a; . "$ARGON_DISPLAY_FILE"; set +a
+              while kill -0 "$compositor" 2> /dev/null; do ARGONIX_TABLET_LOGIN=1 "$root/bin/argonix-tablet"; sleep 1; done ) >> "$logs/argonix-tablet.log" 2>&1 &
+        esac
         # loginwindow again when it fails on a compositor that runs on. Status 0: somebody logged in
         while kill -0 "$compositor" 2> /dev/null; do
             ( set -a; . "$ARGON_DISPLAY_FILE"; set +a

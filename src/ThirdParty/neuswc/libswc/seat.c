@@ -36,6 +36,7 @@
 #define mouse_lock() ((void)0)
 #define mouse_unlock() ((void)0)
 #endif
+#include "tablet.h"
 #include "touch.h"
 #include "pointer.h"
 #include "screen.h"
@@ -377,6 +378,7 @@ read_event(struct seat *seat, struct libinput_event *event, struct input *in)
 	struct libinput_event_pointer *p;
 	struct libinput_event_keyboard *k;
 	struct libinput_event_touch *t;
+	struct libinput_event_switch *s;
 
 	*in = (struct input){ .type = libinput_event_get_type(event) };
 	switch (in->type) {
@@ -439,6 +441,10 @@ read_event(struct seat *seat, struct libinput_event *event, struct input *in)
 	case LIBINPUT_EVENT_TOUCH_FRAME:
 	case LIBINPUT_EVENT_TOUCH_CANCEL:
 		return true;
+	case LIBINPUT_EVENT_SWITCH_TOGGLE:
+		s = libinput_event_get_switch_event(event);
+		in->state = libinput_event_switch_get_switch_state(s) == LIBINPUT_SWITCH_STATE_ON;
+		return libinput_event_switch_get_switch(s) == LIBINPUT_SWITCH_TABLET_MODE;
 	default:
 		return false;
 	}
@@ -523,8 +529,13 @@ handle_device(struct seat *seat, struct input *in)
 		capabilities = device_capabilities(in->device);
 		if (swc.manager->new_device)
 			swc.manager->new_device(in->device);
+		if (libinput_device_has_capability(in->device, LIBINPUT_DEVICE_CAP_SWITCH) &&
+		    libinput_device_switch_has_switch(in->device, LIBINPUT_SWITCH_TABLET_MODE) > 0)
+			tablet_has_switch();
 	}
 #ifdef __linux__
+	if (is_touchpad(in->device))
+		tablet_touchpad(in->type == LIBINPUT_EVENT_DEVICE_ADDED);
 	track_pointer(in->device, in->type == LIBINPUT_EVENT_DEVICE_ADDED);
 #endif
 	libinput_device_unref(in->device);
@@ -594,6 +605,9 @@ handle_event(struct seat *seat, struct input *in)
 		break;
 	case LIBINPUT_EVENT_TOUCH_CANCEL:
 		touch_handle_cancel();
+		break;
+	case LIBINPUT_EVENT_SWITCH_TOGGLE:
+		tablet_switched(in->state);
 		break;
 	default:
 		break;

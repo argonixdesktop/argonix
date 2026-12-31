@@ -4,6 +4,7 @@
 #include "mode.h"
 #include "output.h"
 #include "screen.h"
+#include "tablet.h"
 #include "util.h"
 
 #include <errno.h>
@@ -249,10 +250,14 @@ displays_save(void)
 {
 	struct display_setup now, *setups;
 	char path[1024], temporary[1040];
-	int count = read_setups(&setups);
+	int count = read_setups(&setups), transform;
+	struct display_state *built_in;
 	FILE *file;
 
 	displays_current(&now);
+	// turned along with the computer, which ends when its keyboard is back
+	if (tablet_turned(&transform) && (built_in = displays_find(&now, screen_output(screen_built_in()))))
+		built_in->transform = transform;
 	if (!setups_path(path, sizeof(path), true))
 		goto done;
 	snprintf(temporary, sizeof(temporary), "%s.new", path);

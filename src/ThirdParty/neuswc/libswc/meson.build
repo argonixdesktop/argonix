@@ -46,6 +46,7 @@ libswc_src = files(
   'tearing.c',
   'alpha_modifier.c',
   'swc.c',
+  'tablet.c',
   'util.c',
   'view.c',
   'wayland_buffer.c',

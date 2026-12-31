@@ -2221,6 +2221,8 @@ compositor_create_view(struct surface *surface)
 	view->visible = false;
 	view->always_top = false;
 	view->focus_on_click = false;
+	view->on_screen_keyboard = false;
+	view->slid = 0;
 	view->corner_radius = 0;
 	view->shadow = 0;
 	view->shadow_drawn = false;
@@ -2924,8 +2926,9 @@ covered(void)
 		wl_list_for_each(view, &compositor.views, link) {
 			const struct swc_rectangle *g = &view->base.geometry;
 
+			// one that slid up has the on-screen keyboard below it
 			if (view->visible && view->buffer && g->x <= s->x && g->y <= s->y && g->x + (int32_t)g->width >= s->x + (int32_t)s->width &&
-			    g->y + (int32_t)g->height >= s->y + (int32_t)s->height)
+			    g->y + view->slid + (int32_t)g->height >= s->y + (int32_t)s->height)
 				found = true;
 		}
 		if (!found)

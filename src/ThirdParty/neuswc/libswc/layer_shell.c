@@ -7,6 +7,7 @@
 #include "screen.h"
 #include "seat.h"
 #include "session_lock.h"
+#include "tablet.h"
 #include "surface.h"
 #include "util.h"
 #include "view.h"
@@ -234,7 +235,7 @@ update_position(struct layer_surface *surface)
 		                2;
 	}
 
-	view_move(&surface->view->base, x, y);
+	view_move(&surface->view->base, x, y - surface->view->slid);
 }
 
 static void
@@ -471,6 +472,8 @@ handle_attach(struct view_handler *handler)
 
 	surface->mapped = mapped;
 	update_usable_geometry(surface);
+	if (surface->view->on_screen_keyboard)
+		tablet_keyboard_changed(surface->view, mapped && surface->current.exclusive_zone > 0);
 }
 
 static void
@@ -710,6 +713,11 @@ layer_surface_new(struct wl_client *client, uint32_t version, uint32_t id,
 	layer_surface->screen = screen;
 	layer_surface->on_main = on_main;
 	layer_surface->cover = strcmp(namespace, "argonix-boot-cover") == 0;
+	if (strcmp(namespace, TABLET_KEYBOARD) == 0 && tablet_is_helper(client)) {
+		// over the lock screen as well
+		layer_surface->cover = true;
+		layer_surface->view->on_screen_keyboard = true;
+	}
 	layer_surface->under_dock = strcmp(namespace, "argonix-under-dock") == 0;
 	layer_surface->current.layer = layer;
 	layer_surface->current.exclusive_zone = 0;

@@ -64,6 +64,7 @@ An assistant that is part of the desktop. Say "Hey Argonix", or click its icon a
 | **Games** | Steam, a choice of graphics card per program, tearing control for full-screen games |
 | **A way back** | the system is saved before every update |
 | **Safety** | a firewall that is on, signed packages, disk encryption if you want it |
+| **Tablets** | with the keyboard off, one on the screen, and a picture that turns with the tablet |
 | **Old and new computers** | the installer picks the packages that suit the processor |
 
 ## Get it

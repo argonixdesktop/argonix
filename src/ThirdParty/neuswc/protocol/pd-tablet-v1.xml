@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="pd_tablet_v1">
+  <copyright>
+    Copyright (c) 2026 The PureDarwin Project
+    SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+  </copyright>
+
+  <interface name="pd_tablet_v1" version="1">
+    <description summary="a computer used without its keyboard">
+      For the program that draws the on-screen keyboard and turns the display, argonix-tablet next to the
+      compositor's own program. No other program sees this.
+    </description>
+
+    <request name="destroy" type="destructor"/>
+
+    <request name="key">
+      <description summary="a key of the on-screen keyboard">
+        An evdev key code, for the window that has the keyboard. Keys still down when the client goes are let go.
+      </description>
+      <arg name="key" type="uint"/>
+      <arg name="pressed" type="uint"/>
+    </request>
+
+    <request name="turn">
+      <description summary="turn the built-in display">
+        Quarter turns counter-clockwise from how the person set the display up, 0 to 3. It is not remembered, and ends
+        with tablet mode or with the client.
+      </description>
+      <arg name="quarters" type="uint"/>
+    </request>
+
+    <event name="state">
+      <description summary="how the computer is used">
+        Sent on bind and at each change.
+      </description>
+      <arg name="tablet" type="uint" summary="1 without its keyboard"/>
+      <arg name="locked" type="uint" summary="1 while the screen is locked"/>
+    </event>
+  </interface>
+</protocol>

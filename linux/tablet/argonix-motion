@@ -1,0 +1,16 @@
+#!/bin/bash
+# argonix-motion iio:deviceN: from now on the kernel hands on what the motion sensor says by itself. Asking it instead can take
+# seconds for an answer while the computer lies still. Run by udev on tablets only, argonix-tablet listens
+set -u
+d=/sys/bus/iio/devices/$1; cd "$d" || exit 1
+echo 0 > buffer/enable
+for e in scan_elements/*_en; do
+    case $e in */in_accel_[xyz]_en) echo 1 > "$e";; *) echo 0 > "$e";; esac
+done
+if [ -z "$(cat trigger/current_trigger 2> /dev/null)" ]; then
+    want=$(cat name)-dev${1#iio:device}
+    for t in /sys/bus/iio/devices/trigger*/name; do
+        [ "$(cat "$t" 2> /dev/null)" != "$want" ] || echo "$want" > trigger/current_trigger
+    done
+fi
+echo 1 > buffer/enable

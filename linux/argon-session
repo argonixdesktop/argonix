@@ -53,9 +53,10 @@ keep() {
     (
         child=
         trap finish TERM HUP
+        case $1 in bin) program=bin/$2;; *) program=$1/$2.app/Contents/MacOS/$2;; esac
         while kill -0 "$compositor" 2> /dev/null; do
             start=$(date +%s)
-            ARGON_KEPT=1 "$ARGON_ROOT/$1/$2.app/Contents/MacOS/$2" ${3:+"$3"} >> "$logs/$2.log" 2>&1 &
+            ARGON_KEPT=1 "$ARGON_ROOT/$program" ${3:+"$3"} >> "$logs/$2.log" 2>&1 &
             child=$!
             wait "$child"
             echo "argon-session: $2 exited with status $?" >> "$logs/$2.log"
@@ -112,6 +113,9 @@ start_compositor() {
     keep System/Library/CoreServices ForceQuit
     keep System/Library/CoreServices NotificationCenter
     keep System/Library/CoreServices LockScreen
+    # the on-screen keyboard and the turning display, for computers whose keyboard folds away or comes off
+    read -r chassis 2> /dev/null < /sys/class/dmi/id/chassis_type || chassis=
+    case ${ARGONIX_CHASSIS:-$chassis} in 30|31|32) keep bin argonix-tablet;; esac
     # programs that need an administrator's rights ask through it. Status 2: no login session to answer for
     (
         child=
