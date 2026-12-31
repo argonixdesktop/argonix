@@ -117,7 +117,9 @@ static NSString *words(NSDictionary *page, NSString *key)
     _buttons[1] = _buttons[2] = NSZeroRect;
     NSString *show = NSLocalizedString(@"Show Me", @"");
     CGFloat w = [show sizeWithAttributes:PDText(PDFont(@"Inter-Medium", 13), PDFixed(0))].width + 36;
-    [self button:1 title:show right:24 + w strong:NO];
+    // some things are nowhere to be opened
+    if (page[@"open"] != nil)
+        [self button:1 title:show right:24 + w strong:NO];
     if (_page > 0) {
         NSString *back = NSLocalizedString(@"Back", @"");
 
