@@ -21,6 +21,9 @@
 
 @class PDKeyCatcher;
 
+// text shortened with … at its end where it is wider than width
+NSString *lookoutFitted(NSString *text, NSDictionary *attrs, CGFloat width);
+
 @interface MenuBarView : NSView {
     id<MenuBarViewDelegate> _delegate;
     NSDictionary *_menuData;

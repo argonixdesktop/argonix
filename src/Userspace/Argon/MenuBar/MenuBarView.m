@@ -251,7 +251,7 @@ static void lookoutCentred(NSString *text, NSDictionary *attrs, CGFloat midX, CG
 @end
 
 // shortened at its end where it is too wide
-static NSString *lookoutFitted(NSString *text, NSDictionary *attrs, CGFloat width)
+NSString *lookoutFitted(NSString *text, NSDictionary *attrs, CGFloat width)
 {
     NSUInteger low = 0, high = [text length];
 

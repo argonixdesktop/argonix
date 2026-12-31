@@ -61,16 +61,10 @@ static void label(NSString *s, NSRect r, int size, BOOL bold, NSColor *color, BO
             ?: [NSFont systemFontOfSize:size],
         NSForegroundColorAttributeName : color
     };
+    // AppKit here does not shorten by NSLineBreakByTruncatingTail
+    s = lookoutFitted(s, a, r.size.width);
     NSSize dim = [s sizeWithAttributes:a];
-    if (dim.width > r.size.width) {
-        NSMutableParagraphStyle *style = [[[NSMutableParagraphStyle alloc] init] autorelease];
-        [style setLineBreakMode:NSLineBreakByTruncatingTail];
-        NSMutableDictionary *attrs = [NSMutableDictionary dictionaryWithDictionary:a];
-        [attrs setObject:style forKey:NSParagraphStyleAttributeName];
-        [s drawInRect:r withAttributes:attrs];
-    } else
-        [s drawAtPoint:NSMakePoint(round(center ? NSMidX(r) - dim.width / 2 : r.origin.x), round(NSMidY(r) - dim.height / 2))
-            withAttributes:a];
+    [s drawAtPoint:NSMakePoint(round(center ? NSMidX(r) - dim.width / 2 : r.origin.x), round(NSMidY(r) - dim.height / 2)) withAttributes:a];
 }
 static NSString *string(const char *s) { return [NSString stringWithUTF8String:s] ?: @""; }
 

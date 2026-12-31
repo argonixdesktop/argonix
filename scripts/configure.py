@@ -278,7 +278,7 @@ app('WhatsNew', CS, [], '', f'-I{U}/UtilityKit', sources=[wn/'main.m', U/'Utilit
 fb = S/'linux/feedback'
 app('Feedback', UT, [], '', f'-I{U}/UtilityKit', sources=[fb/'main.m', U/'UtilityKit/PDUtility.m'], plist=fb/'Info.plist')
 fq = S/'linux/forcequit'
-app('ForceQuit', CS, [], '', f'-I{fq}', sources=[fq/'main.m', fq/'ForceQuit.m'], plist=fq/'Info.plist')
+app('ForceQuit', CS, [], '', f'-I{fq} -I{U}/UtilityKit', sources=[fq/'main.m', fq/'ForceQuit.m', U/'UtilityKit/PDUtility.m'], plist=fq/'Info.plist')
 app('SecurityAgent', CS, sources=[U/'loginwindow/SecurityAgent.m', U/'loginwindow/LoginStyle.m'], plist=U/'loginwindow/SecurityAgent-Info.plist', cflags=f'-I{U}/loginwindow')
 app('loginwindow', CS, [], '', f'-I{S}/linux/login -I{S}/linux/lock -I{U}/Dock', sources=[U/'loginwindow/main.m', U/'loginwindow/LoginStyle.m'])
 g = B/'gen/lock'

@@ -16,7 +16,7 @@ def objects(bus, sender, path, iface, method, args, invocation):
     devices = {
         adapter: {interface: {"Powered": GLib.Variant("b", powered)}},
         adapter + "/dev_01": {"org.bluez.Device1": {
-            "Alias": GLib.Variant("s", "Test Headset"),
+            "Alias": GLib.Variant("s", "Xbox Wireless Controller"),
             "Connected": GLib.Variant("b", powered),
             "Adapter": GLib.Variant("o", adapter)}}}
     invocation.return_value(GLib.Variant("(a{oa{sa{sv}}})", (devices,)))

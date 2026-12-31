@@ -17,7 +17,7 @@ playing = True
 def read(bus, sender, path, interface, name):
     if name == "PlaybackStatus":
         return GLib.Variant("s", "Playing" if playing else "Paused")
-    return GLib.Variant("a{sv}", {"xesam:title": GLib.Variant("s", "Northern Lights"),
+    return GLib.Variant("a{sv}", {"xesam:title": GLib.Variant("s", "Northern Lights over the Long Cold Harbour"),
                                     "xesam:artist": GLib.Variant("as", ["Argon Test Player"])})
 
 def action(bus, sender, path, interface, method, args, invocation):

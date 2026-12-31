@@ -2,6 +2,7 @@
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 
 #import "ForceQuit.h"
+#import "PDUtility.h"
 #include <errno.h>
 #include <libproc.h>
 #include <sched.h>
@@ -160,19 +161,17 @@ static BOOL isSession(pid_t pid)
     for (FQApp *app in apps) {
         BOOL on = [app->key isEqualToString:selected];
         NSColor *text = on ? [NSColor whiteColor] : [NSColor colorWithCalibratedWhite:dark ? .92 : .1 alpha:1];
-        NSMutableParagraphStyle *cut = [[[NSMutableParagraphStyle alloc] init] autorelease];
         NSDictionary *attrs;
         NSSize size;
 
-        [cut setLineBreakMode:NSLineBreakByTruncatingTail];
-        attrs = @{ NSFontAttributeName: [NSFont systemFontOfSize:13], NSForegroundColorAttributeName: text, NSParagraphStyleAttributeName: cut };
+        attrs = @{ NSFontAttributeName: [NSFont systemFontOfSize:13], NSForegroundColorAttributeName: text };
         if (on) {
             [[NSColor selectedContentBackgroundColor] setFill];
             [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(0, y + 1, NSWidth([self bounds]), ROW - 2) xRadius:6 yRadius:6] fill];
         }
         [app->icon drawInRect:NSMakeRect(9, y + 6, 24, 24) fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:1 respectFlipped:YES hints:nil];
         size = [app->name sizeWithAttributes:attrs];
-        [app->name drawInRect:NSMakeRect(43, y + floor((ROW - size.height) / 2), NSWidth([self bounds]) - 52, size.height + 1) withAttributes:attrs];
+        [PDFitted(app->name, attrs, NSWidth([self bounds]) - 52) drawAtPoint:NSMakePoint(43, y + floor((ROW - size.height) / 2)) withAttributes:attrs];
         y += ROW;
     }
 }
