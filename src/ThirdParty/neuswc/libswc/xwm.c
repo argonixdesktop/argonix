@@ -38,6 +38,7 @@
 #include "util.h"
 #include "view.h"
 #include "window.h"
+#include "window_snap.h"
 #include "xserver.h"
 #include "xwm_private.h"
 
@@ -890,12 +891,17 @@ show_window(struct xwl_window *window)
 	window_manage(base);
 	// after window.c's own handler, which finishes a pending move first
 	wl_list_insert(base->view->base.handlers.prev, &window->view_handler.link);
+	// it is looked at right away whether it fits where it goes
+	view_move(&base->view->base, x, y);
 	if (base->view->base.buffer)
 		base->view_handler.impl->attach(&base->view_handler);
 	swc_window_set_position(&base->base, x, y);
 	swc_window_to_wanted_screen(&base->base);
 	handle_view_move(&window->view_handler);
 	apply_frame(window);
+	// without a picture yet it is done with the first one
+	if (base->seen)
+		window_fit(base);
 	fetch(window, ATOM(_NET_WM_ICON), handle_property);
 	write_client_list();
 	if (window->iconic_start) {

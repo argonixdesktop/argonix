@@ -56,6 +56,10 @@ struct window {
 	bool has_buffer;
 	// has been on screen: from then on its place is the person's
 	bool seen;
+	// its program says where it goes, as AppKit's do
+	bool places_itself;
+	// the size it had when it was last looked at whether it is all on its screen, see window_fit
+	uint32_t fit_width, fit_height;
 	unsigned mode;
 
 	struct {

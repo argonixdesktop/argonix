@@ -657,7 +657,7 @@ static void
 handle_attach(struct view_handler *handler)
 {
 	struct window *window = wl_container_of(handler, window, view_handler);
-	bool has_buffer = window->view->base.buffer != NULL;
+	bool has_buffer = window->view->base.buffer != NULL, first = has_buffer && !window->seen;
 
 	if (window->configure.acknowledged) {
 		flush(window);
@@ -669,8 +669,10 @@ handle_attach(struct view_handler *handler)
 			window->resize.settling = false;
 	}
 	window->configure.pending = false;
-	if (has_buffer == window->has_buffer)
+	if (has_buffer == window->has_buffer) {
+		window_fit_grown(window);
 		return;
+	}
 	window->has_buffer = has_buffer;
 	if (!has_buffer && window->handler->unmapped)
 		window->handler->unmapped(window->handler_data);
@@ -688,6 +690,9 @@ handle_attach(struct view_handler *handler)
 		pd_decoration_window_mapped(window);
 	else
 		pd_decoration_window_unmapped(window);
+	// now that it is known whether it has a strip
+	if (first)
+		window_fit(window);
 }
 
 static void
@@ -749,6 +754,8 @@ window_initialize(struct window *window, const struct window_impl *impl,
 	window->handler = &null_handler;
 	window->has_buffer = false;
 	window->seen = false;
+	window->places_itself = false;
+	window->fit_width = window->fit_height = 0;
 	window->view_handler.impl = &view_handler_impl;
 	window->view->window = window;
 	compositor_apply_window_style(window->view);

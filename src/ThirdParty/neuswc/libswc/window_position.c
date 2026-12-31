@@ -88,6 +88,7 @@ set_position(struct wl_client *client, struct wl_resource *resource, int32_t x, 
 			cascade_position(view, &x, &y);
 		position->placed = true;
 		view->window->base.placed = true;
+		view->window->places_itself = true;
 		swc_window_set_position(&view->window->base, x, y);
 	}
 }

@@ -319,6 +319,7 @@ APPKIT_EXPORT NSString *const NSWindowDidEndLiveResizeNotification;
     BOOL _pdPictureRests;
     // closed, which took its window and backing store from the window server: shown again it gets new ones
     BOOL _pdServerWindowGone;
+    BOOL _pdWasShown;
 }
 
 + (NSWindowDepth)defaultDepthLimit;

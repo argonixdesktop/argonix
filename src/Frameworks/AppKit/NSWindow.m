@@ -407,6 +407,24 @@ static NSRect PDPlaceNewWindow(NSRect rect,NSScreen *screen,NSWindowStyleMask st
    return rect;
 }
 
+static NSRect PDFitNewWindow(NSRect rect,NSRect visible,BOOL resizable,NSSize least) {
+   if(NSWidth(visible)<1 || NSHeight(visible)<1)
+    return rect;
+   if(resizable){
+    rect.size.width=MAX(MIN(NSWidth(rect),NSWidth(visible)),least.width);
+    if(NSHeight(rect)>NSHeight(visible)){
+     CGFloat top=NSMaxY(rect);
+
+     rect.size.height=MAX(NSHeight(visible),least.height);
+     rect.origin.y=top-NSHeight(rect);
+    }
+   }
+   rect.origin.x=MAX(MIN(NSMinX(rect),NSMaxX(visible)-NSWidth(rect)),NSMinX(visible));
+   // where it is still too tall the title bar is what stays in sight
+   rect.origin.y=MIN(MAX(NSMinY(rect),NSMinY(visible)),NSMaxY(visible)-NSHeight(rect));
+   return rect;
+}
+
 // a theme with windowTitleStripAlways gives every titled window a real title bar, the content starts under it
 static NSUInteger PDThemeStyleMask(NSUInteger mask) {
    if((mask & NSTitledWindowMask) && PDThemeMetric(@"windowTitleStripAlways") > 0)
@@ -3133,6 +3151,10 @@ void PDViewControllersAppear(NSView *view, BOOL appear, BOOL recurse);
     NSScreen *screen=[self screen] ? [self screen] : [NSScreen mainScreen];
     NSRect    frame=[self constrainFrameRect:_frame toScreen:screen];
 
+    // when it opens all of it is on its screen, whatever size was saved or asked for. Later it stays where the user left it
+    if(!_pdWasShown && screen!=nil)
+     frame=PDFitNewWindow(frame,[screen visibleFrame],(_styleMask & NSResizableWindowMask)!=0,[self minSize]);
+    _pdWasShown=YES;
     if(!NSEqualRects(frame,_frame))
      [self setFrame:frame display:NO];
    }

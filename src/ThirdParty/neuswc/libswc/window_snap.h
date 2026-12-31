@@ -33,6 +33,12 @@ window_snap_cancel(struct window *window);
 // the client answered with a picture of another size
 void
 window_snap_resized(struct window *window, uint32_t old_width);
+
+// a window that just opened is made to fit between the bars of its screen, and moved so that nothing of it is past the edge
+void window_fit(struct window *window);
+
+// the same for one its program made larger, so that it is past an edge it was not past before
+void window_fit_grown(struct window *window);
 // a bar or the Dock takes more or less room
 void
 window_snap_usable_area_changed(void);

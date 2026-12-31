@@ -1,4 +1,8 @@
 [
+  { "version": 155, "pages": [
+    { "picture": "programs",
+      "title": "Windows open so that all of them fits", "text": "A program that wants a window larger than the screen, or remembers one from a larger display, now opens between the menu bar and the Dock. Nothing hangs over the edge. Where you move a window yourself, it stays.",
+      "title_de": "Fenster passen beim Öffnen auf den Bildschirm", "text_de": "Ein Programm, dessen Fenster größer als der Bildschirm sein will oder sich eines von einem größeren Bildschirm gemerkt hat, öffnet sich jetzt zwischen Menüleiste und Dock. Nichts ragt mehr über den Rand. Wohin du ein Fenster selbst schiebst, dort bleibt es." } ] },
   { "version": 154, "pages": [
     { "picture": "programs",
       "title": "Programs on the display you choose", "text": "With more than one display, right-click a program in the Dock or in Launchpad, choose Open On and pick a display. It always opens there from then on. The green button now fills the display the window is on and no longer moves it to another one.",

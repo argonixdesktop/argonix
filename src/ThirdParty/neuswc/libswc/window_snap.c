@@ -209,6 +209,129 @@ window_snap_resized(struct window *window, uint32_t old_width)
 	}
 }
 
+static bool
+fixed_size(const struct swc_window *w)
+{
+	return (w->max_width && w->max_width <= w->min_width) || (w->max_height && w->max_height <= w->min_height);
+}
+
+// where the window may be, below its strip
+static bool
+room_for(struct window *window, const struct swc_rectangle *at, struct swc_rectangle *room)
+{
+	struct swc_screen *wanted = window->seen && window->fit_width ? NULL : swc_window_get_wanted_screen(&window->base);
+	struct screen *screen = wanted ? NULL : screen_at(at->x + (int32_t)at->width / 2, at->y + (int32_t)at->height / 2);
+	uint32_t strip = window->frame.wanted ? pd_decoration_strip_height() : 0;
+
+	// one much larger than its screen has its middle on another one, or on none
+	if (!wanted && !screen && !(screen = screen_at(at->x, at->y)))
+		screen = window_screen(window);
+	if (!wanted && !screen)
+		return false;
+	*room = wanted ? wanted->usable_geometry : screen->base.usable_geometry;
+	if (room->height <= strip)
+		return false;
+	room->y += (int32_t)strip;
+	room->height -= strip;
+	return true;
+}
+
+static bool
+within(const struct swc_rectangle *r, const struct swc_rectangle *room)
+{
+	return r->x >= room->x && r->y >= room->y && r->x + (int32_t)r->width <= room->x + (int32_t)room->width &&
+	       r->y + (int32_t)r->height <= room->y + (int32_t)room->height;
+}
+
+// Menus, panels and what covers the bars go where they like, so does a window AppKit made without a size to change:
+// it keeps its title bar in sight by itself, and one without a title bar may be meant to cover all
+static bool
+may_fit(struct window *window)
+{
+	return window->mode == WINDOW_MODE_STACKED && !window->snap.edges && !window->snap.restoring && !window->frame.zoomed &&
+	       window->view->pd_level == 0 && window->view->stack_layer == STACK_LAYER_NORMAL && window->view->base.geometry.width &&
+	       !(window->places_itself && fixed_size(&window->base));
+}
+
+// an X game that makes itself exactly as large as the screen and has no strip means to cover the bars. It may have been put below them
+static bool
+covers_screen(struct window *window, const struct swc_rectangle *at)
+{
+	struct screen *screen;
+
+	if (window->frame.wanted || window->places_itself || !window->base.placed)
+		return false;
+	wl_list_for_each(screen, &swc.screens, link) {
+		const struct swc_rectangle *all = &screen->base.geometry;
+
+		if (at->x == all->x && (at->y == all->y || at->y == screen->base.usable_geometry.y) && at->width == all->width && at->height == all->height)
+			return true;
+	}
+	return false;
+}
+
+static struct swc_rectangle
+next_place(struct window *window)
+{
+	struct swc_rectangle at = window->view->base.geometry;
+
+	if (window->move.pending) {
+		at.x = window->move.x;
+		at.y = window->move.y;
+	}
+	if (window->snap.asked) {
+		at.width = window->snap.width;
+		at.height = window->snap.height;
+	}
+	return at;
+}
+
+void
+window_fit(struct window *window)
+{
+	struct swc_rectangle at = next_place(window), room;
+	const struct swc_window *w = &window->base;
+	uint32_t width, height;
+
+	if (!may_fit(window) || covers_screen(window, &at) || !room_for(window, &at, &room))
+		return;
+	window->fit_width = at.width;
+	window->fit_height = at.height;
+	if (within(&at, &room))
+		return;
+	width = MAX(MIN(at.width, room.width), w->min_width);
+	height = MAX(MIN(at.height, room.height), w->min_height);
+	if (!fixed_size(w) && (width != at.width || height != at.height)) {
+		window->fit_width = at.width = width;
+		window->fit_height = at.height = height;
+		ask(window, width, height);
+		// the place waits for the picture of the new size
+		window->configure.pending = true;
+	}
+	at.x = MAX(MIN(at.x, room.x + (int32_t)room.width - (int32_t)at.width), room.x);
+	at.y = MAX(MIN(at.y, room.y + (int32_t)room.height - (int32_t)at.height), room.y);
+	swc_window_set_position(&window->base, at.x, at.y);
+}
+
+void
+window_fit_grown(struct window *window)
+{
+	struct swc_rectangle at = next_place(window), was = at, room;
+	bool grown = at.width > window->fit_width || at.height > window->fit_height;
+
+	if (!window->fit_width || (at.width == window->fit_width && at.height == window->fit_height))
+		return;
+	was.width = window->fit_width;
+	was.height = window->fit_height;
+	window->fit_width = at.width;
+	window->fit_height = at.height;
+	// by the user's hand it may be as large as they like, and one they left partly past an edge stays there
+	if (!grown || window->places_itself || window->snap.asked || window->resize.interaction.active || window->resize.settling ||
+	    window->move.interaction.active || !may_fit(window) || !room_for(window, &was, &room) || !within(&was, &room))
+		return;
+	window_fit(window);
+}
+
 static void
 show(struct window *window, uint32_t edges, struct swc_rectangle area)
 {
