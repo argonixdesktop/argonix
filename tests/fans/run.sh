@@ -3,7 +3,7 @@
 t=$(cd "$(dirname "$0")" && pwd); top=$(cd "$t/../.." && pwd); w=$(mktemp -d); trap 'kill $p 2> /dev/null; rm -rf "$w"' EXIT; p=; bad=0
 b=$w/argon-fans; [ -n "${1:-}" ] && b=$1 || cc -std=gnu17 -g -fsanitize=address,undefined -o "$b" "$top"/linux/fans/{argon-fans,fans}.c || exit 1
 cc -w -shared -fPIC -o "$w/nvml.so" "$t/nvml.c" || exit 1
-export ARGON_FANS_SYS=$w/sys ARGON_FANS_KEPT=$w/kept ARGON_FANS_RUN=$w/run ARGON_FANS_NVML=$w/nvml.so ARGON_FANS_CARD=$w ARGON_FANS_STEP=60 ASAN_OPTIONS=detect_leaks=0
+export ARGON_FANS_SYS=$w/sys ARGON_FANS_KEPT=$w/kept ARGON_FANS_RUN=$w/run ARGON_FANS_TURNED=$w/turned ARGON_FANS_NVML=$w/nvml.so ARGON_FANS_CARD=$w ARGON_FANS_STEP=60 ASAN_OPTIONS=detect_leaks=0
 h=$w/sys/class/hwmon; put() { mkdir -p "$(dirname "$1")"; echo "$2" > "$1"; }
 dev() { mkdir -p "$w/sys/devices/$2" "$h/$1"; ln -s "$w/sys/devices/$2" "$h/$1/device"; }
 put $w/sys/module/nvidia/version 1; put $w/sys/class/dmi/id/chassis_type 3; echo 40 > $w/heat0; echo -1 > $w/fan0; echo -1 > $w/fan1
@@ -32,6 +32,13 @@ chmod 444 $h/hwmon1/pwm2; echo 47000 > $h/hwmon0/temp1_input; is "one that says 
 kill -TERM $p; wait $p; is "at its end all are given back" '[ $(v hwmon1/pwm2_enable)$(v hwmon3/fan1_manual)$(cat $w/fan0)$(cat $w/fan1) = 50-1-1 ] && [ -z "$(ls $w/run)" ]'
 go; is "it starts again" '[ $(v hwmon1/pwm2_enable) = 1 ]'; kill -KILL $p; wait $p 2> /dev/null; "$b" release; is "a crash gives them back too" '[ $(v hwmon1/pwm2_enable)$(cat $w/fan1) = 5-1 ]'
 echo 2 > $h/hwmon2/pwm1_enable; "$b" set $A/1 curve hottest $C; go; is "an AMD card by the hottest" '[ $(v hwmon2/pwm1) = 150 ]'; chmod 444 $h/hwmon2/pwm1_enable; kill -TERM $p; wait $p; is "one that cannot be given back turns fast" '[ $(v hwmon2/pwm1) = 255 ]'
+# what is there
+export XDG_RUNTIME_DIR=$w/login; mkdir -p $w/login; chmod 644 $h/hwmon2/*; rm -f $w/kept; no() { "$b" status | grep -q "^no fan on $1:"; }
+for i in 1 2 3; do echo 255 > $h/hwmon1/pwm$i; done; is "nothing on the third" 'no "Fan 3" && ! no "Fan 1" && ! no "Graphics fan"'
+"$b" set $B/3 manual 100; is "nor at full speed" 'no "Fan 3"'; echo 0 > $h/hwmon1/fan1_input; is "one that turned stays when it rests" '! no "Fan 1"'
+echo 0 > $w/rpm0; echo 0 > $w/rpm1; is "a cool card rests" '! no "RTX 9999 fan 1" && ! no "RTX 9999 fan 2"'; echo 900 > $w/rpm0; is "its second one is none" 'no "RTX 9999 fan 2" && ! no "RTX 9999 fan 1"'; echo 0 > $w/rpm0; is "and is none when it rests" 'no "RTX 9999 fan 2"'
+rm $w/login/* $w/turned/*; is "not after the next login" 'no "Fan 1"'; "$b" set $B/1 manual 10; echo 25 > $h/hwmon1/pwm1; is "one slowed until it stood stays" '! no "Fan 1"'; "$b" set $B/3 manual 0; go; is "one that stands is tried at full speed" '[ $(v hwmon1/pwm3) = 255 ]'; echo 800 > $h/hwmon1/fan1_input; is "then it is as it was set" '[ $(v hwmon1/pwm3) = 0 ] && [ $(v hwmon1/pwm1) = 26 ]'
+echo 0 > $h/hwmon1/fan1_input; is "nothing was there" 'no "Fan 3"'; is "something was there" '! no "Fan 1"'; hup; sleep .2; is "and it is not tried again" '[ $(v hwmon1/pwm3) = 0 ]'; kill -TERM $p; wait $p
 # a laptop whose firmware takes curves
 rm -rf $w/sys $w/kept; put $w/sys/class/dmi/id/chassis_type 10; mkdir -p $w/sys/firmware/acpi; echo "quiet balanced performance" > $w/sys/firmware/acpi/platform_profile_choices; echo balanced > $w/sys/firmware/acpi/platform_profile
 dev hwmon0 platform/asus-nb-wmi; put $h/hwmon0/name asus; put $h/hwmon0/fan1_input 2100; put $h/hwmon0/fan1_label cpu_fan; put $h/hwmon0/pwm1_enable 2

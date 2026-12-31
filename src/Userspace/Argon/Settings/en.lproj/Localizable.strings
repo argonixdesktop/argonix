@@ -1423,10 +1423,6 @@
 "You can install the next update before that" = "You can install the next update before that";
 "Another program controls the fans. Turn it off first." = "Another program controls the fans. Turn it off first.";
 "This fan did not take the change." = "This fan did not take the change.";
-"Hide" = "Hide";
-"Show" = "Show";
-"1 connector where no fan turns" = "1 connector where no fan turns";
-"%d connectors where no fan turns" = "%d connectors where no fan turns";
 "Each mode has its own settings. Hot parts are cooled whatever you set." = "Each mode has its own settings. Hot parts are cooled whatever you set.";
 "From 75 °C on, fans speed up whatever you set, so nothing gets too hot." = "From 75 °C on, fans speed up whatever you set, so nothing gets too hot.";
 "The firmware of this computer runs its fans and offers no way to set them." = "The firmware of this computer runs its fans and offers no way to set them.";

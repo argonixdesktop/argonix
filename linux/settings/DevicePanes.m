@@ -22,7 +22,11 @@ static FanPoint fanHeld[FAN_POINTS];
 static int fanHeldFan = -1, fanHeldPoint;
 // the fan whose slider is held
 static int fanSlid = -1;
-static BOOL fanEmpty;
+static void readFans(void)
+{
+    FansRead(&fanState);
+    FansPresent(&fanState);
+}
 static NSString *licenceShown;
 static NSArray *licenceLines;
 
@@ -299,7 +303,7 @@ static NSString *profileTitle(NSString *name)
     [self runHelper:program arguments:arguments waiting:waiting then:^(int status) {
         // 126: the password window was closed
         [self setMessage:status == 0 || status == 126 ? nil : NSLocalizedString(@"The change could not be made.", @"")];
-        FansRead(&fanState);
+        readFans();
         [self setNeedsDisplay:YES];
     }];
 }
@@ -341,7 +345,7 @@ static NSString *profileTitle(NSString *name)
     [self runHelper:@"argon-fans" arguments:[@[ @"set", @(f->id) ] arrayByAddingObjectsFromArray:what] waiting:nil then:^(int status) {
         [self setMessage:status == 0 || status == 126 ? nil : status == 4 ? NSLocalizedString(@"Another program controls the fans. Turn it off first.", @"")
                                                                           : NSLocalizedString(@"This fan did not take the change.", @"")];
-        FansRead(&fanState);
+        readFans();
         [self setNeedsDisplay:YES];
     }];
 }
@@ -449,9 +453,6 @@ static NSString *fanName(const Fan *f)
     return NSLocalizedString(name, @"");
 }
 
-// a connector on the board with nothing on it. A graphics card's fan rests while it is cool
-static BOOL fanUnused(const Fan *f) { return f->control == FAN_OURS && !f->graphics && f->rpm == 0 && f->mode == FAN_AUTO; }
-
 - (NSArray *)rowsForFan:(int)index
 {
     Fan *f = &fanState.fans[index];
@@ -514,7 +515,7 @@ static BOOL fanUnused(const Fan *f) { return f->control == FAN_OURS && !f->graph
 {
     NSMutableArray *rows = [NSMutableArray array], *modes = [NSMutableArray array];
     BOOL settable = NO, firmware = NO;
-    int unused = 0;
+    int there = 0;
 
     if (_message != nil)
         y = [self lead:_message at:y];
@@ -536,31 +537,26 @@ static BOOL fanUnused(const Fan *f) { return f->control == FAN_OURS && !f->graph
         const Fan *f = &fanState.fans[i];
         NSString *share = f->percent >= 0 ? [NSString stringWithFormat:@"%d %%", f->percent] : nil, *speed = f->rpm > 0 ? [NSString stringWithFormat:NSLocalizedString(@"%d rpm", @""), f->rpm] : nil;
 
+        if (!f->there)
+            continue;
+        there++;
         settable |= f->control != FAN_FIXED;
         firmware |= f->control == FAN_FIRMWARE;
-        if (fanUnused(f)) {
-            unused++;
-            continue;
-        }
         [rows addObject:[self valueRow:fanName(f) value:speed && share ? [NSString stringWithFormat:@"%@  ·  %@", speed, share] : speed ?: f->percent > 0 ? share : NSLocalizedString(@"Resting", @"")]];
     }
-    if (fanState.count == 0)
+    if (there == 0)
         [rows addObject:[self valueRow:NSLocalizedString(@"Fans", @"") value:NSLocalizedString(@"This computer does not tell", @"")]];
     y = [self title:NSLocalizedString(@"Now", @"") at:y];
     y = [self card:rows at:y];
     for (int i = 0; i < fanState.count; i++) {
-        if (fanState.fans[i].control == FAN_FIXED || (fanUnused(&fanState.fans[i]) && !fanEmpty))
+        if (fanState.fans[i].control == FAN_FIXED || !fanState.fans[i].there)
             continue;
         y = [self title:fanName(&fanState.fans[i]) at:y];
         y = [self card:[self rowsForFan:i] at:y];
     }
-    if (unused > 0)
-        y = [self card:@[ [self buttonRow:fanEmpty ? NSLocalizedString(@"Hide", @"") : NSLocalizedString(@"Show", @"")
-                                     note:unused == 1 ? NSLocalizedString(@"1 connector where no fan turns", @"") : [NSString stringWithFormat:NSLocalizedString(@"%d connectors where no fan turns", @""), unused]
-                                   action:^{ fanEmpty = !fanEmpty; [self setNeedsDisplay:YES]; }] ] at:y];
     if (settable)
         y = [self lead:firmware ? NSLocalizedString(@"Each mode has its own settings. Hot parts are cooled whatever you set.", @"") : NSLocalizedString(@"From 75 °C on, fans speed up whatever you set, so nothing gets too hot.", @"") at:y];
-    else if (fanState.count > 0 || FansPortable())
+    else if (there > 0 || FansPortable())
         y = [self lead:NSLocalizedString(@"The firmware of this computer runs its fans and offers no way to set them.", @"") at:y];
     else
         y = [self lead:NSLocalizedString(@"No fans were found that this computer lets anybody set.", @"") at:y];
@@ -868,7 +864,7 @@ static NSString *zoneRegion;
     if (fanHeldFan >= 0 || fanSlid >= 0)
         return;
     was = fanState;
-    FansRead(&fanState);
+    readFans();
     if (memcmp(&was, &fanState, sizeof(was)) != 0)
         [self setNeedsDisplay:YES];
 }
@@ -896,7 +892,7 @@ static NSString *zoneRegion;
     if ([pane isEqualToString:@"fans"]) {
         BOOL board = NO;
 
-        FansRead(&fanState);
+        readFans();
         for (int i = 0; i < fanState.count; i++)
             board |= !fanState.fans[i].graphics;
         // looked for at each start, but not yet since an update brought it

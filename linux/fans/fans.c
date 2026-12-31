@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 // a test's, never for root
@@ -488,4 +489,105 @@ int FansParse(const char *s, FanPoint p[FAN_POINTS])
         s += used + 1;
     }
     return FansCurveCheck(p);
+}
+
+// what turned since the login, one id by line, in a folder that is gone after it
+static int seen(const char *id, int add)
+{
+    static char all[8192];
+    static int ready;
+    const char *home = getenv("XDG_RUNTIME_DIR");
+    char path[300], line[100];
+    FILE *f;
+
+    snprintf(path, sizeof(path), "%s/argonix-fans-seen", home ? home : "");
+    snprintf(line, sizeof(line), "\n%s\n", id);
+    if (!ready) {
+        ready = 1;
+        strcpy(all, "\n");
+        if (home && (f = fopen(path, "r"))) {
+            size_t n = fread(all + 1, 1, sizeof(all) - 2, f);
+            all[n + 1] = 0;
+            fclose(f);
+        }
+    }
+    if (strstr(all, line))
+        return 1;
+    if (!add || strlen(all) + strlen(id) + 2 > sizeof(all))
+        return 0;
+    strcat(all, line + 1);
+    if (home && (f = fopen(path, "a"))) {
+        fputs(line + 1, f);
+        fclose(f);
+    }
+    return 0;
+}
+
+void FansTurnedPath(const char *id, char *path, unsigned long size)
+{
+    int n = snprintf(path, size, "%s/", instead("ARGON_FANS_TURNED", "/run/argonix-fans-turned"));
+    snprintf(path + n, size - (size_t)n, "%s", id);
+    for (char *c = path + n; *c; c++)
+        if (*c == '/')
+            *c = '+';
+}
+
+int FansTurned(const char *id)
+{
+    char path[400];
+    FansTurnedPath(id, path, sizeof(path));
+    FILE *f = fopen(path, "r");
+    int c = f ? fgetc(f) : EOF;
+    if (f)
+        fclose(f);
+    return c == '1' ? 1 : c == '0' ? 0 : -1;
+}
+
+static int turned(const char *id) { return seen(id, 0) || FansTurned(id) == 1; }
+
+static int missing(const FanState *s, const Fan *f)
+{
+    // a laptop's rests, and so does one of a firmware that sets it
+    if (f->rpm != 0 || f->control == FAN_FIRMWARE || turned(f->id))
+        return 0;
+    if (!f->graphics) {
+        // one that somebody slowed down may stand for that, until argon-fans has tried it
+        if (f->control == FAN_OURS && f->mode != FAN_AUTO && f->percent < 40 && FansTurned(f->id) < 0)
+            return 0;
+        return f->control == FAN_OURS || !FansPortable();
+    }
+    // a cool card rests, all of it. Where another one of the same card turns, this one would too
+    for (int i = 0; i < s->count; i++)
+        if (&s->fans[i] != f && s->fans[i].graphics && s->fans[i].own == f->own && f->own >= 0 && (s->fans[i].rpm > 0 || turned(s->fans[i].id)))
+            return 1;
+    return 0;
+}
+
+void FansPresent(FanState *s)
+{
+    static struct { char id[96]; time_t since; } gone[FAN_MAX];
+    static int before;
+    struct timespec now;
+
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    for (int i = 0; i < s->count; i++)
+        if (s->fans[i].rpm > 0)
+            seen(s->fans[i].id, 1);
+    for (int i = 0; i < s->count; i++) {
+        Fan *f = &s->fans[i];
+        if (strcmp(gone[i].id, f->id) != 0) {
+            snprintf(gone[i].id, sizeof(gone[i].id), "%s", f->id);
+            gone[i].since = 0;
+        }
+        f->there = 1;
+        if (!missing(s, f)) {
+            gone[i].since = 0;
+            continue;
+        }
+        // one that was just told to turn needs a moment for it
+        if (!gone[i].since)
+            gone[i].since = before ? now.tv_sec : now.tv_sec - 6;
+        f->there = now.tv_sec - gone[i].since < 6;
+    }
+    before = 1;
 }

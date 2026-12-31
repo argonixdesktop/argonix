@@ -1609,10 +1609,6 @@
 "You can install the next update before that" = "Das nächste Update lässt sich auch vorher installieren";
 "Another program controls the fans. Turn it off first." = "Ein anderes Programm steuert die Lüfter. Schalte es zuerst aus.";
 "This fan did not take the change." = "Dieser Lüfter hat die Änderung nicht angenommen.";
-"Hide" = "Ausblenden";
-"Show" = "Einblenden";
-"1 connector where no fan turns" = "1 Anschluss, an dem sich kein Lüfter dreht";
-"%d connectors where no fan turns" = "%d Anschlüsse, an denen sich kein Lüfter dreht";
 "Each mode has its own settings. Hot parts are cooled whatever you set." = "Jeder Modus hat eigene Einstellungen. Heiße Teile werden immer gekühlt.";
 "From 75 °C on, fans speed up whatever you set, so nothing gets too hot." = "Ab 75 °C drehen Lüfter immer schneller, damit nichts zu heiß wird.";
 "The firmware of this computer runs its fans and offers no way to set them." = "Die Firmware dieses Computers steuert die Lüfter und lässt sie nicht einstellen.";

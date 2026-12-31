@@ -13,6 +13,8 @@ int nvmlDeviceGetUUID(void *d, char *s, unsigned n) { snprintf(s, n, "GPU-1234")
 int nvmlDeviceGetTemperature(void *d, int w, unsigned *t) { int v = get("heat", 0); *t = v; return v < 0; }
 int nvmlDeviceGetNumFans(void *d, unsigned *n) { *n = 2; return 0; }
 int nvmlDeviceGetFanSpeed_v2(void *d, unsigned f, unsigned *s) { int v = get("fan", f); *s = v < 0 ? 0 : v; return 0; }
+// {version, fan, speed}
+int nvmlDeviceGetFanSpeedRPM(void *d, unsigned *i) { int v = get("rpm", i[1]); i[2] = v; return v < 0; }
 int nvmlDeviceGetMinMaxFanSpeed(void *d, unsigned *a, unsigned *b) { *a = 30; *b = 100; return 0; }
 int nvmlDeviceSetFanSpeed_v2(void *d, unsigned f, unsigned s) { put("fan", f, s); return 0; }
 int nvmlDeviceSetDefaultFanSpeed_v2(void *d, unsigned f) { put("fan", f, -1); return 0; }

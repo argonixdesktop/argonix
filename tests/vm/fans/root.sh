@@ -6,7 +6,7 @@ put $h/hwmon1/name nct6798; ln -s /run/dev/platform/nct6775.656 $h/hwmon1/device
 for i in 1 2 3 4; do put $h/hwmon1/fan${i}_input $((i * 410)); put $h/hwmon1/pwm$i 90; put $h/hwmon1/pwm${i}_enable 5; done; echo 0 > $h/hwmon1/fan3_input; echo 0 > $h/hwmon1/fan4_input
 put $h/hwmon2/name amdgpu; ln -s /run/dev/pci/0000:03:00.0 $h/hwmon2/device; put $h/hwmon2/temp1_input 61000; put $h/hwmon2/fan1_input 1200; put $h/hwmon2/pwm1 80; put $h/hwmon2/pwm1_enable 2
 chmod 755 /run/hw /run/hw/*; mount --bind $h /sys/class/hwmon || mount -t tmpfs none /sys/class/hwmon
-sed 's|/usr/lib/argonix/bin|/argon/bin|' /out/argonix-fans.service > /etc/systemd/system/argonix-fans.service; sed 's|/usr/lib/argonix/bin/argon-fans|/argon/bin/argon-fans|' /out/org.argonix.policy > /usr/share/polkit-1/actions/org.argonix.policy; systemctl daemon-reload; systemctl restart polkit
+sed 's|/usr/lib/argonix/bin|/argon/bin|' /out/argonix-fans.service > /etc/systemd/system/argonix-fans.service; sed 's|/usr/lib/argonix/bin/argon-fans|/argon/bin/argon-fans|' /out/org.argonix.policy > /usr/share/polkit-1/actions/org.argonix.policy; rm -f /etc/argonix/fans; systemctl daemon-reload; systemctl restart polkit
 f=/home/tester/.config/org.puredarwin.Settings.plist; until pgrep -x Dock > /dev/null; do sleep .3; done; sleep 3; mkdir -p /home/tester/.config
 python3 -I -c "import plistlib; plistlib.dump({'OpenPane': 'fans'}, open('$f', 'wb'))"; chown -R tester: /home/tester/.config; touch /out/ready
 w=/sys/class/hwmon; [ -e $w/hwmon1/pwm1 ] || { echo "FAIL: no made-up fans"; echo done; exit; }

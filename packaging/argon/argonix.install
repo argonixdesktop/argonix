@@ -5,4 +5,5 @@ names() {
     if grep -q '^hosts:.* resolve' $f; then sed -i '/^hosts:/s/ resolve/ mdns_minimal [NOTFOUND=return] resolve/' $f; else sed -i '/^hosts:/s/ dns/ mdns_minimal [NOTFOUND=return] dns/' $f; fi
 }
 post_install() { names; }
-post_upgrade() { names; }
+# the fans go on with the new one, there is only something running where somebody set them
+post_upgrade() { names; [ ! -d run/systemd/system ] || usr/bin/systemctl --quiet try-restart argonix-fans.service 2> /dev/null || :; }

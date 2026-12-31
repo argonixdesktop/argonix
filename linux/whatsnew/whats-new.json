@@ -1,4 +1,8 @@
 [
+  { "version": 157, "pages": [
+    { "picture": "programs", "open": "fans",
+      "title": "Only the fans you have", "text": "Settings, Fans no longer shows connectors where no fan was found, on the board or on a graphics card. A fan that rests because it is cool, or because you slowed it down, stays.",
+      "title_de": "Nur die Lüfter, die es gibt", "text_de": "Einstellungen, Lüfter zeigt keine Anschlüsse mehr, an denen kein Lüfter gefunden wurde, weder an der Hauptplatine noch an einer Grafikkarte. Ein Lüfter, der steht, weil es kühl ist oder weil du ihn gedrosselt hast, bleibt." } ] },
   { "version": 156, "pages": [
     { "picture": "programs", "open": "fans",
       "title": "Your fans, your way", "text": "Settings, Fans now has every fan the computer lets anybody set: the ones on a desktop's board, those of NVIDIA and AMD graphics cards and a Mac's. Leave a fan on Automatic, set its speed by hand, or draw a curve and choose the temperature it follows. When something gets hot, fans speed up whatever you set.",

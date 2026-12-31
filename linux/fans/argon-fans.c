@@ -323,13 +323,48 @@ static int turn(const Fan *f, int pwm)
 }
 
 // one of its own, with how warm it takes its part to be: a processor jumps by twenty degrees in a moment, and the fan would howl along
-typedef struct { double heat; int set, lost, off; } Hold;
+// tries counts the rounds one that stands was given full speed, to see whether there is a fan
+typedef struct { double heat; int set, lost, off, tries; } Hold;
 
 static double follow(double was, int now)
 {
     if (was < 0 || now >= 85)
         return now;
     return was + (now - was) * (now > was ? .4 : .12);
+}
+
+static void turned(const char *id, int did)
+{
+    char path[400];
+
+    if (FansTurned(id) == did)
+        return;
+    FansTurnedPath("", path, sizeof(path));
+    mkdir(path, 0755);
+    FansTurnedPath(id, path, sizeof(path));
+    put(path, did ? "1\n" : "0\n");
+}
+
+// A fan that was slowed until it stands looks like a connector with nothing on it. Once after a start it gets full speed for some
+// seconds, then it is known. Returns the speed for now
+static int tried(const Fan *f, Hold *h, int pwm)
+{
+    enum { TRIES = 3 };
+
+    if (f->graphics || f->apple || f->rpm < 0 || h->tries > TRIES)
+        return pwm;
+    int rpm = sys_get(f->path, "fan%d_input", f->number);
+    if (rpm > 0 || FansTurned(f->id) >= 0) {
+        if (rpm > 0)
+            turned(f->id, 1);
+        h->tries = TRIES + 1;
+        return pwm;
+    }
+    if (h->tries++ < TRIES)
+        return 255;
+    if (rpm == 0)
+        turned(f->id, 0);
+    return pwm;
 }
 
 static int wanted(const FanState *s, const Fan *f, Hold *h)
@@ -391,10 +426,10 @@ static int run_on(void)
                 memcpy(was[i], s.fans[i].id, sizeof(was[i])), old[i] = hold[i];
             FansRead(&s);
             for (int i = 0; i < s.count; i++) {
-                hold[i] = (Hold){ -1, -1, 0, 0 };
+                hold[i] = (Hold){ -1, -1, 0, 0, 0 };
                 for (int k = 0; k < count; k++)
                     if (strcmp(was[k], s.fans[i].id) == 0)
-                        hold[i].heat = old[k].heat, hold[i].lost = old[k].lost, hold[i].off = again ? 0 : old[k].off;
+                        hold[i].heat = old[k].heat, hold[i].lost = old[k].lost, hold[i].tries = old[k].tries, hold[i].off = again ? 0 : old[k].off;
             }
             again = 0;
         } else {
@@ -404,6 +439,8 @@ static int run_on(void)
             const Fan *f = &s.fans[i];
             Hold *h = &hold[i];
 
+            if (whole && f->rpm > 0)
+                turned(f->id, 1);
             // one that said no is asked again every now and then, it may just have woken up
             if (f->control != FAN_OURS || (h->off && !whole))
                 continue;
@@ -423,6 +460,7 @@ static int run_on(void)
                 continue;
             }
             h->lost = 0;
+            pwm = tried(f, h, pwm);
             if (pwm == h->set && !whole)
                 continue;
             if ((h->set < 0 && !take(f)) || !turn(f, pwm)) {
@@ -533,6 +571,8 @@ static int set_fan(FanState *s, Fan *f, int argc, char **argv)
         }
         if (others())
             return 4;
+        if (f->rpm > 0)
+            turned(f->id, 1);
         // some drivers have the files and still say no: tried before it is kept
         int now = f->percent < 0 ? 128 : (f->percent * 255 + 50) / 100, least = FansLeast(s->temperature);
         if (!take(f) || !turn(f, now < least ? least : now)) {
@@ -672,10 +712,11 @@ static int probe(void)
     return 0;
 }
 
-static int status(const FanState *s)
+static int status(FanState *s)
 {
     static const char *const modes[] = { "automatic", "by hand", "curve" }, *const who[] = { "cannot be set", "curve in the firmware", "can be set" };
 
+    FansPresent(s);
     printf("profile %s of", s->profile[0] ? s->profile : "none");
     for (int i = 0; i < s->profiles; i++)
         printf(" %s", s->choices[i]);
@@ -684,7 +725,7 @@ static int status(const FanState *s)
         printf("%s: %d degrees [%s]\n", s->heat[i].name, s->heat[i].temp, s->heat[i].id);
     for (int i = 0; i < s->count; i++) {
         const Fan *f = &s->fans[i];
-        printf("%s: %d rpm, %d%%, %s, %s", f->name, f->rpm, f->percent, who[f->control], modes[f->mode]);
+        printf("%s%s: %d rpm, %d%%, %s, %s", f->there ? "" : "no fan on ", f->name, f->rpm, f->percent, who[f->control], modes[f->mode]);
         if (f->mode == FAN_MANUAL)
             printf(" %d%%", f->manual);
         for (int p = 0; f->mode == FAN_CURVE && p < FAN_POINTS; p++)

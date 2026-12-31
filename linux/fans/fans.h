@@ -20,6 +20,7 @@ typedef struct {
     int curve;                                            // its number for the firmware's curves, 0 for none
     int graphics;                                         // on a graphics card, 0 for one of the computer's own
     int own;                                              // the heat of the part it sits on, in heats, -1 for none
+    int there;                                            // FansPresent: is there a fan at all
     int apple;                                            // set by its speed and not by its share of it
     char follows[96];                                     // the id of the heat its curve goes by
     FanPoint points[FAN_POINTS];
@@ -36,6 +37,12 @@ typedef struct {
 #define FANS_HOTTEST "hottest"
 #define FANS_PROCESSOR "processor"
 void FansRead(FanState *s);
+// says which of them are there: a board has connectors with nothing on them, and a card's chip may know more fans than it has.
+// What turned once since the login is there, also when it rests
+void FansPresent(FanState *s);
+// what argon-fans run found out since the start of the computer: 1 it turned, 0 it stood at full speed too, -1 it does not know
+int FansTurned(const char *id);
+void FansTurnedPath(const char *id, char *path, unsigned long size);
 // only the degrees anew, which costs next to nothing
 void FansWarm(FanState *s);
 // the degrees of a heat, or of the hottest one, -1 when it cannot be told
