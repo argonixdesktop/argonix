@@ -232,6 +232,108 @@ calculate_position(struct xdg_positioner *positioner)
 	return r;
 }
 
+// the same spot on the other side, for a menu that finds no room on this one
+static void
+flip_positioner(struct xdg_positioner *p, bool vertical)
+{
+	// by the numbers of the protocol, those of the gravity are the same
+	static const uint8_t upside[] = { 0, 2, 1, 3, 4, 6, 5, 8, 7 }, sideways[] = { 0, 1, 2, 4, 3, 7, 8, 5, 6 };
+	const uint8_t *other = vertical ? upside : sideways;
+
+	if (p->anchor < ARRAY_LENGTH(upside))
+		p->anchor = other[p->anchor];
+	if (p->gravity < ARRAY_LENGTH(upside))
+		p->gravity = other[p->gravity];
+	if (vertical)
+		p->offset_y = -p->offset_y;
+	else
+		p->offset_x = -p->offset_x;
+}
+
+// moves what is from *at on and size long into the room there is, its beginning stays in sight
+static void
+slide_into(int32_t *at, int32_t size, int32_t from, int32_t room)
+{
+	if (*at + size > from + room)
+		*at = from + room - size;
+	if (*at < from)
+		*at = from;
+}
+
+static void
+shrink_into(int32_t *at, uint32_t *size, int32_t from, int32_t room)
+{
+	int32_t start = MAX(*at, from), end = MIN(*at + (int32_t)*size, from + room);
+
+	// one that is outside altogether keeps its size, none is not allowed
+	if (end > start) {
+		*at = start;
+		*size = end - start;
+	}
+}
+
+// the display a menu belongs to: the one with the place it opens from, or else the nearest
+static struct screen *
+screen_near(int32_t x, int32_t y)
+{
+	struct screen *screen, *best = NULL;
+	int64_t nearest = INT64_MAX;
+
+	wl_list_for_each(screen, &swc.screens, link) {
+		const struct swc_rectangle *g = &screen->base.geometry;
+		int64_t dx = MAX(MAX(g->x - x, x - (g->x + (int32_t)g->width - 1)), 0);
+		int64_t dy = MAX(MAX(g->y - y, y - (g->y + (int32_t)g->height - 1)), 0);
+
+		if (dx * dx + dy * dy < nearest) {
+			nearest = dx * dx + dy * dy;
+			best = screen;
+		}
+	}
+	return best;
+}
+
+// where a menu goes so that all of it can be seen, as far as its program allows: on the other side, moved, or smaller.
+// x and y are where its parent is, bars whether it is in front of the menu bar and the Dock
+static struct swc_rectangle
+fit_position(const struct xdg_positioner *positioner, int32_t x, int32_t y, bool bars)
+{
+	struct xdg_positioner p = *positioner, flipped;
+	struct swc_rectangle r = calculate_position(&p), other;
+	struct screen *screen = screen_near(x + p.anchor_x + p.anchor_width / 2, y + p.anchor_y + p.anchor_height / 2);
+	struct swc_rectangle room;
+
+	if (!screen)
+		return r;
+	room = bars ? screen->base.geometry : screen->base.usable_geometry;
+	room.x -= x;
+	room.y -= y;
+#define OUTSIDE(r, at, size) ((r).at < room.at || (r).at + (int32_t)(r).size > room.at + (int32_t)room.size)
+	if (OUTSIDE(r, x, width) && (p.constraint & XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_X)) {
+		flipped = p;
+		flip_positioner(&flipped, false);
+		other = calculate_position(&flipped);
+		if (!OUTSIDE(other, x, width))
+			r.x = other.x;
+	}
+	if (OUTSIDE(r, y, height) && (p.constraint & XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_Y)) {
+		flipped = p;
+		flip_positioner(&flipped, true);
+		other = calculate_position(&flipped);
+		if (!OUTSIDE(other, y, height))
+			r.y = other.y;
+	}
+	if (OUTSIDE(r, x, width) && (p.constraint & XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_X))
+		slide_into(&r.x, r.width, room.x, room.width);
+	if (OUTSIDE(r, y, height) && (p.constraint & XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_Y))
+		slide_into(&r.y, r.height, room.y, room.height);
+	if (OUTSIDE(r, x, width) && (p.constraint & XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_RESIZE_X))
+		shrink_into(&r.x, &r.width, room.x, room.width);
+	if (OUTSIDE(r, y, height) && (p.constraint & XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_RESIZE_Y))
+		shrink_into(&r.y, &r.height, room.y, room.height);
+#undef OUTSIDE
+	return r;
+}
+
 /* xdg_toplevel */
 static void
 destroy_toplevel(struct wl_resource *resource)
@@ -676,6 +778,7 @@ xdg_popup_new(struct wl_client *client, uint32_t version, uint32_t id,
 	    compositor_view(parent->surface->view);
 	uint32_t serial = wl_display_next_serial(swc.display);
 	struct swc_rectangle rect;
+	int32_t x, y;
 
 	if (!parent_view) {
 		goto error0;
@@ -701,13 +804,15 @@ xdg_popup_new(struct wl_client *client, uint32_t version, uint32_t id,
 	wl_resource_set_implementation(popup->resource, &popup_impl, popup,
 	                               &destroy_popup);
 
-	rect = calculate_position(positioner);
+	// places are told from the parent's window, and that is what a view's place is too, a shadow is outside of it
+	x = parent_view->base.geometry.x;
+	y = parent_view->base.geometry.y;
+	rect = fit_position(positioner, x, y, parent_view->stack_layer == STACK_LAYER_OVERLAY);
 	compositor_view_set_parent(popup->view, parent_view);
 	// the menu of a window in front of the bars is there too
 	if (parent_view->stack_layer == STACK_LAYER_OVERLAY)
 		compositor_view_set_stack_layer(popup->view, STACK_LAYER_OVERLAY, true);
-	view_move(&popup->view->base, parent_view->base.geometry.x + rect.x,
-	          parent_view->base.geometry.y + rect.y);
+	view_move(&popup->view->base, x + rect.x, y + rect.y);
 	xdg_popup_send_configure(popup->resource, rect.x, rect.y, rect.width,
 	                         rect.height);
 	xdg_surface_send_configure(xdg_surface->resource, serial);
@@ -817,6 +922,9 @@ set_window_geometry(struct wl_client *client, struct wl_resource *resource,
 	surface->window_y = y;
 	surface->window_width = width;
 	surface->window_height = height;
+	// a popup was put where its window goes, not its shadow
+	if (xdg_surface->role && wl_resource_instance_of(xdg_surface->role, &xdg_popup_interface, &popup_impl))
+		return;
 	if (!surface->window_geometry_applied && surface->view &&
 	    (x != 0 || y != 0)) {
 		struct swc_rectangle *geom = &surface->view->geometry;

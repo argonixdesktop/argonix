@@ -1416,12 +1416,9 @@ update_extents(struct compositor_view *view)
 
 	int64_t buffer_x1 = geom_x - view->buffer_offset_x;
 	int64_t buffer_y1 = geom_y - view->buffer_offset_y;
-	int64_t buffer_x2 =
-	    buffer_x1 +
-	    (view->base.buffer ? view->content_width : (uint32_t)geom_w);
-	int64_t buffer_y2 =
-	    buffer_y1 +
-	    (view->base.buffer ? view->content_height : (uint32_t)geom_h);
+	// base.buffer comes only after the first one is attached, a menu's shadow was cut off at the right and below
+	int64_t buffer_x2 = buffer_x1 + (view->content_width ? view->content_width : (uint32_t)geom_w);
+	int64_t buffer_y2 = buffer_y1 + (view->content_height ? view->content_height : (uint32_t)geom_h);
 
 	view->extents.x1 = clamp_i32(MIN(MIN(MIN(border_x1, decor_x1), buffer_x1), geom_x - (int64_t)view->shadow));
 	view->extents.y1 = clamp_i32(MIN(MIN(MIN(border_y1, decor_y1), buffer_y1), geom_y - (int64_t)view->shadow));
