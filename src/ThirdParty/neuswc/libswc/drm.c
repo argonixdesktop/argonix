@@ -660,6 +660,9 @@ connect_screen(struct drm_card *card, drmModeConnector *connector)
 			break;
 		}
 	}
+	// with frames the cursor goes out in their commits, which only planes can
+	if (!cursor_plane && !card->cursor_with_frames)
+		cursor_plane = plane_new_legacy(card, resources->crtcs[crtc_index], crtc_index);
 	if (!cursor_plane)
 		WARNING("Could not find cursor plane for CRTC %d\n", crtc_index);
 	if (!(output = output_new(card, connector, true)))
@@ -806,7 +809,7 @@ drm_release_screen(struct screen *screen)
 
 	mouse_lock();
 	if (cursor) {
-		drmModeSetPlane(screen->card->fd, cursor->id, screen->crtc, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+		plane_hide(cursor, screen->crtc);
 		cursor->shown = cursor->dirty = false;
 		wl_list_remove(&cursor->mouse_link);
 		wl_list_init(&cursor->mouse_link);

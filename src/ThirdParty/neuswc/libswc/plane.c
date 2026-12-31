@@ -68,6 +68,22 @@ cursor_corner(const struct cursor_place *place, wl_fixed_t x, wl_fixed_t y, int3
 	*top = box.y1;
 }
 
+// radeon and other drivers without atomic modesetting have no cursor planes. The kernel keeps the picture, moving it is a call of its own
+static bool
+show_legacy(struct plane *plane)
+{
+	int fd = plane->card->fd;
+	uint32_t crtc = plane->screen->crtc, handle = plane->held ? 0 : plane->handle;
+
+	if (plane->redraw) {
+		// the whole buffer, which has the size the driver asks for
+		if (drmModeSetCursor(fd, crtc, handle, handle ? plane->card->cursor_w : 0, handle ? plane->card->cursor_h : 0) < 0)
+			return false;
+		plane->redraw = false;
+	}
+	return !handle || drmModeMoveCursor(fd, crtc, plane->at_x, plane->at_y) == 0;
+}
+
 static bool
 show(struct plane *plane)
 {
@@ -75,7 +91,10 @@ show(struct plane *plane)
 
 	if (!plane->screen)
 		return false;
-	plane->held = compositor_holds_picture();
+	bool held = compositor_holds_picture();
+
+	plane->redraw |= plane->held != held;
+	plane->held = held;
 	plane->changed = false;
 	if (plane->card->cursor_with_frames) {
 		plane->dirty = true;
@@ -84,6 +103,12 @@ show(struct plane *plane)
 	}
 	if (!swc.active) {
 		plane->changed = true;
+	} else if (plane->legacy) {
+		if (!show_legacy(plane)) {
+			plane->changed = true;
+			ERROR("Could not set cursor: %s\n", strerror(errno));
+			return false;
+		}
 	} else if (drmModeSetPlane(plane->card->fd, plane->id, plane->screen->crtc, plane->held ? 0 : plane->fb, 0, plane->at_x,
 	                           plane->at_y, w, h, 0, 0, w << 16, h << 16) < 0) {
 		plane->changed = true;
@@ -171,11 +196,18 @@ attach(struct view *view, struct wld_buffer *buffer)
 {
 	struct plane *plane = wl_container_of(view, plane, view);
 
-	uint32_t fb = drm_get_framebuffer(plane->card, buffer);
+	union wld_object object = { .u32 = 0 };
+	uint32_t fb = plane->legacy ? 0 : drm_get_framebuffer(plane->card, buffer);
+
+	if (plane->legacy && buffer && !wld_export(buffer, WLD_DRM_OBJECT_HANDLE, &object)) {
+		ERROR("Could not get the cursor's buffer handle\n");
+		object.u32 = 0;
+	}
 
 	mouse_lock();
 	plane->fb = fb;
-	plane->changed = true;
+	plane->handle = object.u32;
+	plane->changed = plane->redraw = true;
 	view_set_size_from_buffer(view, buffer);
 	mouse_unlock();
 	return 0;
@@ -225,7 +257,7 @@ handle_swc_event(struct wl_listener *listener, void *data)
 	switch (event->type) {
 	case SWC_EVENT_ACTIVATED:
 		mouse_lock();
-		plane->changed = true;
+		plane->changed = plane->redraw = true;
 		mouse_unlock();
 		update(&plane->view);
 		break;
@@ -276,6 +308,37 @@ error1:
 	free(plane);
 error0:
 	return NULL;
+}
+
+struct plane *
+plane_new_legacy(struct drm_card *card, uint32_t crtc, int crtc_index)
+{
+	struct plane *plane;
+
+	// ENXIO: the driver has no cursor. Others, such as another session being in front, pass
+	if (drmModeSetCursor(card->fd, crtc, 0, 0, 0) == -ENXIO || !(plane = calloc(1, sizeof(*plane))))
+		return NULL;
+	plane->card = card;
+	plane->legacy = plane->redraw = true;
+	plane->type = DRM_PLANE_TYPE_CURSOR;
+	plane->possible_crtcs = 1u << crtc_index;
+	wl_list_init(&plane->link);
+	wl_list_init(&plane->mouse_link);
+	plane->swc_listener.notify = &handle_swc_event;
+	wl_signal_add(&swc.event_signal, &plane->swc_listener);
+	view_initialize(&plane->view, &view_impl);
+	return plane;
+}
+
+void
+plane_hide(struct plane *plane, uint32_t crtc)
+{
+	if (plane->legacy) {
+		drmModeSetCursor(plane->card->fd, crtc, 0, 0, 0);
+		plane->redraw = true;
+	} else {
+		drmModeSetPlane(plane->card->fd, plane->id, crtc, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+	}
 }
 
 void

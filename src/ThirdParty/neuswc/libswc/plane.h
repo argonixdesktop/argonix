@@ -56,6 +56,11 @@ struct plane {
 	uint32_t *pixels;
 	// it goes out with the next frame: it is not on the display yet as it is here, and it is on the display at all
 	bool dirty, shown;
+	// the driver has no plane for the cursor, only the older calls for one. id is 0 then, handle is the buffer it shows
+	bool legacy;
+	uint32_t handle;
+	// the older calls take the picture apart from the place: it has to be given again
+	bool redraw;
 	uint32_t properties[12];
 	int type;
 	uint32_t possible_crtcs;
@@ -65,6 +70,12 @@ struct plane {
 
 struct plane *
 plane_new(struct drm_card *card, uint32_t id);
+// a cursor for a CRTC whose driver has no cursor plane, NULL when it has no cursor at all
+struct plane *
+plane_new_legacy(struct drm_card *card, uint32_t crtc, int crtc_index);
+// takes the cursor off the display
+void
+plane_hide(struct plane *plane, uint32_t crtc);
 void
 plane_destroy(struct plane *plane);
 // the cursor's corner on the display when the pointer is there

@@ -1,11 +1,12 @@
 [
-  { "version": 159, "pages": [
+  { "version": 160, "pages": [
     { "picture": "programs", "open": "android",
       "title": "Android apps", "text": "Turn on Android Apps in Settings and Argonix downloads Android with the Play Store and sets it up. Android apps then open in windows of their own, sit in the Dock and the Launchpad, and their notifications arrive with all the others.",
       "title_de": "Android-Apps", "text_de": "Schalte in den Einstellungen „Android-Apps“ ein, und Argonix lädt Android mit dem Play Store und richtet es ein. Android-Apps öffnen sich dann in eigenen Fenstern, liegen im Dock und im Launchpad, und ihre Mitteilungen kommen bei allen anderen an." },
     { "picture": "programs", "open": "android",
       "title": "Apps from a file", "text": "Double-click an .apk, .apks, .apkm or .xapk file to install an app that is not in the Play Store. Apps made only for the processors of phones do not run on a computer, and Argonix says so.",
-      "title_de": "Apps aus einer Datei", "text_de": "Doppelklicke eine .apk-, .apks-, .apkm- oder .xapk-Datei, um eine App zu installieren, die es nicht im Play Store gibt. Apps, die nur für die Prozessoren von Telefonen gemacht sind, laufen auf einem Computer nicht, und Argonix sagt das." } ] },
+      "title_de": "Apps aus einer Datei", "text_de": "Doppelklicke eine .apk-, .apks-, .apkm- oder .xapk-Datei, um eine App zu installieren, die es nicht im Play Store gibt. Apps, die nur für die Prozessoren von Telefonen gemacht sind, laufen auf einem Computer nicht, und Argonix sagt das." },
+    {"picture": "displays", "title": "A quicker pointer on older Macs", "text": "On computers whose graphics have no layer for the pointer, such as older iMacs, the graphics card now draws it by itself. It follows the mouse without waiting for the rest of the picture.", "title_de": "Schnellerer Mauszeiger auf älteren Macs", "text_de": "Auf Computern, deren Grafik keine Ebene für den Mauszeiger hat, etwa älteren iMacs, zeichnet ihn die Grafikkarte jetzt selbst. Er folgt der Maus, ohne auf den Rest des Bildes zu warten."} ] },
   { "version": 158, "pages": [
     { "picture": "programs", "open": "fans",
       "title": "Fan profiles in Control Center", "text": "Turn on Fans in Settings, Control Center. Its tile drops down Automatic, Quiet, Full Speed and the profiles you save yourself in Settings, Fans. What you had set and not saved stays there as My Settings.",
