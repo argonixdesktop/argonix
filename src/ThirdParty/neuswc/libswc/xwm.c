@@ -893,6 +893,7 @@ show_window(struct xwl_window *window)
 	if (base->view->base.buffer)
 		base->view_handler.impl->attach(&base->view_handler);
 	swc_window_set_position(&base->base, x, y);
+	swc_window_to_wanted_screen(&base->base);
 	handle_view_move(&window->view_handler);
 	apply_frame(window);
 	fetch(window, ATOM(_NET_WM_ICON), handle_property);

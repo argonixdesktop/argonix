@@ -22,6 +22,7 @@
  */
 
 #include "xdg_shell.h"
+#include "app_displays.h"
 #include "compositor.h"
 #include "internal.h"
 #include "output.h"
@@ -656,7 +657,7 @@ set_fullscreen(struct wl_client *client, struct wl_resource *resource,
 	struct output *wanted = output ? wl_resource_get_user_data(output) : NULL;
 
 	// the display it asks for, or else the one it is on
-	screen = wanted && wanted->screen ? wanted->screen : window_screen(&toplevel->window);
+	screen = wanted && wanted->screen ? wanted->screen : app_display_or_own(&toplevel->window);
 	if (screen)
 		swc_window_set_fullscreen(&toplevel->window.base, &screen->base);
 }

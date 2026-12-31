@@ -146,6 +146,14 @@ static NSString *updateRevision(NSString *version)
     return [NSString stringWithFormat:@"%@ %@", [version substringToIndex:r.location], [version substringWithRange:NSMakeRange(r.location + 1, g.location - r.location - 1)]];
 }
 
+// below an update that waits for its restart or log out: the next one does not have to wait for that
+- (CGFloat)updateAgain:(NSString *)trouble at:(CGFloat)y
+{
+    return [self card:@[ [self buttonRow:NSLocalizedString(@"Check Now", @"") note:trouble ? updateTrouble(trouble) : NSLocalizedString(@"You can install the next update before that", @"") action:^{
+        [self updateRun:@"argonix-update-check" arguments:@[]];
+    }] ] at:y];
+}
+
 - (CGFloat)drawUpdateStateAt:(CGFloat)y
 {
     updateLook(&updateSeen);
@@ -193,13 +201,17 @@ static NSString *updateRevision(NSString *version)
             return [self updateButton:NSLocalizedString(@"Update Now", @"") at:y action:^{ [self updateRun:@"argonix-update" arguments:@[ @"start" ]]; }];
         return [self updateButton:NSLocalizedString(@"Check Now", @"") at:y action:^{ [self updateRun:@"argonix-update-check" arguments:@[]]; }];
     }
-    if ([need isEqualToString:@"restart"]) {
+    // what is installed can wait for its restart or log out while the next update is put on, one does for both
+    BOOL next = need != nil && [packages count] > 0;
+    if (!next && [need isEqualToString:@"restart"]) {
         y = [self updateHead:NSLocalizedString(@"Restart to finish the update", @"") sub:NSLocalizedString(@"Everything is installed. Restart whenever it suits you.", @"") sign:@"check" color:green at:y];
-        return [self updateButton:NSLocalizedString(@"Restart…", @"") at:y action:^{ notify_post("org.argonix.update.finish"); }];
+        y = [self updateButton:NSLocalizedString(@"Restart…", @"") at:y action:^{ notify_post("org.argonix.update.finish"); }];
+        return [self updateAgain:trouble at:y];
     }
-    if ([need isEqualToString:@"logout"]) {
+    if (!next && [need isEqualToString:@"logout"]) {
         y = [self updateHead:NSLocalizedString(@"Log out to finish the update", @"") sub:NSLocalizedString(@"Save your work, log out and log back in. No restart is needed.", @"") sign:@"check" color:green at:y];
-        return [self updateButton:NSLocalizedString(@"Log Out…", @"") at:y action:^{ notify_post("org.argonix.update.finish"); }];
+        y = [self updateButton:NSLocalizedString(@"Log Out…", @"") at:y action:^{ notify_post("org.argonix.update.finish"); }];
+        return [self updateAgain:trouble at:y];
     }
     if (trouble != nil) {
         y = [self updateHead:NSLocalizedString(@"Not updated", @"") sub:updateTrouble(trouble) sign:@"warn" color:orange at:y];
@@ -229,6 +241,14 @@ static NSString *updateRevision(NSString *version)
     y = [self updateButton:NSLocalizedString(@"Update Now", @"") at:y action:^{ [self updateRun:@"argonix-update" arguments:@[ @"start" ]]; }];
 
     NSMutableArray *rows = [NSMutableArray array];
+    if (next) {
+        BOOL restart = [need isEqualToString:@"restart"];
+
+        [rows addObject:[self buttonRow:restart ? NSLocalizedString(@"Restart…", @"") : NSLocalizedString(@"Log Out…", @"")
+                                   note:restart ? NSLocalizedString(@"The last update waits for a restart. One is enough for both", @"")
+                                                : NSLocalizedString(@"The last update waits for a log out. One is enough for both", @"")
+                                 action:^{ notify_post("org.argonix.update.finish"); }]];
+    }
     [rows addObject:[self buttonRow:updateMore ? NSLocalizedString(@"Less", @"") : NSLocalizedString(@"More", @"")
                                note:[NSString stringWithFormat:[packages count] == 1 ? NSLocalizedString(@"%lu package", @"") : NSLocalizedString(@"%lu packages", @""), (unsigned long)[packages count]]
                              action:^{ updateMore = !updateMore; [self setNeedsDisplay:YES]; }]];

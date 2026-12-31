@@ -3755,8 +3755,20 @@ static char restorableKey, fullScreenFrameKey, restorationClassKey;
 }
 
 -(void)zoom:sender {
-    BOOL zooming = !_isZoomed;
-    NSRect zoomedFrame = zooming ? [self zoomedFrame] : _savedFrame;
+    NSScreen *screen = [self screen];
+    NSRect full = [self zoomedFrame];
+    // dragged away while it was zoomed: it fills the screen it is on now, and still knows its old size
+    BOOL away = _isZoomed && screen != nil && (fabs(NSMinX(full) - NSMinX(_frame)) > 2 || fabs(NSMaxY(full) - NSMaxY(_frame)) > 2);
+    BOOL zooming = !_isZoomed || away;
+
+    // and it never goes back to another screen
+    if (away || (!zooming && screen != nil && !NSIntersectsRect(_savedFrame, [screen frame]))) {
+        NSRect room = [screen visibleFrame];
+
+        _savedFrame.origin.x = MAX(MIN(NSMinX(_frame), NSMaxX(room) - NSWidth(_savedFrame)), NSMinX(room));
+        _savedFrame.origin.y = MIN(MAX(NSMaxY(_frame) - NSHeight(_savedFrame), NSMinY(room)), NSMaxY(room) - NSHeight(_savedFrame));
+    }
+    NSRect zoomedFrame = zooming ? full : _savedFrame;
 
     // Make sure we obey our minimums
     NSSize minSize = [self minSize];
@@ -3777,8 +3789,13 @@ static char restorableKey, fullScreenFrameKey, restorationClassKey;
     if (getenv("PD_EVENT_TRACE"))
        fprintf(stderr,"PD-EVENT zoom %p zooming %d should %d\n",self,zooming,shouldZoom);
     if (shouldZoom) {
-        if(zooming)
+        if(zooming && !away)
             _savedFrame = [self frame];
+        // the server is told anew, it took the drag for the end of the zoom
+        if(away) {
+            _isZoomed = NO;
+            [self _updateWSState];
+        }
         _isZoomed = zooming;
 
         // with no delegate frame to honour, maximising is the compositor's: its configure sizes the window

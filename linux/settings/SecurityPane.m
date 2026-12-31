@@ -181,6 +181,19 @@ static NSString *addressHere(BOOL tailscale)
             [self switchRow:NSLocalizedString(@"Let the local network in", @"") sub:NSLocalizedString(@"For sharing files and games with computers near you", @"") code:NO dot:nil on:on && lan enabled:on toggle:^(BOOL now) {
                 [self runHelper:@"argonix-firewall" arguments:@[ @"lan", now ? @"on" : @"off" ] waiting:nil];
             }] ] at:y];
+    NSString *root = [[NSProcessInfo processInfo] environment][@"ARGON_ROOT"] ?: @"/usr/lib/argonix";
+    if ([[NSFileManager defaultManager] isExecutableFileAtPath:[root stringByAppendingPathComponent:@"bin/argonix-autologin"]]) {
+        NSString *who = [[NSString stringWithContentsOfFile:@"/etc/argonix/autologin" encoding:NSUTF8StringEncoding error:NULL] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        BOOL set = [who length] > 0;
+
+        y = [self title:NSLocalizedString(@"Startup", @"") at:y];
+        y = [self card:@[ [self switchRow:NSLocalizedString(@"Log in automatically", @"")
+                                      sub:set ? [NSString stringWithFormat:NSLocalizedString(@"%@ goes straight to the desktop, and so does whoever turns this computer on", @""), who]
+                                              : NSLocalizedString(@"Skips the login screen after a start, for whoever turns this computer on", @"")
+                                     code:NO dot:nil on:set enabled:YES toggle:^(BOOL now) {
+            [self runHelper:@"argonix-autologin" arguments:@[ now ? @"on" : @"off" ] waiting:nil];
+        }] ] at:y];
+    }
     y = [self title:NSLocalizedString(@"Remote Login", @"") at:y];
     if (![[NSFileManager defaultManager] isExecutableFileAtPath:@"/usr/bin/sshd"])
         y = [self lead:NSLocalizedString(@"The package openssh is not installed.", @"") at:y];

@@ -161,7 +161,7 @@ for f in "$out"/lib/lib*.so*; do f=$(basename "$f"); [ $f = libobjc.so ] || inst
 # libargonobjc replaces functions of the libraries after it
 [[ "$(readelf -d "$top/build/rust/release/Mail" | grep -m1 NEEDED)" = *libargonobjc.so* ]] || { echo "Mail: libargonobjc.so has to be loaded first"; exit 1; }
 install -Dm755 "$top/build/rust/release/Mail" "$out/Applications/Mail.app/Contents/MacOS/Mail"
-install -m755 "$src/linux/update/argonix-update-check" "$src/linux/update/argonix-browser" "$src/linux/addons/argonix-addon" "$src/linux/installer/argonix-install" "$src/linux/timezone/argonix-timezone" "$src/linux/boot/argonix-snapshots" "$src/linux/firewall/argonix-firewall" "$src/linux/remotelogin/argonix-remote-login" "$src/linux/graphics/argonix-graphics" "$out/bin/"
+install -m755 "$src/linux/update/argonix-update-check" "$src/linux/update/argonix-browser" "$src/linux/addons/argonix-addon" "$src/linux/installer/argonix-install" "$src/linux/timezone/argonix-timezone" "$src/linux/boot/argonix-snapshots" "$src/linux/firewall/argonix-firewall" "$src/linux/remotelogin/argonix-remote-login" "$src/linux/login/argonix-autologin" "$src/linux/graphics/argonix-graphics" "$out/bin/"
 install -m755 "$src/linux/assistant/argonix-mic" "$out/bin/"; install -m644 "$src/linux/assistant/argonix-mic.conf" "$out/lib/"
 install -m644 "$src"/linux/assistant/argonix-name{.bin,s.txt} "$out/bin/"
 ln -sfn argonix-maild "$out/bin/argonix-mail"

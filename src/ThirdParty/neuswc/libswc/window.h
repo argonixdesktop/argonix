@@ -54,6 +54,8 @@ struct window {
 	bool managed;
 	// whether the surface had a buffer at the last attach, a hidden window drops it
 	bool has_buffer;
+	// has been on screen: from then on its place is the person's
+	bool seen;
 	unsigned mode;
 
 	struct {

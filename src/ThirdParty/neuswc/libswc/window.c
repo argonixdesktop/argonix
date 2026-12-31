@@ -676,6 +676,8 @@ handle_attach(struct view_handler *handler)
 		window->handler->unmapped(window->handler_data);
 	else if (has_buffer && window->handler->mapped)
 		window->handler->mapped(window->handler_data);
+	if (has_buffer)
+		window->seen = true;
 	if (has_buffer && window->frame.silent && !window->frame.listed) {
 		// tells the decorator too
 		if (kde_decoration_wanted(window->view->surface))
@@ -746,6 +748,7 @@ window_initialize(struct window *window, const struct window_impl *impl,
 	window->impl = impl;
 	window->handler = &null_handler;
 	window->has_buffer = false;
+	window->seen = false;
 	window->view_handler.impl = &view_handler_impl;
 	window->view->window = window;
 	compositor_apply_window_style(window->view);

@@ -161,6 +161,7 @@ static BOOL hiding;
 #include "../../../../linux/dock/FolderStack.inc"
 #include "../../../../linux/dock/FolderFan.inc"
 #include "../../../../linux/dock/SessionFade.inc"
+#include "../../../../linux/dock/AppDisplays.inc"
 #include "../../../../linux/dock/AppPicker.inc"
 #endif
 
@@ -2319,6 +2320,7 @@ static NSMenuItem *menuItem(NSMenu *menu, NSString *title, SEL action, id target
 #endif
     }
 #ifdef __linux__
+    addAppDisplays(menu, item->path);
     // where it runs the next time it is opened, on a computer with two GPUs
     argon_gpu second;
     NSDictionary *app = [[item->path pathExtension] isEqualToString:@"desktop"] ? ArgonDesktopAppForFile(item->path) : nil;

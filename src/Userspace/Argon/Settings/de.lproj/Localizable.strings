@@ -1601,3 +1601,9 @@
 "Waiting until the computer is plugged in" = "Wartet, bis der Computer am Strom hängt";
 "Waiting for a connection that isn't metered" = "Wartet auf eine Verbindung ohne Datenlimit";
 "Reminds you when a restart is needed, and never restarts by itself" = "Erinnert dich, wenn ein Neustart nötig ist, und startet nie von selbst neu";
+"Log in automatically" = "Automatisch anmelden";
+"%@ goes straight to the desktop, and so does whoever turns this computer on" = "%@ kommt direkt zum Schreibtisch, und damit jeder, der diesen Computer einschaltet";
+"Skips the login screen after a start, for whoever turns this computer on" = "Überspringt nach dem Start den Anmeldebildschirm, für jeden, der diesen Computer einschaltet";
+"The last update waits for a restart. One is enough for both" = "Das letzte Update wartet auf einen Neustart. Einer reicht für beide";
+"The last update waits for a log out. One is enough for both" = "Das letzte Update wartet auf eine Abmeldung. Eine reicht für beide";
+"You can install the next update before that" = "Das nächste Update lässt sich auch vorher installieren";

@@ -41,7 +41,9 @@ fn automatic(on: bool) -> i32 {
 /// The state after an install. An earlier update may still wait for more than this one needs.
 fn after(had: &Value, boot: &str, new: bool, need: Option<&str>, soon: bool, sessions: impl FnOnce() -> Vec<String>) -> Value {
     let was = &had["after"]; let was = if was["boot"] == boot { was.clone() } else { Value::Null };
-    let after = match need { Some(n) if was["need"] != "restart" => json!({ "need": n, "boot": boot, "sessions": sessions(), "time": time(), "soon": soon }), _ => was };
+    // a restart that waits stays one, but whether it should be soon is as of now
+    let mut after = match need { Some(n) if was["need"] != "restart" => json!({ "need": n, "boot": boot, "sessions": sessions(), "time": time(), "soon": soon }), _ => was };
+    if soon && after["need"] == "restart" { after["soon"] = json!(true); }
     json!({ "checked": time(), "packages": [], "installed": if new { json!(time()) } else { had["installed"].clone() }, "after": after })
 }
 fn work(verb: &str, had: &Value) -> Res<Value> {
@@ -103,7 +105,11 @@ mod tests {
     fn what_waits() {
         let none = || vec!["2".to_string()]; let had = json!({ "installed": 5, "after": { "need": "restart", "boot": "a" } });
         assert_eq!(after(&had, "a", true, Some("logout"), false, none)["after"]["need"], "restart");
+        assert_eq!(after(&had, "a", true, Some("restart"), true, none)["after"]["soon"], true);
         assert_eq!(after(&had, "b", true, Some("logout"), false, none)["after"]["need"], "logout");
+        let out = json!({ "after": { "need": "logout", "boot": "a", "sessions": ["1"] } });
+        assert_eq!(after(&out, "a", true, None, false, none)["after"], out["after"]);
+        assert_eq!(after(&out, "a", true, Some("restart"), false, none)["after"]["need"], "restart");
         assert_eq!(after(&had, "b", true, None, false, none)["after"], Value::Null);
         assert_eq!(after(&had, "a", false, None, false, none)["installed"], 5);
         assert_eq!(after(&json!({}), "a", true, Some("restart"), false, none)["after"]["sessions"], json!(["2"]));

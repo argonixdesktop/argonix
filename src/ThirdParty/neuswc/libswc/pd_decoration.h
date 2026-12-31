@@ -49,4 +49,9 @@ pd_decoration_window_pressed(struct window *window);
 void
 pd_decoration_button(struct window *window, struct button *button, int32_t x, int32_t y);
 
+// all of a screen's usable area for a window that is zoomed
+struct screen;
+void
+pd_decoration_fill(struct window *window, struct screen *screen);
+
 #endif

@@ -1,0 +1,48 @@
+#!/bin/bash
+# argonix-autologin - whether somebody goes straight to the desktop when the computer starts, without the login screen
+# usage: argonix-autologin on [ACCOUNT]    from the next start on. Without ACCOUNT whoever asks through pkexec
+#        argonix-autologin off
+#        argonix-autologin state           the account, or nothing
+# Once a start: after a log out the login screen comes as always, and the lock screen asks for the password too. greetd runs
+# "prepare" before it starts and "session" as the account. The disk's own password, if it has one, is still asked for
+# Copyright (c) 2026 The Argonix contributors, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+set -uo pipefail
+export PATH=/usr/bin LC_ALL=C
+chosen=/etc/argonix/autologin; unit=/etc/systemd/system/greetd.service.d/argonix-autologin.conf
+usual=/usr/share/argon/greetd.toml; now=/run/argonix-greetd.toml
+self=$(readlink -f "$0"); bin=$(dirname "$self")
+
+# a person who can log in, as the login screen lists them
+person() {
+    local uid shell
+    [[ "$1" =~ ^[A-Za-z_][A-Za-z0-9_.-]{0,31}$ ]] || return 1
+    IFS=: read -r _ _ uid _ _ _ shell < <(getent passwd -- "$1") || return 1
+    [ "$uid" -ge 1000 ] && [ "$uid" -le 60000 ] && [[ "$shell" != */nologin && "$shell" != */false ]]
+}
+root() { [ "$(id -u)" = 0 ] || { echo "Only an administrator can do that." >&2; exit 1; }; }
+
+case "${1:-}" in
+state) cat "$chosen" 2> /dev/null; exit 0 ;;
+on)
+    root; name=${2:-$(id -nu -- "${PKEXEC_UID:-0}")}
+    person "$name" || { echo "There is no such account." >&2; exit 1; }
+    [ -f "$usual" ] || { echo "The login screen of Argonix is not installed." >&2; exit 1; }
+    install -d /etc/argonix "${unit%/*}" && printf '%s\n' "$name" > "$chosen.new" && chmod 644 "$chosen.new" && mv "$chosen.new" "$chosen" &&
+        printf '# written by argonix-autologin, see Settings > Security\n[Service]\nExecStartPre=%s prepare\nExecStart=\nExecStart=/usr/bin/greetd --config %s\n' "$self" "$now" > "$unit" &&
+        systemctl daemon-reload ;;
+off) root; rm -f "$unit" "$chosen" && systemctl daemon-reload ;;
+prepare)
+    # always the usual settings, and with an account that is gone just those: the login screen comes in any case
+    root; name=$(cat "$chosen" 2> /dev/null)
+    install -m644 "$usual" "$now" || exit 1
+    person "$name" && [ -f /etc/pam.d/argonix-autologin ] || exit 0
+    printf '\n[initial_session]\ncommand = "%s session"\nuser = "%s"\nservice = "argonix-autologin"\n' "$self" "$name" >> "$now"
+    # this start had its login, the login screen lets nobody without a password straight in after it
+    [ ! -d /var/lib/argon-login ] || [ -e /run/greetd.run ] || install -m644 -o greeter -g greeter /proc/sys/kernel/random/boot_id /var/lib/argon-login/boot
+    exit 0 ;;
+session)
+    # what the login screen waits for too
+    "$bin/argon-display-wait"
+    exec "$bin/argon-session" ;;
+*) sed -n '2,8s/^# //p' "$self" >&2; exit 2 ;;
+esac

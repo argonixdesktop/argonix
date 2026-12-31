@@ -78,6 +78,11 @@
     <defaults><allow_any>auth_admin</allow_any><allow_inactive>auth_admin</allow_inactive><allow_active>auth_admin_keep</allow_active></defaults>
     <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/argonix/bin/argonix-remote-login</annotate>
   </action>
+  <action id="org.argonix.autologin">
+    <message>An administrator's password is needed to change who logs in automatically</message>
+    <defaults><allow_any>auth_admin</allow_any><allow_inactive>auth_admin</allow_inactive><allow_active>auth_admin</allow_active></defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/argonix/bin/argonix-autologin</annotate>
+  </action>
   <action id="org.argonix.disk">
     <message>An administrator's password is needed to change how the disk is opened</message>
     <defaults><allow_any>auth_admin</allow_any><allow_inactive>auth_admin</allow_inactive><allow_active>auth_admin</allow_active></defaults>

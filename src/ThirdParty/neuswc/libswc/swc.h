@@ -297,6 +297,18 @@ struct swc_window {
 };
 
 /**
+ * The screen a new window belongs on: its parent's, or the one chosen for its program. NULL when it does not matter.
+ */
+struct swc_screen *
+swc_window_get_wanted_screen(struct swc_window *window);
+
+/**
+ * Moves a window that chose its position itself to the screen chosen for its program, if there is one.
+ */
+void
+swc_window_to_wanted_screen(struct swc_window *window);
+
+/**
  * Set the handler associated with this window.
  */
 void

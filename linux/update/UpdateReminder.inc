@@ -82,6 +82,9 @@ static NSString *updateArgonix(NSString **had)
     BOOL available = [left isEqualToString:@"available"], hook = [left isEqualToString:@"hook"];
     NSString *title = hook ? NSLocalizedString(@"Update Not Finished…", @"") : available ? NSLocalizedString(@"Update Available…", @"")
                     : [left isEqualToString:@"restart"] ? NSLocalizedString(@"Restart to Finish Update…", @"") : NSLocalizedString(@"Log Out to Finish Update…", @"");
+    // the next update does not wait for the restart or log out of the last one
+    if (!available && !hook && [UpdateFile(UPDATE_STATE)[@"packages"] isKindOfClass:[NSArray class]] && [UpdateFile(UPDATE_STATE)[@"packages"] count] > 0)
+        [[menu addItemWithTitle:NSLocalizedString(@"Update Available…", @"") action:@selector(openUpdate:) keyEquivalent:@""] setTarget:self];
     [[menu addItemWithTitle:title action:available || hook ? @selector(openUpdate:) : @selector(finishUpdate:) keyEquivalent:@""] setTarget:self];
     [menu addItem:[NSMenuItem separatorItem]];
 }
@@ -109,14 +112,22 @@ static NSString *updateArgonix(NSString **had)
         if (now - since < 3 * 86400.0)
             return;
     }
-    if (available)
+    if (available || (!hook && !by_itself))
         argonix = updateArgonix(&had);
     BOOL fresh = argonix != nil && ![argonix isEqual:updateKept(UpdatePrefs, @"SaidVersion")];
+    // a new Argonix is said while the last one still waits for its restart or log out too, once, and that wait keeps its own days
+    BOOL over = !available && fresh;
+    if (over)
+        available = YES;
+    else if (!available)
+        argonix = nil;
     // what is new is said at once, and again after a day. A new Argonix is said at once, and that there are updates every third day at most: there nearly always are
     if (!fresh && (available || [left isEqualToString:last]) && now >= when && now - when < (available ? 3 * 86400.0 : by_itself && soon ? 4 * 3600.0 : 86400.0))
         return;
-    updateKeep(UpdatePrefs, @"Said", left);
-    updateKeep(UpdatePrefs, @"SaidAt", @(now));
+    if (!over) {
+        updateKeep(UpdatePrefs, @"Said", left);
+        updateKeep(UpdatePrefs, @"SaidAt", @(now));
+    }
     if (argonix != nil)
         updateKeep(UpdatePrefs, @"SaidVersion", argonix);
 

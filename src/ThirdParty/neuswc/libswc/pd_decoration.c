@@ -8,6 +8,7 @@
  */
 
 #include "pd_decoration.h"
+#include "app_displays.h"
 #include "compositor.h"
 #include "event.h"
 #include "fractional_scale.h"
@@ -22,6 +23,7 @@
 #include "view.h"
 #include "wayland_buffer.h"
 #include "window.h"
+#include "window_snap.h"
 
 #include "pd-decoration-v1-server-protocol.h"
 #include <math.h>
@@ -215,16 +217,25 @@ handle_focus(struct wl_listener *listener, void *data)
 }
 
 // all of the usable area below the bars, with the strip inside it
-static void
-fill_usable_area(struct window *window)
+void
+pd_decoration_fill(struct window *window, struct screen *screen)
 {
-	struct screen *screen = wl_container_of(swc.screens.next, screen, link);
 	struct swc_rectangle full = screen->base.usable_geometry;
 	uint32_t strip = window->frame.wanted ? pd_decoration_strip_height() : 0;
 
 	full.y += strip;
 	full.height -= strip;
 	swc_window_set_geometry(&window->base, &full);
+}
+
+// the screen the window is on, or on its way to while its program still draws the new size
+static struct screen *
+next_screen(struct window *window)
+{
+	struct swc_rectangle place = { window->move.x, window->move.y, window->configure.width, window->configure.height };
+	struct screen *screen = window->move.pending ? screen_around(&place) : NULL;
+
+	return screen ? screen : window_screen(window);
 }
 
 // a window that is not on screen yet is pushed down so its strip clears the bars
@@ -234,12 +245,11 @@ keep_strip_visible(struct window *window)
 	struct swc_rectangle *geom = &window->view->base.geometry;
 	struct screen *screen;
 
-	if (wl_list_empty(&swc.screens))
+	if (!(screen = next_screen(window)))
 		return;
-	screen = wl_container_of(swc.screens.next, screen, link);
 	// maximized before it had a strip: that belongs inside the same area
 	if (window->frame.zoomed && window->mode == WINDOW_MODE_TILED) {
-		fill_usable_area(window);
+		pd_decoration_fill(window, screen);
 		return;
 	}
 	if (geom->y - (int32_t)window->frame.height < screen->base.usable_geometry.y)
@@ -536,33 +546,41 @@ in_square(int32_t x, int32_t y, uint32_t left, uint32_t top, uint32_t size)
 static void
 toggle_zoom(struct window *window)
 {
-	struct swc_rectangle *geom = &window->view->base.geometry;
+	struct swc_rectangle *geom = &window->view->base.geometry, *back = &window->frame.unzoomed;
+	struct screen *screen = app_display_or_own(window), *was;
 
-	if (window->frame.zoomed) {
+	if (!screen)
+		return;
+	if (window->frame.zoomed && window->mode == WINDOW_MODE_TILED) {
 		window->frame.zoomed = false;
+		// it stays on the screen it is on now
+		if ((was = screen_around(back)) != screen)
+			move_between_screens(back, was, screen);
 		swc_window_set_stacked(&window->base);
-		swc_window_set_geometry(&window->base, &window->frame.unzoomed);
+		swc_window_set_geometry(&window->base, back);
 		return;
 	}
-	if (wl_list_empty(&swc.screens))
-		return;
-	window->frame.unzoomed = *geom;
+	// dragged away while it was zoomed: it fills the screen it is on now, and still knows its old size
+	if (window->frame.zoomed) {
+		back->x = geom->x;
+		back->y = geom->y;
+		move_between_screens(back, NULL, screen);
+	} else {
+		*back = *geom;
+	}
 	window->frame.zoomed = true;
 	// the window manager would center one that is not on the screen yet, and most of it was past the edge
 	window->base.placed = true;
 	swc_window_set_tiled(&window->base);
-	fill_usable_area(window);
+	pd_decoration_fill(window, screen);
 }
 
 void
 pd_decoration_set_zoomed(struct window *window, bool zoomed)
 {
 	// moving a zoomed window by its strip ends the zoom without a word
-	bool now = window->frame.zoomed && window->mode == WINDOW_MODE_TILED;
-
-	if (now == zoomed)
+	if ((window->frame.zoomed && window->mode == WINDOW_MODE_TILED) == zoomed)
 		return;
-	window->frame.zoomed = now;
 	toggle_zoom(window);
 }
 

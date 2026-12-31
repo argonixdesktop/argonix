@@ -181,9 +181,16 @@ place(struct window *window)
 	struct window *other;
 	int32_t x, y, right, bottom;
 
-	if (window->swc->placed || !window->screen)
+	// one that says where it goes only takes the display chosen for its program
+	if (window->swc->placed) {
+		swc_window_to_wanted_screen(window->swc);
 		return;
-	area = window->screen->swc->usable_geometry;
+	}
+	struct swc_screen *wanted = swc_window_get_wanted_screen(window->swc);
+
+	if (!wanted && !window->screen)
+		return;
+	area = wanted ? wanted->usable_geometry : window->screen->swc->usable_geometry;
 	if (!swc_window_get_geometry(window->swc, &geom) || geom.width >= area.width || geom.height >= area.height) {
 		x = area.x + (geom.width < area.width ? (int32_t)(area.width - geom.width) / 2 : 0);
 		y = area.y + (geom.height < area.height ? (int32_t)(area.height - geom.height) / 2 : 0);
@@ -200,6 +207,8 @@ place(struct window *window)
 		y = area.y + (int32_t)(area.height - geom.height) / 3;
 		for (bool again = true; again && x + 26 <= right && y + 26 <= bottom;) {
 			again = false;
+			if (!window->screen)
+				break;
 			wl_list_for_each(other, &window->screen->windows, link) {
 				if (other == window || other->hidden || !swc_window_get_geometry(other->swc, &at))
 					continue;

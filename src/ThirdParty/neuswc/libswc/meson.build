@@ -17,6 +17,7 @@ libswc_src = files(
   'viewporter.c',
   'fractional_scale.c',
   'window_position.c',
+  'app_displays.c',
   'surface_host.c',
   'launch.c',
   'mode.c',

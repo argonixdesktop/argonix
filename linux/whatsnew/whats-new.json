@@ -1,4 +1,14 @@
 [
+  { "version": 154, "pages": [
+    { "picture": "programs",
+      "title": "Programs on the display you choose", "text": "With more than one display, right-click a program in the Dock or in Launchpad, choose Open On and pick a display. It always opens there from then on. The green button now fills the display the window is on and no longer moves it to another one.",
+      "title_de": "Programme auf dem Bildschirm deiner Wahl", "text_de": "Klick bei mehreren Bildschirmen ein Programm im Dock oder im Launchpad mit der rechten Taste an, wähle „Öffnen auf“ und einen Bildschirm. Von da an öffnet es sich immer dort. Der grüne Knopf füllt jetzt den Bildschirm, auf dem das Fenster ist, und schiebt es nicht mehr auf einen anderen." },
+    { "picture": "programs", "open": "update",
+      "title": "The next update doesn't wait", "text": "When an update still waits for a log out or a restart, you can install the next one right away and keep working. One log out or restart later finishes them all.",
+      "title_de": "Das nächste Update wartet nicht", "text_de": "Wenn ein Update noch auf eine Abmeldung oder einen Neustart wartet, kannst du das nächste gleich installieren und weiterarbeiten. Eine Abmeldung oder ein Neustart später reicht für alle." },
+    { "picture": "programs", "open": "security",
+      "title": "Log in automatically", "text": "For a computer in a workshop, for example: Settings, Security, Log in automatically goes straight to the desktop after a start. It is off unless you turn it on, because anyone who turns the computer on gets in. The lock screen still asks for the password.",
+      "title_de": "Automatisch anmelden", "text_de": "Zum Beispiel für einen Computer in der Werkstatt: „Automatisch anmelden“ in den Einstellungen unter Sicherheit führt nach dem Start direkt zum Schreibtisch. Es ist aus, bis du es einschaltest, denn jeder, der den Computer einschaltet, kommt hinein. Der Sperrbildschirm fragt weiter nach dem Passwort." } ] },
   { "version": 153, "pages": [
     { "picture": "programs", "open": "update",
       "title": "Updates by themselves", "text": "Turn on “Install updates automatically” in Settings, Software Update. They are installed in the background while the computer is plugged in. When a restart is needed, a message reminds you. Nothing restarts by itself.",

@@ -1403,6 +1403,7 @@ static void padItem(NSMenu *menu, NSString *title, SEL action, id target, id wha
     padItem(menu, NSLocalizedString(@"Open", @""), @selector(openPicked:), self, path);
     if (![_owner isInDock:path])
         padItem(menu, NSLocalizedString(@"Keep in Dock", @""), @selector(keep:), self, path);
+    addAppDisplays(menu, path);
     if (!searching) {
         [menu addItem:[NSMenuItem separatorItem]];
         if (_folder != nil)

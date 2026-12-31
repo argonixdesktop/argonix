@@ -1415,3 +1415,9 @@
 "Waiting until the computer is plugged in" = "Waiting until the computer is plugged in";
 "Waiting for a connection that isn't metered" = "Waiting for a connection that isn't metered";
 "Reminds you when a restart is needed, and never restarts by itself" = "Reminds you when a restart is needed, and never restarts by itself";
+"Log in automatically" = "Log in automatically";
+"%@ goes straight to the desktop, and so does whoever turns this computer on" = "%@ goes straight to the desktop, and so does whoever turns this computer on";
+"Skips the login screen after a start, for whoever turns this computer on" = "Skips the login screen after a start, for whoever turns this computer on";
+"The last update waits for a restart. One is enough for both" = "The last update waits for a restart. One is enough for both";
+"The last update waits for a log out. One is enough for both" = "The last update waits for a log out. One is enough for both";
+"You can install the next update before that" = "You can install the next update before that";
