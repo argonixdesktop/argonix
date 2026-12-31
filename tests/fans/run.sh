@@ -3,7 +3,7 @@
 t=$(cd "$(dirname "$0")" && pwd); top=$(cd "$t/../.." && pwd); w=$(mktemp -d); trap 'kill $p 2> /dev/null; rm -rf "$w"' EXIT; p=; bad=0
 b=$w/argon-fans; [ -n "${1:-}" ] && b=$1 || cc -std=gnu17 -g -fsanitize=address,undefined -o "$b" "$top"/linux/fans/{argon-fans,fans}.c || exit 1
 cc -w -shared -fPIC -o "$w/nvml.so" "$t/nvml.c" || exit 1
-export ARGON_FANS_SYS=$w/sys ARGON_FANS_KEPT=$w/kept ARGON_FANS_RUN=$w/run ARGON_FANS_TURNED=$w/turned ARGON_FANS_NVML=$w/nvml.so ARGON_FANS_CARD=$w ARGON_FANS_STEP=60 ASAN_OPTIONS=detect_leaks=0
+export ARGON_FANS_SYS=$w/sys ARGON_FANS_KEPT=$w/kept ARGON_FANS_RUN=$w/run ARGON_FANS_TURNED=$w/turned ARGON_FANS_PRESETS=$w/presets ARGON_FANS_NVML=$w/nvml.so ARGON_FANS_CARD=$w ARGON_FANS_STEP=60 ASAN_OPTIONS=detect_leaks=0
 h=$w/sys/class/hwmon; put() { mkdir -p "$(dirname "$1")"; echo "$2" > "$1"; }
 dev() { mkdir -p "$w/sys/devices/$2" "$h/$1"; ln -s "$w/sys/devices/$2" "$h/$1/device"; }
 put $w/sys/module/nvidia/version 1; put $w/sys/class/dmi/id/chassis_type 3; echo 40 > $w/heat0; echo -1 > $w/fan0; echo -1 > $w/fan1
@@ -39,6 +39,16 @@ for i in 1 2 3; do echo 255 > $h/hwmon1/pwm$i; done; is "nothing on the third" '
 echo 0 > $w/rpm0; echo 0 > $w/rpm1; is "a cool card rests" '! no "RTX 9999 fan 1" && ! no "RTX 9999 fan 2"'; echo 900 > $w/rpm0; is "its second one is none" 'no "RTX 9999 fan 2" && ! no "RTX 9999 fan 1"'; echo 0 > $w/rpm0; is "and is none when it rests" 'no "RTX 9999 fan 2"'
 rm $w/login/* $w/turned/*; is "not after the next login" 'no "Fan 1"'; "$b" set $B/1 manual 10; echo 25 > $h/hwmon1/pwm1; is "one slowed until it stood stays" '! no "Fan 1"'; "$b" set $B/3 manual 0; go; is "one that stands is tried at full speed" '[ $(v hwmon1/pwm3) = 255 ]'; echo 800 > $h/hwmon1/fan1_input; is "then it is as it was set" '[ $(v hwmon1/pwm3) = 0 ] && [ $(v hwmon1/pwm1) = 26 ]'
 echo 0 > $h/hwmon1/fan1_input; is "nothing was there" 'no "Fan 3"'; is "something was there" '! no "Fan 1"'; hup; sleep .2; is "and it is not tried again" '[ $(v hwmon1/pwm3) = 0 ]'; kill -TERM $p; wait $p
+# profiles
+rm -f $w/kept; now() { "$b" status | grep -q "^in use: $1 "; }; for i in 1 2 3; do echo 5 > $h/hwmon1/pwm${i}_enable; done; echo 1 > $w/rpm0
+is "nothing set is Automatic" 'now Automatic'; "$b" set $B/1 manual 60; is "something set is one's own" 'now "My Settings"'; "$b" use full; go
+is "full speed" '[ $(v hwmon1/pwm1)$(v hwmon1/pwm2)$(cat $w/fan0) = 255255100 ] && now "Full Speed"'; "$b" use mine; hup; is "back to what was set" '[ $(v hwmon1/pwm1) = 153 ] && [ $(v hwmon1/pwm2_enable) = 5 ] && [ $(cat $w/fan0) = -1 ] && now "My Settings"'
+"$b" save "$(printf 'Work\nshop')"; "$b" set $B/2 manual 80; "$b" use quiet; hup; is "quiet" '[ $(v hwmon1/pwm1) = 77 ] && [ $(cat $w/fan0) = -1 ] && now Quiet'
+"$b" use 1; hup; is "a saved one, with what was changed later" '[ $(v hwmon1/pwm1) = 153 ] && [ $(v hwmon1/pwm2) = 204 ] && now Workshop'; "$b" use full; "$b" set $B/1 manual 50; is "ours stay what they are" 'now "My Settings"'
+"$b" use 1; "$b" save Workshop; is "the same name is the same one" '[ $(ls $w/presets | grep -c "^[0-9]") = 1 ]'; for x in ../kept 1/../1 9 "" 0; do "$b" use "$x" 2> /dev/null && { echo "FAIL: use $x"; bad=1; }; "$b" forget "$x" 2> /dev/null && { echo "FAIL: forget $x"; bad=1; }; done
+"$b" forget 1; is "forgotten, the fans stay" 'now "My Settings" && ! "$b" status | grep -q Workshop && [ $(v hwmon1/pwm2) = 204 ]'; for i in $(seq 12); do "$b" save "P$i"; done; "$b" save P13 2> /dev/null; is "not more than twelve" '[ $? = 5 ] || ! "$b" status | grep -q P13'
+"$b" set $B/1 manual 20 & "$b" set $B/2 manual 30 & "$b" set $B/3 manual 40 & wait %2 %3 %4 2> /dev/null; is "three at once, none is lost" '[ $(grep -c "^manual.*=[234]0$" $w/kept) = 3 ]'
+"$b" use auto; hup; is "all automatic" '[ $(v hwmon1/pwm1_enable)$(v hwmon1/pwm2_enable) = 55 ] && ! grep -q ^mode $w/kept && now Automatic'; kill -TERM $p; wait $p
 # a laptop whose firmware takes curves
 rm -rf $w/sys $w/kept; put $w/sys/class/dmi/id/chassis_type 10; mkdir -p $w/sys/firmware/acpi; echo "quiet balanced performance" > $w/sys/firmware/acpi/platform_profile_choices; echo balanced > $w/sys/firmware/acpi/platform_profile
 dev hwmon0 platform/asus-nb-wmi; put $h/hwmon0/name asus; put $h/hwmon0/fan1_input 2100; put $h/hwmon0/fan1_label cpu_fan; put $h/hwmon0/pwm1_enable 2
@@ -46,5 +56,6 @@ dev hwmon1 platform/asus-nb-wmi2; put $h/hwmon1/name asus_custom_fan_curve; put 
 id=$("$b" status | sed -n 's/^.*curve in the firmware.*\[\(.*\)\]$/\1/p' | head -1); is "a laptop's fan takes a curve" '[ -n "$id" ]'
 "$b" set "$id" manual 0; is "a laptop by hand" '[ $(v hwmon1/pwm1_enable)$(v hwmon1/pwm1_auto_point1_pwm) = 10 ] && [ $(v hwmon1/pwm1_auto_point8_pwm) -ge 204 ]'; is "and it says so" '"$b" status | grep -q "by hand 0%"'
 "$b" set "$id" curve processor $C; is "a laptop's curve" '[ $(v hwmon1/pwm1_auto_point3_pwm) = 150 ] && "$b" status | grep -q "curve 30:50"'; "$b" profile quiet; is "another mode, without its curve" '[ "$(cat $w/sys/firmware/acpi/platform_profile)" = quiet ]'
-"$b" profile balanced; "$b" set "$id" auto; is "a laptop automatic" '[ $(v hwmon1/pwm1_enable) = 2 ] && ! grep -qE "^(curve|flat)" $w/kept'
+"$b" profile balanced; "$b" use full; is "a laptop at full speed, in this mode" '[ $(v hwmon1/pwm1_auto_point1_pwm) = 255 ] && now "Full Speed" && grep -q "^preset.balanced=full" $w/kept'; "$b" use mine; is "and back to its curve" '[ $(v hwmon1/pwm1_auto_point3_pwm) = 150 ] && now "My Settings"'
+"$b" use auto; is "a laptop automatic" '[ $(v hwmon1/pwm1_enable) = 2 ] && ! grep -qE "^(curve|flat)" $w/kept'
 ! grep -qE 'runtime error|Sanitizer' $w/log && echo "PASS: nothing wrong with its memory" || { grep -m5 -E 'runtime error|Sanitizer' $w/log; bad=1; }; exit $bad

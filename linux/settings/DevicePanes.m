@@ -511,6 +511,57 @@ static NSString *fanName(const Fan *f)
     } done:nil];
 }
 
+- (void)fanProfile:(NSArray *)what
+{
+    [self runHelper:@"argon-fans" arguments:what waiting:nil then:^(int status) {
+        [self setMessage:status == 0 || status == 126 ? nil : status == 4 ? NSLocalizedString(@"Another program controls the fans. Turn it off first.", @"")
+                                                            : status == 5 ? NSLocalizedString(@"There is no room for another profile. Delete one first.", @"")
+                                                                          : NSLocalizedString(@"The change could not be made.", @"")];
+        readFans();
+        [self setNeedsDisplay:YES];
+    }];
+}
+
+- (void)saveFanProfile
+{
+    [AccountSheet showTitle:NSLocalizedString(@"Save the fans as a profile", @"")
+                    message:NSLocalizedString(@"It keeps how every fan is set now. A name that exists already is replaced.", @"")
+                     fields:@[ @[ NSLocalizedString(@"Name:", @""), @NO ] ]
+                      check:nil choices:nil pictures:nil selected:nil button:NSLocalizedString(@"Save", @"") destructive:NO accent:accent()
+                     submit:^NSString *(NSArray *v, BOOL checked, NSInteger choice, NSString *picture) {
+        NSString *name = [v[0] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if ([name length] == 0)
+            return NSLocalizedString(@"It needs a name.", @"");
+        name = [[name copy] autorelease];
+        dispatch_async(dispatch_get_main_queue(), ^{ [self fanProfile:@[ @"save", name ]]; });
+        return nil;
+    } done:nil];
+}
+
+- (CGFloat)drawFanProfilesAt:(CGFloat)y
+{
+    FanPreset all[FAN_PRESETS];
+    char now[16];
+    int n = FansPresets(all, now, sizeof(now));
+    NSMutableArray *names = [NSMutableArray array], *ids = [NSMutableArray array], *rows = [NSMutableArray array];
+    NSUInteger chosen = 0;
+
+    for (int i = 0; i < n; i++) {
+        NSString *title = [NSString stringWithUTF8String:all[i].title] ?: @"";
+        [names addObject:all[i].own ? title : NSLocalizedString(title, @"")];
+        [ids addObject:@(all[i].id)];
+        if (strcmp(all[i].id, now) == 0)
+            chosen = (NSUInteger)i;
+    }
+    [rows addObject:[self popupRow:NSLocalizedString(@"Profile", @"") items:names selected:chosen pick:^(NSUInteger i) { [self fanProfile:@[ @"use", ids[i] ]]; }]];
+    if (all[chosen].own)
+        [rows addObject:[self buttonRow:NSLocalizedString(@"Delete", @"") note:NSLocalizedString(@"What you change below is kept in this profile", @"") action:^{ [self fanProfile:@[ @"forget", ids[chosen] ]]; }]];
+    else if (strcmp(now, "auto") != 0)
+        [rows addObject:[self buttonRow:NSLocalizedString(@"Save…", @"") note:NSLocalizedString(@"Keep the fans as they are now as a profile", @"") action:^{ [self saveFanProfile]; }]];
+    [rows addObject:[self controlRow:NSLocalizedString(@"Show in Control Center", @"") key:@"CCFans" compact:YES]];
+    return [self card:rows at:y];
+}
+
 - (CGFloat)drawFansAt:(CGFloat)y
 {
     NSMutableArray *rows = [NSMutableArray array], *modes = [NSMutableArray array];
@@ -544,6 +595,8 @@ static NSString *fanName(const Fan *f)
         firmware |= f->control == FAN_FIRMWARE;
         [rows addObject:[self valueRow:fanName(f) value:speed && share ? [NSString stringWithFormat:@"%@  ·  %@", speed, share] : speed ?: f->percent > 0 ? share : NSLocalizedString(@"Resting", @"")]];
     }
+    if (settable)
+        y = [self drawFanProfilesAt:y];
     if (there == 0)
         [rows addObject:[self valueRow:NSLocalizedString(@"Fans", @"") value:NSLocalizedString(@"This computer does not tell", @"")]];
     y = [self title:NSLocalizedString(@"Now", @"") at:y];

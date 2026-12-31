@@ -1447,3 +1447,15 @@
 "%d rpm" = "%d rpm";
 "Fans" = "Fans";
 "This computer does not tell" = "This computer does not tell";
+"Quiet" = "Quiet";
+"Full Speed" = "Full Speed";
+"My Settings" = "My Settings";
+"Fan profiles" = "Fan profiles";
+"Profile" = "Profile";
+"There is no room for another profile. Delete one first." = "There is no room for another profile. Delete one first.";
+"Save the fans as a profile" = "Save the fans as a profile";
+"It keeps how every fan is set now. A name that exists already is replaced." = "It keeps how every fan is set now. A name that exists already is replaced.";
+"Save…" = "Save…";
+"It needs a name." = "It needs a name.";
+"What you change below is kept in this profile" = "What you change below is kept in this profile";
+"Keep the fans as they are now as a profile" = "Keep the fans as they are now as a profile";

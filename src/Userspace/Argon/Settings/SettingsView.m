@@ -11,6 +11,7 @@
 #include "state.h"
 #import "../loginwindow/PDRoundPicture.h"
 #import "CCPreferences.h"
+#include "fans.h"
 #include "lockstate.h"
 #include <WindowServer/rpc_displays.h>
 #endif
@@ -858,11 +859,11 @@ static void drawCapsule(NSRect b, BOOL primary)
 {
     CFPreferencesAppSynchronize((CFStringRef)CCBarDomain);
     y = [self title:NSLocalizedString(@"Compact controls", @"") at:y];
-    y = [self card:@[
+    y = [self card:[@[
         [self controlRow:NSLocalizedString(@"Airplane Mode", @"") key:@"CCAirplane" compact:YES],
         [self controlRow:NSLocalizedString(@"Do Not Disturb", @"") key:@"CCQuiet" compact:YES],
         [self controlRow:NSLocalizedString(@"Dark Mode", @"") key:@"CCDark" compact:YES],
-    ] at:y];
+    ] arrayByAddingObjectsFromArray:FansSettable() ? @[ [self controlRow:NSLocalizedString(@"Fans", @"") key:@"CCFans" compact:YES] ] : @[]] at:y];
     y = [self title:NSLocalizedString(@"Show in Control Center", @"") at:y];
     y = [self card:@[
         [self controlRow:NSLocalizedString(@"Connectivity", @"") key:@"ShowConnectivity" compact:NO],

@@ -60,6 +60,17 @@ int FansCurveFolder(char *path, unsigned long size);
 // the choices people made, KEY=VALUE by line
 const char *FansKept(void);
 int FansChoice(const char *key, char *value, unsigned long size);
+// Profiles, all fans in one go: "auto", "quiet", "full", "mine" for what was set and never saved, and numbers for those with a name.
+// A computer whose firmware keeps other curves for each power mode has one for each mode too
+enum { FAN_PRESETS = 16, FAN_SAVED = 12 };
+typedef struct { char id[16], title[48]; int own; } FanPreset;
+// how many there are, and which one it is NOW
+int FansPresets(FanPreset all[FAN_PRESETS], char *now, unsigned long size);
+void FansPresetKey(char *key, unsigned long size);
+void FansPresetPath(const char *id, char *path, unsigned long size);
+int FansChoiceIn(const char *path, const char *key, char *value, unsigned long size);
+// is there any fan that can be set. Asks no graphics card
+int FansSettable(void);
 // a laptop's NVIDIA chip has no fan to set, and asking would wake it
 int FansPortable(void);
 // PERCENT of an NVIDIA fan, -1 for its own way. 0 when it was refused

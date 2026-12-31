@@ -3,6 +3,7 @@
 //
 // usage: argon-fans status
 //        argon-fans set FAN auto | manual PERCENT | curve HEAT T:P,T:P,...   (8 points, degrees and 0 to 255)
+//        argon-fans use PROFILE | save WORDS | forget PROFILE         all fans in one go, see FansPresets
 //        argon-fans name FAN WORDS | profile NAME
 //        argon-fans apply | run | release | probe                            for the services
 // FAN and HEAT are what status shows in brackets, HEAT may be "hottest" too. All of it is kept in /etc/argonix/fans.
@@ -26,6 +27,7 @@
 #include <glob.h>
 #include <poll.h>
 #include <signal.h>
+#include <sys/file.h>
 #include <sys/signalfd.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -98,6 +100,8 @@ static const char *get(const char *key)
     return NULL;
 }
 
+// a profile changes many at once, they are written and the service told when all are there
+static int together;
 static int keep(const char *key, const char *value)
 {
     size_t n = strlen(key);
@@ -114,6 +118,8 @@ static int keep(const char *key, const char *value)
     } else if (at < lines) {
         memmove(kept[at], kept[at + 1], sizeof(kept[0]) * (size_t)(--lines - at));
     }
+    if (together)
+        return 1;
     char new[400];
     if (geteuid() == 0)
         mkdir("/etc/argonix", 0755);
@@ -511,7 +517,7 @@ static int serve(void)
 
     for (int i = 0; i < lines; i++)
         any |= strncmp(kept[i], "mode.", 5) == 0;
-    if (geteuid() != 0)
+    if (geteuid() != 0 || together)
         return 1;
     char *enable[] = { "/usr/bin/systemctl", "--quiet", "enable", SERVICE, NULL }, *go[] = { "/usr/bin/systemctl", "--quiet", "reload-or-restart", SERVICE, NULL };
     char *off[] = { "/usr/bin/systemctl", "--quiet", "disable", "--now", SERVICE, NULL };
@@ -569,7 +575,7 @@ static int set_fan(FanState *s, Fan *f, int argc, char **argv)
             if (!known)
                 return fprintf(stderr, "argon-fans: there is no heat %s\n", argv[1]), 2;
         }
-        if (others())
+        if (!together && others())
             return 4;
         if (f->rpm > 0)
             turned(f->id, 1);
@@ -603,18 +609,17 @@ static int set_fan(FanState *s, Fan *f, int argc, char **argv)
         keep(key, NULL);
         serve();
     }
-    if (mode == FAN_AUTO || !ok)
+    if ((mode == FAN_AUTO && !together) || !ok)
         ok &= give_back_one(f->id);
     return !ok;
 }
 
 // a name goes on one line, and nowhere but on the screen
-static int name_fan(const Fan *f, const char *words)
+static void tidy(const char *words, char clean[41])
 {
-    char key[160], clean[41];
     size_t n = 0;
 
-    for (; *words && n < sizeof(clean) - 1; words++)
+    for (; *words && n < 40; words++)
         if ((unsigned char)*words >= 0x20 && *words != 0x7f)
             clean[n++] = *words;
     // not in the middle of a letter
@@ -624,8 +629,189 @@ static int name_fan(const Fan *f, const char *words)
     if (*words && n > 0 && (unsigned char)clean[n - 1] >= 0xc0)
         n--;
     clean[n] = 0;
+}
+
+static int name_fan(const Fan *f, const char *words)
+{
+    char key[160], clean[41];
+
+    tidy(words, clean);
     snprintf(key, sizeof(key), "name.%s", f->id);
-    return !keep(key, n ? clean : NULL);
+    return !keep(key, *clean ? clean : NULL);
+}
+
+// how all fans are set now, under this name
+static int write_preset(const char *id, const char *title)
+{
+    static FanState s;
+    char path[400], new[410];
+
+    FansPresetPath("", path, sizeof(path));
+    mkdir(path, 0755);
+    FansPresetPath(id, path, sizeof(path));
+    snprintf(new, sizeof(new), "%s.new", path);
+    FILE *f = fopen(new, "w");
+    if (!f)
+        return perror("argon-fans: the profile is not kept"), 0;
+    FansRead(&s);
+    fprintf(f, "title=%s\n", title);
+    for (int i = 0; i < s.count; i++) {
+        const Fan *a = &s.fans[i];
+        if (a->control == FAN_FIXED || a->mode == FAN_AUTO)
+            continue;
+        fprintf(f, "mode.%s=%s\n", a->id, a->mode == FAN_MANUAL ? "manual" : "curve");
+        if (a->mode == FAN_MANUAL) {
+            fprintf(f, "manual.%s=%d\n", a->id, a->manual);
+            continue;
+        }
+        fprintf(f, "follows.%s=%s\npoints.%s=", a->id, a->follows, a->id);
+        for (int p = 0; p < FAN_POINTS; p++)
+            fprintf(f, "%s%d:%d", p ? "," : "", a->points[p].temp, a->points[p].pwm);
+        fputc('\n', f);
+    }
+    fchmod(fileno(f), 0644);
+    if (fclose(f) != 0 || rename(new, path) != 0)
+        return perror("argon-fans: the profile is not kept"), 0;
+    return 1;
+}
+
+static const char *preset_now(void)
+{
+    static FanPreset all[FAN_PRESETS];
+    static char now[16];
+    FansPresets(all, now, sizeof(now));
+    return now;
+}
+
+static int preset_title(const char *id, char title[48])
+{
+    char path[400];
+    FansPresetPath(id, path, sizeof(path));
+    return atoi(id) > 0 && !strchr(id, '/') && FansChoiceIn(path, "title", title, 48);
+}
+
+// a fan was changed: the person's own profile changes with it, one of ours stays what it is and is left
+static int changed(void)
+{
+    char key[64], title[48];
+
+    const char *now = preset_now();
+    if (preset_title(now, title))
+        return write_preset(now, title);
+    FansPresetKey(key, sizeof(key));
+    return keep(key, NULL);
+}
+
+static int use(FanState *s, const char *id)
+{
+    // the curve for quiet: slow until it is warm. Not below 30 %, one of them may be a pump
+    static char quietly[] = "30:77,50:77,60:90,70:115,75:140,80:178,90:235,100:255";
+    char path[400], key[160], title[48], value[200], heat[96], was[16];
+    int mine = strcmp(id, "mine") == 0, full = strcmp(id, "full") == 0, silent = strcmp(id, "quiet") == 0, automatic = strcmp(id, "auto") == 0;
+    int bad = 0, good = 0;
+
+    FansPresetPath(id, path, sizeof(path));
+    if (!full && !silent && !automatic && !(mine ? access(path, R_OK) == 0 || strcmp(preset_now(), "mine") == 0 : preset_title(id, title)))
+        return fprintf(stderr, "argon-fans: there is no profile %s\n", id), 2;
+    snprintf(was, sizeof(was), "%s", preset_now());
+    if (mine && strcmp(was, "mine") == 0)
+        return 0;
+    if (!automatic && others())
+        return 4;
+    // what was set and never saved can be had again
+    if (strcmp(was, "mine") == 0 && !write_preset("mine", "My Settings"))
+        return 1;
+    together = 1;
+    for (int i = 0; i < s->count; i++) {
+        Fan *f = &s->fans[i];
+        char *how[] = { "auto", NULL, NULL };
+        int n = 1;
+
+        if (f->control == FAN_FIXED)
+            continue;
+        // a graphics card is quiet by itself, it even stops its fans
+        if (full) {
+            how[0] = "manual", how[1] = "100", n = 2;
+        } else if (silent && !f->graphics) {
+            how[0] = "curve", how[1] = FANS_PROCESSOR, how[2] = quietly, n = 3;
+        } else if (!silent && !automatic) {
+            snprintf(key, sizeof(key), "mode.%s", f->id);
+            if (FansChoiceIn(path, key, value, sizeof(value))) {
+                int manual = strcmp(value, "manual") == 0;
+                snprintf(key, sizeof(key), "%s.%s", manual ? "manual" : "points", f->id);
+                if (FansChoiceIn(path, key, value, sizeof(value)))
+                    how[0] = manual ? "manual" : "curve", how[manual ? 1 : 2] = value, n = manual ? 2 : 3;
+                snprintf(key, sizeof(key), "follows.%s", f->id);
+                if (n == 3)
+                    how[1] = FansChoiceIn(path, key, heat, sizeof(heat)) ? heat : FANS_HOTTEST;
+            }
+        }
+        int no = set_fan(s, f, n, how);
+        // a graphics card that is gone took its heat along
+        if (no == 2 && n == 3)
+            how[1] = FANS_HOTTEST, no = set_fan(s, f, n, how);
+        // it goes back to its own ways, not on with those of the profile before
+        if (no) {
+            snprintf(key, sizeof(key), "mode.%s", f->id);
+            keep(key, NULL);
+        }
+        *(no ? &bad : &good) += 1;
+    }
+    together = 0;
+    FansPresetKey(key, sizeof(key));
+    int ok = keep(key, mine || automatic ? NULL : id) && serve();
+    for (int i = 0; i < s->count; i++) {
+        snprintf(path, sizeof(path), "mode.%s", s->fans[i].id);
+        if (s->fans[i].control != FAN_OURS)
+            continue;
+        if (!ok)
+            keep(path, NULL);
+        if (!get(path))
+            give_back_one(s->fans[i].id);
+    }
+    if (!ok) {
+        keep(key, NULL);
+        serve();
+    }
+    return !ok || (bad && !good);
+}
+
+static int save(const char *words)
+{
+    char clean[41], id[16], title[48], key[64];
+    int slot = 0;
+
+    tidy(words, clean);
+    if (!*clean)
+        return 2;
+    // the same name is the same profile
+    for (int i = FAN_SAVED; i > 0; i--) {
+        snprintf(id, sizeof(id), "%d", i);
+        if (!preset_title(id, title))
+            slot = slot < 0 ? slot : i;
+        else if (strcmp(title, clean) == 0)
+            slot = -i;
+    }
+    if (!slot)
+        return fprintf(stderr, "argon-fans: there are %d profiles, one has to go first\n", FAN_SAVED), 5;
+    snprintf(id, sizeof(id), "%d", abs(slot));
+    FansPresetKey(key, sizeof(key));
+    return !(write_preset(id, clean) && keep(key, id));
+}
+
+static int forget(const char *id)
+{
+    char path[400], title[48], key[64];
+
+    if (!preset_title(id, title))
+        return fprintf(stderr, "argon-fans: there is no profile %s\n", id), 2;
+    // the fans stay as they are
+    int now = strcmp(preset_now(), id) == 0;
+    FansPresetPath(id, path, sizeof(path));
+    if (unlink(path) != 0)
+        return perror("argon-fans"), 1;
+    FansPresetKey(key, sizeof(key));
+    return now && !keep(key, NULL);
 }
 
 // does the computer itself show a fan, not a graphics card and nothing on a cable
@@ -717,6 +903,11 @@ static int status(FanState *s)
     static const char *const modes[] = { "automatic", "by hand", "curve" }, *const who[] = { "cannot be set", "curve in the firmware", "can be set" };
 
     FansPresent(s);
+    FanPreset all[FAN_PRESETS];
+    char now[16];
+    int n = FansPresets(all, now, sizeof(now));
+    for (int i = 0; i < n; i++)
+        printf("%s%s [%s]\n", strcmp(all[i].id, now) == 0 ? "in use: " : "profile: ", all[i].title, all[i].id);
     printf("profile %s of", s->profile[0] ? s->profile : "none");
     for (int i = 0; i < s->profiles; i++)
         printf(" %s", s->choices[i]);
@@ -747,8 +938,23 @@ int main(int argc, char **argv)
         return !release();
     if (argc == 2 && strcmp(verb, "probe") == 0)
         return probe();
+    // two at once would lose the change of one
+    char folder[400];
+    snprintf(folder, sizeof(folder), "%s", FansKept());
+    *strrchr(folder, '/') = 0;
+    if (geteuid() == 0)
+        mkdir(folder, 0755);
+    int lock = strcmp(verb, "status") == 0 ? -1 : open(folder, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (lock >= 0)
+        flock(lock, LOCK_EX);
     FansRead(&s);
     load();
+    if (argc == 3 && strcmp(verb, "use") == 0)
+        return use(&s, argv[2]);
+    if (argc == 3 && strcmp(verb, "save") == 0)
+        return save(argv[2]);
+    if (argc == 3 && strcmp(verb, "forget") == 0)
+        return forget(argv[2]);
     if (argc == 2 && strcmp(verb, "status") == 0)
         return status(&s);
     if (argc == 2 && strcmp(verb, "apply") == 0) {
@@ -768,9 +974,12 @@ int main(int argc, char **argv)
     }
     if (argc >= 4 && (strcmp(verb, "set") == 0 || strcmp(verb, "name") == 0)) {
         for (int i = 0; i < s.count; i++)
-            if (strcmp(s.fans[i].id, argv[2]) == 0)
-                return verb[0] == 's' ? set_fan(&s, &s.fans[i], argc - 3, argv + 3) : argc == 4 ? name_fan(&s.fans[i], argv[3]) : 2;
+            if (strcmp(s.fans[i].id, argv[2]) == 0 && verb[0] == 's') {
+                int no = set_fan(&s, &s.fans[i], argc - 3, argv + 3);
+                return no ? no : !changed();
+            } else if (strcmp(s.fans[i].id, argv[2]) == 0)
+                return argc == 4 ? name_fan(&s.fans[i], argv[3]) : 2;
         return fprintf(stderr, "argon-fans: there is no fan %s\n", argv[2]), 1;
     }
-    return fprintf(stderr, "usage: argon-fans status | set FAN auto | set FAN manual PERCENT | set FAN curve HEAT T:P,... | name FAN WORDS | profile NAME | apply | run | release | probe\n"), 2;
+    return fprintf(stderr, "usage: argon-fans status | use PROFILE | save WORDS | forget PROFILE | set FAN auto | set FAN manual PERCENT | set FAN curve HEAT T:P,... | name FAN WORDS | profile NAME | apply | run | release | probe\n"), 2;
 }

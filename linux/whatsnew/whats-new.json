@@ -1,4 +1,8 @@
 [
+  { "version": 158, "pages": [
+    { "picture": "programs", "open": "fans",
+      "title": "Fan profiles in Control Center", "text": "Turn on Fans in Settings, Control Center. Its tile drops down Automatic, Quiet, Full Speed and the profiles you save yourself in Settings, Fans. What you had set and not saved stays there as My Settings.",
+      "title_de": "Lüfterprofile im Kontrollzentrum", "text_de": "Schalte „Lüfter“ in den Einstellungen unter Kontrollzentrum ein. Ein Klick darauf zeigt „Automatisch“, „Leise“, „Volle Kraft“ und die Profile, die du unter Einstellungen, Lüfter selbst sicherst. Was du eingestellt und nicht gesichert hattest, bleibt als „Meine Einstellungen“." } ] },
   { "version": 157, "pages": [
     { "picture": "programs", "open": "fans",
       "title": "Only the fans you have", "text": "Settings, Fans no longer shows connectors where no fan was found, on the board or on a graphics card. A fan that rests because it is cool, or because you slowed it down, stays.",

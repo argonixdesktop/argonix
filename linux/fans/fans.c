@@ -60,15 +60,14 @@ static int writable(const char *dir, const char *form, int n)
 }
 
 // read again when it is another file, they are always replaced as a whole
-int FansChoice(const char *key, char *value, unsigned long size)
+static const char *kept(void)
 {
     static char *all;
     static struct stat was;
     struct stat st;
-    size_t n = strlen(key);
 
     if (stat(FansKept(), &st) != 0)
-        return 0;
+        return NULL;
     if (!all || st.st_ino != was.st_ino || st.st_mtim.tv_sec != was.st_mtim.tv_sec || st.st_mtim.tv_nsec != was.st_mtim.tv_nsec) {
         FILE *f = fopen(FansKept(), "r");
         free(all);
@@ -79,10 +78,31 @@ int FansChoice(const char *key, char *value, unsigned long size)
             fclose(f);
         was = st;
     }
+    return all;
+}
+
+static int line_of(const char *all, const char *key, char *value, size_t size)
+{
+    size_t n = strlen(key);
+
     for (const char *l = all; l && *l; l += strcspn(l, "\n"), l += *l == '\n')
         if (strncmp(l, key, n) == 0 && l[n] == '=')
             return snprintf(value, size, "%.*s", (int)strcspn(l + n + 1, "\n"), l + n + 1) >= 0;
     return 0;
+}
+
+int FansChoice(const char *key, char *value, unsigned long size) { return line_of(kept(), key, value, size); }
+
+int FansChoiceIn(const char *path, const char *key, char *value, unsigned long size)
+{
+    char *all = calloc(1, 32768);
+    FILE *f = fopen(path, "r");
+    int found = f && all && fread(all, 1, 32767, f) > 0 && line_of(all, key, value, size);
+
+    if (f)
+        fclose(f);
+    free(all);
+    return found;
 }
 
 static int choice(const char *kind, const char *id, char *value, size_t size)
@@ -590,4 +610,81 @@ void FansPresent(FanState *s)
         f->there = now.tv_sec - gone[i].since < 6;
     }
     before = 1;
+}
+
+void FansPresetPath(const char *id, char *path, unsigned long size) { snprintf(path, size, "%s/%s", instead("ARGON_FANS_PRESETS", "/etc/argonix/fan-profiles"), id); }
+
+void FansPresetKey(char *key, unsigned long size)
+{
+    char dir[600], mode[32] = "";
+
+    if (FansCurveFolder(dir, sizeof(dir))) {
+        snprintf(dir, sizeof(dir), "%s/firmware/acpi", FansRoot());
+        text(dir, "platform_profile", mode, sizeof(mode));
+    }
+    snprintf(key, size, "%s%s", *mode ? "preset." : "preset", mode);
+}
+
+int FansPresets(FanPreset all[FAN_PRESETS], char *now, unsigned long size)
+{
+    static const char *const made[][2] = { { "auto", "Automatic" }, { "quiet", "Quiet" }, { "full", "Full Speed" }, { "mine", "My Settings" } };
+    char path[400], key[64], dir[600], value[16];
+    int n = 0, set = 0, known = 0;
+
+    FansPresetKey(key, sizeof(key));
+    if (!FansChoice(key, now, size))
+        now[0] = 0;
+    for (int i = 0; i < 3; i++)
+        known |= strcmp(now, made[i][0]) == 0;
+    if (atoi(now) > 0) {
+        FansPresetPath(now, path, sizeof(path));
+        known = !strchr(now, '/') && access(path, R_OK) == 0;
+    }
+    if (!known) {
+        for (const char *l = kept(); l && *l; l += strcspn(l, "\n"), l += *l == '\n')
+            set |= strncmp(l, "mode.", 5) == 0;
+        for (int i = 1; i <= 3 && FansCurveFolder(dir, sizeof(dir)); i++) {
+            snprintf(key, sizeof(key), "pwm%d_enable", i);
+            set |= number(dir, key, 2) == 1;
+        }
+        snprintf(now, size, "%s", set ? "mine" : "auto");
+    }
+    for (int i = 0; i < 4; i++) {
+        FansPresetPath(made[i][0], path, sizeof(path));
+        if (i == 3 && strcmp(now, "mine") != 0 && access(path, R_OK) != 0)
+            continue;
+        all[n].own = 0;
+        snprintf(all[n].id, sizeof(all[n].id), "%s", made[i][0]);
+        snprintf(all[n++].title, sizeof(all[0].title), "%s", made[i][1]);
+    }
+    for (int i = 1; i <= FAN_SAVED; i++) {
+        snprintf(value, sizeof(value), "%d", i);
+        FansPresetPath(value, path, sizeof(path));
+        if (!FansChoiceIn(path, "title", all[n].title, sizeof(all[n].title)))
+            continue;
+        all[n].own = 1;
+        snprintf(all[n++].id, sizeof(all[0].id), "%s", value);
+    }
+    return n;
+}
+
+static void find_settable(const char *dir, const char *name, void *context)
+{
+    char path[400];
+    int *found = context;
+
+    for (int i = 1; i <= 8 && !*found; i++) {
+        snprintf(path, sizeof(path), "%s/%s%d%s", dir, strcmp(name, "applesmc") == 0 ? "fan" : "pwm", i, strcmp(name, "applesmc") == 0 ? "_output" : "_enable");
+        *found = access(path, F_OK) == 0;
+    }
+}
+
+int FansSettable(void)
+{
+    char path[400];
+    int found = 0;
+
+    monitors(find_settable, &found);
+    snprintf(path, sizeof(path), "%s/module/nvidia/version", FansRoot());
+    return found || (access(path, F_OK) == 0 && !FansPortable());
 }

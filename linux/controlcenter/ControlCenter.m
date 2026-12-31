@@ -10,6 +10,7 @@
 #import "moon.h"
 #import "Airplane.h"
 #import <AppKit/NSInterfaceTheme.h>
+#import <AppKit/NSMenuView.h>
 #include <objc/runtime.h>
 #include "mediakeys.h"
 #include "ccbus.h"
@@ -75,6 +76,8 @@ static NSString *string(const char *s) { return [NSString stringWithUTF8String:s
     NSView *_bar;
     NSMutableArray *_modules;
     NSArray *_available;
+    // a tile's menu is open, it takes the keyboard for that time
+    BOOL _choosing;
     BOOL _editing, _network, _lights, _media;
     NSTimer *_timer, *_fade;
     CGFloat _alpha, _x;
@@ -342,7 +345,7 @@ static NSString *string(const char *s) { return [NSString stringWithUTF8String:s
 }
 - (void)resigned:(NSNotification *)note
 {
-    if (!_screenshot)
+    if (!_screenshot && !_choosing)
         [self close];
 }
 - (void)close
@@ -418,6 +421,22 @@ static NSString *string(const char *s) { return [NSString stringWithUTF8String:s
         [half closePath];
         [color setFill];
         [half fill];
+    } else if ([icon isEqual:@"fan"]) {
+        NSPoint c = NSMakePoint(NSMidX(glyph), NSMidY(glyph));
+        [color setFill];
+        for (int blade = 0; blade < 3; blade++) {
+            double turn = blade * 2 * M_PI / 3;
+            NSPoint (^at)(double, double) = ^(double x, double y) {
+                return NSMakePoint(c.x + x * cos(turn) - y * sin(turn), c.y + x * sin(turn) + y * cos(turn));
+            };
+            NSBezierPath *path = [NSBezierPath bezierPath];
+            [path moveToPoint:at(0, -1)];
+            [path curveToPoint:at(1, -9) controlPoint1:at(-4, -3) controlPoint2:at(-4.5, -9)];
+            [path curveToPoint:at(1.5, -1.5) controlPoint1:at(6, -9) controlPoint2:at(5, -4)];
+            [path closePath];
+            [path fill];
+        }
+        box(NSMakeRect(c.x - 2, c.y - 2, 4, 4), 2, color);
     } else if ([icon isEqual:@"bt"]) {
         NSBezierPath *path = [NSBezierPath bezierPath];
         int xy[][2] = {{3, 4}, {13, 13}, {8, 17}, {8, 0}, {13, 4}, {3, 13}};
@@ -709,7 +728,9 @@ static NSString *string(const char *s) { return [NSString stringWithUTF8String:s
         enum Action a = _hits[i].action;
         if (!NSPointInRect(p, _hits[i].rect))
             continue;
-        if (a == BT || a == WifiPower || a == WifiList || a == Network || a == Wired)
+        if (a == Module && [[_modules[_hits[i].index] symbol] isEqual:@"fan"])
+            [self openPane:@"fans"];
+        else if (a == BT || a == WifiPower || a == WifiList || a == Network || a == Wired)
             [self openPane:a == BT ? @"bluetooth" : a == Network || a == Wired ? @"network" : @"wifi"];
         else if (a == Display || a == Volume)
             [self openPane:a == Display ? @"displays" : @"sound"];
@@ -742,6 +763,20 @@ static NSString *string(const char *s) { return [NSString stringWithUTF8String:s
             break;
         case Module: {
             CCModule *module = _modules[hit.index];
+            NSMenu *menu = [module menu];
+            if (menu) {
+                // right under its tile, ending where that ends when it is wider. Its view has a margin of 16 for the shadow
+                NSMenuView *look = [[[NSMenuView alloc] initWithFrame:NSMakeRect(0, 0, 10, 10)] autorelease];
+                [look setMenu:menu];
+                [look sizeToFit];
+                CGFloat left = MIN(NSMinX(hit.rect), NSMaxX(hit.rect) - (NSWidth([look frame]) - 32));
+                _choosing = YES;
+                [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(left, NSMaxY(hit.rect) + 4) inView:self];
+                _choosing = NO;
+                if (_timer)
+                    [_panel makeKeyAndOrderFront:nil];
+                break;
+            }
             if ([module closesPanel])
                 [self close];
             [module activate];

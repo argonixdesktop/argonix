@@ -10,4 +10,6 @@
 - (BOOL)visible;
 - (BOOL)closesPanel;
 - (void)activate;
+// one with choices drops this down instead, nil for the others
+- (NSMenu *)menu;
 @end

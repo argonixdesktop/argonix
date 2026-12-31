@@ -30,7 +30,7 @@ static NSArray *searchLines(void)
             @[ @"appearance", NSLocalizedString(@"Glass opacity", @"") ],
             @[ @"appearance", NSLocalizedString(@"Background blur", @"") ],
             @[ @"controlcenter", NSLocalizedString(@"Compact controls", @"") ],
-            @[ @"controlcenter", NSLocalizedString(@"Now Playing", @"") ],
+            @[ @"controlcenter", NSLocalizedString(@"Now Playing", @"") ], @[ @"fans", NSLocalizedString(@"Fan profiles", @"") ],
             @[ @"dock", NSLocalizedString(@"Magnified size", @"") ], @[ @"dock", NSLocalizedString(@"Icons that grow on each side", @"") ],
             @[ @"dock", NSLocalizedString(@"Open folders as", @"") ], @[ @"dock", NSLocalizedString(@"Automatically hide and show the Dock", @"") ],
 #endif

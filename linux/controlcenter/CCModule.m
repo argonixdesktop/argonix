@@ -33,6 +33,10 @@
 - (void)activate
 {
 }
+- (NSMenu *)menu
+{
+    return nil;
+}
 @end
 
 @interface CCQuiet : CCModule

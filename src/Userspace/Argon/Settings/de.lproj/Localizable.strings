@@ -1633,3 +1633,15 @@
 "%d rpm" = "%d U/min";
 "Fans" = "Lüfter";
 "This computer does not tell" = "Dieser Computer sagt es nicht";
+"Quiet" = "Leise";
+"Full Speed" = "Volle Kraft";
+"My Settings" = "Meine Einstellungen";
+"Fan profiles" = "Lüfterprofile";
+"Profile" = "Profil";
+"There is no room for another profile. Delete one first." = "Für ein weiteres Profil ist kein Platz. Lösche zuerst eines.";
+"Save the fans as a profile" = "Lüfter als Profil sichern";
+"It keeps how every fan is set now. A name that exists already is replaced." = "Es behält, wie jeder Lüfter jetzt eingestellt ist. Ein vorhandener Name wird ersetzt.";
+"Save…" = "Sichern …";
+"It needs a name." = "Es braucht einen Namen.";
+"What you change below is kept in this profile" = "Was du unten änderst, wird in diesem Profil behalten";
+"Keep the fans as they are now as a profile" = "Die Lüfter, wie sie jetzt sind, als Profil behalten";

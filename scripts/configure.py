@@ -263,9 +263,9 @@ ins = S/'linux/installer'
 app('InstallArgonix', 'Applications', [], '-lsystemd', f'-I{U}/UtilityKit', sources=[ins/'main.m', U/'UtilityKit/PDUtility.m', *nm], plist=ins/'Info.plist')
 cc = S/'linux/controlcenter'
 controls = sorted(cc.glob('*.m')) + sorted((cc/'modules').glob('*.m')) + [cc/'ccbus.c']
-app('MenuBar', CS, nm + controls + [da, gc, S/'linux/mail/MailSearch.m', S/'linux/keys/MediaKeys.m', S/'linux/power/PowerDialog.m', S/'linux/rfkill/rfkill.c', U/'Settings/SoundPane.m'],
-    f'-lCoreAudio -lsystemd {pc("--libs", "gio-2.0")}',
-    f'{pc("--cflags", "gio-2.0")} -I{cc} -I{S}/linux/mail -I{U}/MenuBar -I{S}/linux/keys -I{S}/linux/power -I{S}/linux/rfkill -I{S}/linux/update -I{U}/Settings -I{S}/linux/lock -I{S}/linux/gpu -I{S}/linux/desktop-apps -I{S}/linux/notifications')
+app('MenuBar', CS, nm + controls + [da, gc, S/'linux/mail/MailSearch.m', S/'linux/keys/MediaKeys.m', S/'linux/power/PowerDialog.m', S/'linux/rfkill/rfkill.c', U/'Settings/SoundPane.m', S/'linux/fans/fans.c'],
+    f'-lCoreAudio -lsystemd -ldl {pc("--libs", "gio-2.0")}',
+    f'{pc("--cflags", "gio-2.0")} -I{cc} -I{S}/linux/fans -I{S}/linux/mail -I{U}/MenuBar -I{S}/linux/keys -I{S}/linux/power -I{S}/linux/rfkill -I{S}/linux/update -I{U}/Settings -I{S}/linux/lock -I{S}/linux/gpu -I{S}/linux/desktop-apps -I{S}/linux/notifications')
 nc = S/'linux/notifications'
 app('NotificationCenter', CS, [], '-lsystemd', f'-I{nc} -I{S}/linux/mail -I{S}/linux/controlcenter -I{S}/linux/gpu -I{S}/linux/desktop-apps -I{U}/MenuBar',
     sources=[nc/'NotificationCenter.m', nc/'bus.c', U/'MenuBar/CalendarMenu.m', S/'linux/mail/MailSearch.m', *nm, da, gc], plist=nc/'Info.plist')
