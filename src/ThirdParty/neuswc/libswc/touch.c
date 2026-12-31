@@ -2,7 +2,9 @@
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MIT
 //
 // A program that binds wl_touch gets its fingers as they are. For one that does not, and for title strips and resize
-// edges, the first finger is the pointer with its left button down.
+// edges, the first finger is the pointer: lifted it was a click, moved it drags.
+// A finger held still is a click with the right button, for programs of both kinds. Not on the on-screen keyboard, whose
+// keys are held on purpose.
 
 #include "touch.h"
 #include "compositor.h"
@@ -16,10 +18,15 @@
 #include <stdlib.h>
 
 #define MAX_POINTS 16
+// shorter than what programs with a long press of their own wait for, which is half a second: theirs would come as well
+#define HOLD_MS 450
+// a finger is never quite still
+#define HOLD_DISTANCE 12
 
 struct point {
 	int32_t slot;
-	enum { POINT_FREE, POINT_CLIENT, POINT_POINTER, POINT_IGNORED } kind;
+	// waiting: it will be the pointer, whether it clicks, drags or is held is not known yet
+	enum { POINT_FREE, POINT_CLIENT, POINT_WAITING, POINT_POINTER, POINT_IGNORED } kind;
 	struct surface *surface;
 	struct wl_listener surface_destroy;
 	// from the screen to the surface, fixed at the press so a window that moves under the finger does not chase it
@@ -31,6 +38,13 @@ static struct {
 	struct wl_list resources;
 	struct point points[MAX_POINTS];
 	bool pointer_frame;
+	// the only finger there is, while it is still
+	struct {
+		struct point *point;
+		struct wl_event_source *timer;
+		uint32_t time;
+		double x, y;
+	} hold;
 } touch;
 
 static struct point *
@@ -43,8 +57,18 @@ find(int32_t slot)
 }
 
 static void
+forget_hold(void)
+{
+	touch.hold.point = NULL;
+	if (touch.hold.timer)
+		wl_event_source_timer_update(touch.hold.timer, 0);
+}
+
+static void
 release(struct point *point)
 {
+	if (touch.hold.point == point)
+		forget_hold();
 	if (point->kind == POINT_CLIENT)
 		wl_list_remove(&point->surface_destroy.link);
 	point->kind = POINT_FREE;
@@ -60,6 +84,8 @@ surface_destroyed(struct wl_listener *listener, void *data)
 	wl_list_remove(&point->surface_destroy.link);
 	point->surface = NULL;
 	point->kind = POINT_IGNORED;
+	if (touch.hold.point == point)
+		forget_hold();
 }
 
 static bool
@@ -72,15 +98,96 @@ takes_touch(struct wl_client *client)
 	wl_resource_for_each(resource, &touch.resources) \
 		if (wl_resource_get_client(resource) == (client))
 
+static void
+move_pointer(uint32_t time, double x, double y)
+{
+	pointer_handle_absolute_motion(touch.pointer, time, wl_fixed_from_double(x), wl_fixed_from_double(y));
+	touch.pointer_frame = true;
+}
+
+static void
+press_pointer(uint32_t time, uint32_t button, bool pressed)
+{
+	pointer_handle_button(touch.pointer, time, button, pressed ? WL_POINTER_BUTTON_STATE_PRESSED : WL_POINTER_BUTTON_STATE_RELEASED);
+	touch.pointer_frame = true;
+}
+
+// it is not held: a finger that waited is the pointer with its left button down from here on
+static void
+not_held(uint32_t time)
+{
+	struct point *point = touch.hold.point;
+
+	forget_hold();
+	if (point && point->kind == POINT_WAITING) {
+		point->kind = POINT_POINTER;
+		press_pointer(time, BTN_LEFT, true);
+	}
+}
+
+static int
+held(void *data)
+{
+	struct point *point = touch.hold.point;
+	uint32_t time = touch.hold.time + HOLD_MS;
+	double x = touch.hold.x, y = touch.hold.y;
+	struct wl_resource *resource;
+
+	(void)data;
+	if (!point)
+		return 0;
+	forget_hold();
+	if (touch.pointer->buttons.size > 0) {
+		// the mouse is at work
+		if (point->kind == POINT_WAITING)
+			point->kind = POINT_IGNORED;
+		return 0;
+	}
+	if (point->kind == POINT_CLIENT) {
+		// for the program that finger never was
+		FOR_CLIENT(resource, wl_resource_get_client(point->surface->resource))
+			wl_touch_send_cancel(resource);
+		wl_list_remove(&point->surface_destroy.link);
+		point->surface = NULL;
+	}
+	// what it does until it is lifted counts no more, the menu stays
+	point->kind = POINT_IGNORED;
+	move_pointer(time, x, y);
+	pointer_handle_frame(touch.pointer);
+	press_pointer(time, BTN_RIGHT, true);
+	pointer_handle_frame(touch.pointer);
+	press_pointer(time, BTN_RIGHT, false);
+	pointer_handle_frame(touch.pointer);
+	touch.pointer_frame = false;
+	return 0;
+}
+
+static void
+may_be_held(struct point *point, uint32_t time, double x, double y)
+{
+	if (!touch.hold.timer)
+		touch.hold.timer = wl_event_loop_add_timer(swc.event_loop, &held, NULL);
+	touch.hold.point = point;
+	touch.hold.time = time;
+	touch.hold.x = x;
+	touch.hold.y = y;
+	if (touch.hold.timer)
+		wl_event_source_timer_update(touch.hold.timer, HOLD_MS);
+}
+
 void
 touch_handle_down(uint32_t time, int32_t slot, double x, double y)
 {
 	struct point *point = find(slot);
 	struct compositor_view *view;
-	bool pointer_busy = touch.pointer->buttons.size > 0;
+	bool pointer_busy, alone = true;
 
 	if (point)
 		release(point);
+	not_held(time);
+	pointer_busy = touch.pointer->buttons.size > 0;
+	for (int i = 0; i < MAX_POINTS; i++)
+		alone &= touch.points[i].kind == POINT_FREE;
 	for (int i = 0; !point && i < MAX_POINTS; i++)
 		if (touch.points[i].kind == POINT_FREE)
 			point = &touch.points[i];
@@ -103,6 +210,8 @@ touch_handle_down(uint32_t time, int32_t slot, double x, double y)
 		FOR_CLIENT(resource, client)
 			wl_touch_send_down(resource, serial, time, view->surface->resource, slot, wl_fixed_from_double(x - point->dx),
 			                   wl_fixed_from_double(y - point->dy));
+		if (alone && !pointer_busy && !view->on_screen_keyboard)
+			may_be_held(point, time, x, y);
 		compositor_touched(view);
 		return;
 	}
@@ -111,10 +220,14 @@ touch_handle_down(uint32_t time, int32_t slot, double x, double y)
 		point->kind = POINT_IGNORED;
 		return;
 	}
-	point->kind = POINT_POINTER;
-	pointer_handle_absolute_motion(touch.pointer, time, wl_fixed_from_double(x), wl_fixed_from_double(y));
-	pointer_handle_button(touch.pointer, time, BTN_LEFT, WL_POINTER_BUTTON_STATE_PRESSED);
-	touch.pointer_frame = true;
+	move_pointer(time, x, y);
+	if (alone) {
+		point->kind = POINT_WAITING;
+		may_be_held(point, time, x, y);
+	} else {
+		point->kind = POINT_POINTER;
+		press_pointer(time, BTN_LEFT, true);
+	}
 }
 
 void
@@ -125,9 +238,14 @@ touch_handle_motion(uint32_t time, int32_t slot, double x, double y)
 
 	if (!point)
 		return;
+	if (touch.hold.point == point) {
+		double dx = x - touch.hold.x, dy = y - touch.hold.y;
+
+		if (dx * dx + dy * dy > HOLD_DISTANCE * HOLD_DISTANCE)
+			not_held(time);
+	}
 	if (point->kind == POINT_POINTER) {
-		pointer_handle_absolute_motion(touch.pointer, time, wl_fixed_from_double(x), wl_fixed_from_double(y));
-		touch.pointer_frame = true;
+		move_pointer(time, x, y);
 	} else if (point->kind == POINT_CLIENT) {
 		FOR_CLIENT(resource, wl_resource_get_client(point->surface->resource))
 			wl_touch_send_motion(resource, time, slot, wl_fixed_from_double(x - point->dx), wl_fixed_from_double(y - point->dy));
@@ -142,9 +260,14 @@ touch_handle_up(uint32_t time, int32_t slot)
 
 	if (!point)
 		return;
+	if (touch.hold.point == point) {
+		not_held(time);
+		// the press on its own, before it ends
+		if (point->kind == POINT_POINTER)
+			pointer_handle_frame(touch.pointer);
+	}
 	if (point->kind == POINT_POINTER) {
-		pointer_handle_button(touch.pointer, time, BTN_LEFT, WL_POINTER_BUTTON_STATE_RELEASED);
-		touch.pointer_frame = true;
+		press_pointer(time, BTN_LEFT, false);
 	} else if (point->kind == POINT_CLIENT) {
 		struct wl_client *client = wl_resource_get_client(point->surface->resource);
 		uint32_t serial = wl_display_next_serial(swc.display);

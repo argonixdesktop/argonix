@@ -1,8 +1,11 @@
 [
-  { "version": 146, "pages": [
+  { "version": 147, "pages": [
     { "picture": "tablet",
       "title": "Tablets without their keyboard", "text": "This is only for tablets, and laptops whose keyboard folds away or comes off. Take the keyboard off and tap the round button at the bottom right to type on the screen. The picture turns with the tablet. When the keyboard is back, all is as before.",
-      "title_de": "Tablets ohne Tastatur", "text_de": "Das gibt es nur auf Tablets und auf Laptops, deren Tastatur sich wegklappen oder abnehmen lässt. Nimm die Tastatur ab und tipp unten rechts auf den runden Knopf, dann schreibst du auf dem Bildschirm. Das Bild dreht sich mit dem Tablet. Ist die Tastatur wieder dran, ist alles wie vorher." } ] },
+      "title_de": "Tablets ohne Tastatur", "text_de": "Das gibt es nur auf Tablets und auf Laptops, deren Tastatur sich wegklappen oder abnehmen lässt. Nimm die Tastatur ab und tipp unten rechts auf den runden Knopf, dann schreibst du auf dem Bildschirm. Das Bild dreht sich mit dem Tablet. Ist die Tastatur wieder dran, ist alles wie vorher." },
+    { "picture": "touch",
+      "title": "Hold your finger for the menu", "text": "On a touchscreen, hold your finger still for half a second. That is a right click now. A short tap is a click as before, and moving your finger drags.",
+      "title_de": "Finger halten für das Menü", "text_de": "Halt den Finger auf einem Touchscreen eine halbe Sekunde still. Das ist jetzt ein Rechtsklick. Kurz tippen ist wie bisher ein Klick, und mit dem Finger ziehen verschiebt." } ] },
   { "version": 144, "pages": [
     { "picture": "programs", "open": "launchpad",
       "title": "Laptops with two graphics cards", "text": "Programs that draw on the second graphics card, often an NVIDIA one, open their windows now. Before, some stopped with a message that no graphics adapter was found. You do not have to change anything.",
