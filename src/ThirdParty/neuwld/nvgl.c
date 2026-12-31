@@ -305,7 +305,7 @@ static void blit_boxes(struct nvgl_renderer *r, struct buffer *src_buf, int32_t 
 	uint32_t tex_id = upload_buffer(r, src, boxes, count);
 	if (!tex_id) return;
 	bool use_mask = mask && ensure_mask(r, mask, gen);
-	uint32_t opaque = (src->format == WLD_FORMAT_XRGB8888) ? 1 : 0;
+	uint32_t opaque = (!wld_format_has_alpha(src->format)) ? 1 : 0;
 
 	for (int i = 0; i < count; i++) {
 		int sx = boxes[i].x1, sy = boxes[i].y1;
@@ -347,7 +347,7 @@ static void copy_rectangle(struct wld_renderer *base, struct buffer *src,
 		c->sx = src_x; c->sy = src_y; c->sw = (int32_t)w; c->sh = (int32_t)h;
 		c->dx = dst_x; c->dy = dst_y; c->dw = (int32_t)w; c->dh = (int32_t)h;
 		c->blend = 0;
-		c->opaque = (src->base.format == WLD_FORMAT_XRGB8888) ? 1 : 0;
+		c->opaque = (!wld_format_has_alpha(src->base.format)) ? 1 : 0;
 	}
 }
 

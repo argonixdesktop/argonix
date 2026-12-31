@@ -647,7 +647,7 @@ view_buffer_is_opaque(struct compositor_view *view)
 
 	view->buffer_opaque_valid = true;
 	view->buffer_opaque = false;
-	if (!buffer || buffer->format != WLD_FORMAT_ARGB8888) {
+	if (!buffer || !wld_format_has_alpha(buffer->format)) {
 		return false;
 	}
 
@@ -830,7 +830,7 @@ repaint_shadow(struct target *target, struct compositor_view *view, pixman_regio
 	// the interior is left out so a translucent window is not darkened, only the
 	// 4 corner squares stay in, a rounded window shows the shadow there
 	// a program that draws its own, rounder corners says so with an opaque region that leaves them out
-	if (r && !view->decor.top && view->base.buffer->format == WLD_FORMAT_ARGB8888 &&
+	if (r && !view->decor.top && wld_format_has_alpha(view->base.buffer->format) &&
 	    pixman_region32_not_empty(&view->surface->state.opaque))
 		square = MAX(r, 24);
 	if (glass)
@@ -943,7 +943,7 @@ repaint_view(struct target *target, struct compositor_view *view,
 			wld_blend_region(swc.backend->renderer, view->buffer,
 			                 buf_x - target_geom->x, buf_y - target_geom->y,
 			                 &buffer_damage);
-		} else if (view->buffer->format == WLD_FORMAT_ARGB8888) {
+		} else if (wld_format_has_alpha(view->buffer->format)) {
 			pixman_region32_t opaque_damage, blend_damage;
 
 			/* keep pixels that we know are opaque on the accelerated path; only
@@ -3602,7 +3602,7 @@ compositor_render_to_shm(struct screen *screen)
 			pixman_region32_intersect_rect(&source_region, &source_region, 0, 0,
 			                               view->content_width, view->content_height);
 			wld_set_source(swc.shm->renderer, &view->source);
-			if (src->format == WLD_FORMAT_ARGB8888) {
+			if (wld_format_has_alpha(src->format)) {
 				wld_blend_region(swc.shm->renderer, src, dst_x, dst_y,
 				                 &source_region);
 			} else {

@@ -1,0 +1,23 @@
+[Unit]
+Description=Places for the windows of Android programs, and programs from files
+# comes and goes with Waydroid, which itself starts when the first program is opened
+After=waydroid-container.service
+PartOf=waydroid-container.service
+ConditionPathExists=/var/lib/argonix/android/ready
+
+[Service]
+ExecStart=/usr/lib/argonix/bin/argonix-android serve
+Restart=on-failure
+RestartSec=2
+RuntimeDirectory=argonix-android
+RuntimeDirectoryPreserve=yes
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectKernelLogs=yes
+ProtectClock=no
+RestrictRealtime=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=waydroid-container.service

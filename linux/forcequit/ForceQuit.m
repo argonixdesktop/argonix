@@ -19,11 +19,14 @@
 // what pddecor tells the Dock too: the programs with windows that are not AppKit's
 #define ForeignAppsChanged @"org.puredarwin.foreignApps.changed"
 #define ForeignAppsRequest @"org.puredarwin.foreignApps.request"
+#define ANDROID @"waydroid."
 
 // one app, with every process that runs from its bundle
 @interface FQApp : NSObject {
 @public
     NSString *key, *name;
+    // only that of an Android app
+    NSString *package;
     NSImage *icon;
     // pid to the time it started, so a number given to another process since is left alone
     NSMutableDictionary *processes;
@@ -35,6 +38,7 @@
 {
     [key release];
     [name release];
+    [package release];
     [icon release];
     [processes release];
     [super dealloc];
@@ -325,16 +329,22 @@ static BOOL isSession(pid_t pid)
             continue;
         pid_t pid = [one[@"pid"] intValue];
         unsigned long long when = started(pid);
-        if (when == 0 || [seen containsObject:@(pid)] || isSession(pid))
+        // the windows of all Android apps come from one process, Android ends the app
+        BOOL android = [one[@"key"] hasPrefix:ANDROID];
+        if (!android && (when == 0 || [seen containsObject:@(pid)] || isSession(pid)))
             continue;
         FQApp *app = [[[FQApp alloc] init] autorelease];
         app->key = [[@"window " stringByAppendingString:one[@"key"]] retain];
+        // the key is in small letters, the name of a package need not be. That of its file is as it should be
+        NSString *file = [one[@"bundle"] isKindOfClass:[NSString class]] ? [one[@"bundle"] lastPathComponent] : @"";
+        if (android)
+            app->package = [[[file hasPrefix:ANDROID] ? [file stringByDeletingPathExtension] : one[@"key"] substringFromIndex:[ANDROID length]] copy];
         app->name = [one[@"name"] copy];
         if ([one[@"icon"] isKindOfClass:[NSString class]] && [one[@"icon"] length] > 0)
             app->icon = [[NSImage alloc] initWithContentsOfFile:one[@"icon"]];
         if (app->icon == nil)
             app->icon = [[[NSWorkspace sharedWorkspace] iconForFileType:@"app"] retain];
-        app->processes = [@{ @(pid): @(when) } mutableCopy];
+        app->processes = android ? [[NSMutableDictionary alloc] init] : [@{ @(pid): @(when) } mutableCopy];
         [found setObject:app forKey:app->key];
     }
     return [[found allValues] sortedArrayUsingComparator:^NSComparisonResult(FQApp *a, FQApp *b) {
@@ -467,6 +477,15 @@ static void hurry(BOOL on)
     [alert addButtonWithTitle:NSLocalizedString(@"Force Quit", @"")];
     [alert addButtonWithTitle:NSLocalizedString(@"Cancel", @"")];
     if ([alert runModal] == NSAlertFirstButtonReturn) {
+        if (app->package != nil) {
+            NSString *root = [[NSProcessInfo processInfo] environment][@"ARGON_ROOT"] ?: @"/usr/lib/argonix";
+            @try {
+                [NSTask launchedTaskWithLaunchPath:[root stringByAppendingPathComponent:@"bin/argonix-android"]
+                                         arguments:@[ @"quit", app->package ]];
+            } @catch (NSException *e) {
+                failed = ENOENT;
+            }
+        }
         for (NSNumber *pid in app->processes)
             if (started([pid intValue]) == [app->processes[pid] unsignedLongLongValue] && kill([pid intValue], SIGKILL) != 0 && errno != ESRCH)
                 failed = errno;

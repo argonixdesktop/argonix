@@ -22,6 +22,7 @@
  */
 
 #include "xdg_shell.h"
+#include "android.h"
 #include "app_displays.h"
 #include "compositor.h"
 #include "internal.h"
@@ -344,6 +345,8 @@ destroy_toplevel(struct wl_resource *resource)
 	if (toplevel->first)
 		wl_event_source_remove(toplevel->first);
 
+	android_left(&toplevel->window);
+	android_drop(&toplevel->window, false);
 	window_finalize(&toplevel->window);
 	free(toplevel);
 }
@@ -401,7 +404,10 @@ send_configure(struct xdg_toplevel *toplevel, int32_t width, int32_t height)
 	if (getenv("SWC_INPUT_TRACE"))
 		fprintf(stderr, "neuswc: configure %p %dx%d mode %u from %p base %p\n", (void *)toplevel, width, height,
 		        toplevel->window.mode, __builtin_return_address(0), (void *)&send_configure);
-	toplevel->client_sized = width == 0 && height == 0;
+	toplevel->client_sized = (width == 0 && height == 0) || toplevel->window.android.is;
+	// a size here is that of Android's whole display. The same one again changes nothing there
+	if (toplevel->window.android.is || android_itself(toplevel->window.base.app_id))
+		android_display(&width, &height);
 	if (toplevel->first) {
 		toplevel->first_width = width;
 		toplevel->first_height = height;
@@ -434,6 +440,10 @@ configure(struct window *window, uint32_t width, uint32_t height)
 	struct xdg_toplevel *toplevel = wl_container_of(window, toplevel, window);
 
 	window->configure.acknowledged = false;
+	if (window->android.is) {
+		android_resize(window, width, height);
+		return;
+	}
 	toplevel->xdg_surface->configure_serial =
 	    send_configure(toplevel, width, height);
 }
@@ -571,6 +581,23 @@ set_app_id(struct wl_client *client, struct wl_resource *resource,
 {
 	struct xdg_toplevel *toplevel = wl_resource_get_user_data(resource);
 	window_set_app_id(&toplevel->window, app_id);
+	if (!android_app(app_id) || toplevel->window.android.is)
+		return;
+	toplevel->window.android.is = true;
+	toplevel->xdg_surface->surface->cut = true;
+	toplevel->xdg_surface->surface->has_window_geometry = false;
+	// it always asks to fill the screen, for the clear surface around its window
+	if (toplevel->window.frame.zoomed) {
+		toplevel->window.frame.zoomed = false;
+		swc_window_set_stacked(&toplevel->window.base);
+		toplevel->window.base.placed = false;
+	}
+	if (android_keyboard(app_id)) {
+		// the desktop has its own, for every program. This one would lie over the whole display
+		window_unmanage(&toplevel->window);
+		swc_window_hide(&toplevel->window.base);
+	} else
+		android_back(&toplevel->window);
 }
 
 static void
@@ -632,7 +659,8 @@ set_maximized(struct wl_client *client, struct wl_resource *resource)
 	struct xdg_toplevel *toplevel = wl_resource_get_user_data(resource);
 
 	// the same as the button in the title bar, which then also takes it back
-	pd_decoration_set_zoomed(&toplevel->window, true);
+	if (!toplevel->window.android.is)
+		pd_decoration_set_zoomed(&toplevel->window, true);
 }
 
 static void
@@ -640,6 +668,8 @@ unset_maximized(struct wl_client *client, struct wl_resource *resource)
 {
 	struct xdg_toplevel *toplevel = wl_resource_get_user_data(resource);
 
+	if (toplevel->window.android.is)
+		return;
 	window_unsnap(&toplevel->window);
 	// the program goes on with a size of its own
 	toplevel->window.frame.zoomed = false;
@@ -913,6 +943,8 @@ set_window_geometry(struct wl_client *client, struct wl_resource *resource,
 	struct xdg_surface *xdg_surface = wl_resource_get_user_data(resource);
 	struct surface *surface = xdg_surface->surface;
 
+	if (surface->cut)
+		return;
 	if (width <= 0 || height <= 0) {
 		surface->has_window_geometry = false;
 		return;

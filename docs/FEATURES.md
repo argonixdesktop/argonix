@@ -66,6 +66,7 @@ kept encrypted. What you ask, and the files or mail it needs to answer, go to th
 | **Text Editor, Image Viewer** | text files and pictures |
 | **Terminal, Calculator, Screenshot, System Information** | what the names say |
 | **Settings** | all of the computer in one place, from displays to fans |
+| **Android apps** | a switch in Settings loads Android with the Play Store ([Waydroid](https://waydro.id)); its apps have windows, Dock icons and notifications like all others, .apk files install with a double click |
 
 ## Keeping it safe
 

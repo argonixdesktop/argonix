@@ -31,7 +31,7 @@ package_argonix() {
     sed -i "/ProductUserVisibleVersion/s|<string>[^<]*|<string>$(sed 's/\.\(r[0-9]*\)\.g.*/ \1/' <<< "$pkgver")|" "$r/System/Library/CoreServices/SystemVersion.plist"
     # the login screen goes with the other package
     rm -rf "$r/System/Library/CoreServices/loginwindow.app" "$r/Applications/Install Argonix.app"
-    for f in argonix-addon argonix-archive argonix-assistant argonix-bridge argonix-browser argonix-disk argonix-disks argonix-feedback argonix-firewall argonix-graphics argonix-history argonix-image argonix-maild argonix-mic argonix-mail-notify argonix-mailview argonix-printers argonix-remote-login argonix-scan argonix-share argonix-sharing argonix-tablet argonix-timezone argonix-update argonix-update-check argonix-update-notify argonix-voice argonix-volumes argon-fans argon-displays argon-gpu argon-polkit-agent argon-session neuswc; do install -m755 "$s/bin/$f" "$r/bin/"; done
+    for f in argonix-addon argonix-android argonix-archive argonix-assistant argonix-bridge argonix-browser argonix-disk argonix-disks argonix-feedback argonix-firewall argonix-graphics argonix-history argonix-image argonix-maild argonix-mic argonix-mail-notify argonix-mailview argonix-printers argonix-remote-login argonix-scan argonix-share argonix-sharing argonix-tablet argonix-timezone argonix-update argonix-update-check argonix-update-notify argonix-voice argonix-volumes argon-fans argon-displays argon-gpu argon-polkit-agent argon-session neuswc; do install -m755 "$s/bin/$f" "$r/bin/"; done
     install -m644 "$s"/bin/argonix-name{.bin,s.txt} "$r/bin/"
     # AppKit looks for its key bindings and pictures in the framework beside its library
     cp -dR --preserve=mode,timestamps "$s"/lib/*.so* "$s"/lib/*.framework "$s"/lib/glibc-hwcaps "$s/lib/argonix-mic.conf" "$r/lib/"
@@ -68,6 +68,10 @@ package_argonix() {
     install -Dm644 "$l/graphics/argonix-graphics.service" "$pkgdir/usr/lib/systemd/system/argonix-graphics.service"
     install -d "$pkgdir/usr/lib/systemd/system/multi-user.target.wants"
     ln -s ../argonix-graphics.service "$pkgdir/usr/lib/systemd/system/multi-user.target.wants/argonix-graphics.service"
+    # Android: only what Settings starts, and what comes with Waydroid once it is there
+    install -Dm644 -t "$pkgdir/usr/lib/systemd/system" "$l"/android/argonix-android{,-setup}.service
+    install -Dm644 "$l/android/argonix-android-session.service" "$pkgdir/usr/lib/systemd/user/argonix-android-session.service"
+    install -Dm644 "$l/android/argonix-android.xml" "$pkgdir/usr/share/mime/packages/argonix-android.xml"
     # printers: nothing runs until somebody prints, the socket starts the rest. The one of CUPS itself has the same links when it is enabled
     install -d "$pkgdir/usr/lib/systemd/system/sockets.target.wants"
     ln -s ../cups.socket "$pkgdir/usr/lib/systemd/system/sockets.target.wants/cups.socket"
@@ -97,6 +101,7 @@ package_argonix() {
     install -Dm644 "$config/argonix-imageviewer.desktop" "$pkgdir/usr/share/applications/argonix-imageviewer.desktop"
     install -Dm644 "$config/argonix-intelligence.desktop" "$pkgdir/usr/share/applications/argonix-intelligence.desktop"
     install -Dm644 "$config/argonix-get-browser.desktop" "$pkgdir/usr/share/applications/argonix-get-browser.desktop"
+    install -Dm644 "$config/argonix-android-installer.desktop" "$pkgdir/usr/share/applications/argonix-android-installer.desktop"
     install -Dm644 "$config/argonix-printers.desktop" "$pkgdir/usr/share/applications/argonix-printers.desktop"
     install -d "$pkgdir/usr/share/icons/hicolor/256x256/apps"; rsvg-convert -w 256 -o "$pkgdir/usr/share/icons/hicolor/256x256/apps/argonix-get-browser.png" "$config/argonix-get-browser.svg"
     rsvg-convert -w 256 -o "$pkgdir/usr/share/icons/hicolor/256x256/apps/argonix-printers.png" "$config/argonix-printers.svg"

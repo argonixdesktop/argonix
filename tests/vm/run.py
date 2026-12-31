@@ -12,7 +12,7 @@ usage: run.py OUTDIR [--iso FILE] [--disk FILE]... [--memory GB] [--cpu NAME] [-
        Pictures come from the VM's screen then, which takes a VM without --gl
        --disk adds the raw FILE as an NVMe disk that is written to. Without --iso the computer starts from the first one
        --vulkan is --gl with this computer's Vulkan in the guest too
-       --memory is for --iso and --disk, 4 without it
+       --memory is 4 for --iso and --disk and 3 for the others without it
        --cpu imitates an older processor, QEMU's name for it: SandyBridge is one without AVX2
        --net gives the guest the internet, a VM started from an image has it anyway, --offline takes its cable out
        --plain leaves build/deps out of the guest: for what installs packages
@@ -30,7 +30,7 @@ args = sys.argv[1:]; out = pathlib.Path(args.pop(0)).resolve()
 init, gpus, window, login = 'init', 1, False, False
 processors = None
 iso, disks = None, []
-vulkan, memory, net, vga, vars, cpu = False, 4, False, False, None, None
+vulkan, memory, net, vga, vars, cpu = False, None, False, False, None, None
 offline = plain = False
 others, gl, outputs, size, env, steps, script, files = None, False, 1, (1920, 1080), [], [], '', []
 while args:
@@ -59,6 +59,7 @@ while args:
     elif a == '--sh': script = args.pop(0)
     elif a == '--file': files.append(args.pop(0))
     else: steps.append(a)
+memory = memory or (4 if iso or disks else 3)
 # only a directory an earlier run made is cleared
 if out.exists() and any(out.iterdir()) and not (out/'.argon-vm').exists(): sys.exit(f'{out} is not a VM run directory')
 shutil.rmtree(out, ignore_errors=True); out.mkdir(parents=True); (out/'.argon-vm').touch()
@@ -88,8 +89,8 @@ gpu = f'virtio-gpu{"-gl" if gl else ""}-pci,max_outputs={outputs},xres={size[0]}
 late = any(pathlib.Path(f).name == 'late-gpu' for f in files)
 if late: gpu = gpu.replace('virtio-gpu-pci', 'virtio-vga')
 if vga: gpu = f'VGA,vgamem_mb=64,xres={size[0]},yres={size[1]}'
-q = ['qemu-system-x86_64', '-enable-kvm', '-cpu', 'host', '-smp', processors or ('8' if window else '4'), '-m', '3G', '-nodefaults', '-no-reboot',
-     '-object', 'memory-backend-memfd,id=mem,size=3G,share=on', '-machine', 'q35,memory-backend=mem',
+q = ['qemu-system-x86_64', '-enable-kvm', '-cpu', 'host', '-smp', processors or ('8' if window else '4'), '-m', f'{memory}G', '-nodefaults', '-no-reboot',
+     '-object', f'memory-backend-memfd,id=mem,size={memory}G,share=on', '-machine', 'q35,memory-backend=mem',
      '-kernel', f'/usr/lib/modules/{os.uname().release}/vmlinuz', '-append', 'rootfstype=virtiofs root=root ro init=/init console=ttyS0 loglevel=4 panic=1'
      # displays after the first count as unplugged until a viewer opens them, so the guest is told they are there
      # the VM's log is a serial console, which Plymouth would take for the only screen
@@ -105,7 +106,6 @@ if iso or disks:
     i = q.index('-kernel'); q[i:i + 4] = []
     shutil.copy(vars or next(p for p in (f'{r}/share/edk2/x64/OVMF_VARS.4m.fd' for r in (d, u)) if os.path.exists(p)), out/'vars.fd')
     q.remove('-no-reboot')
-    q[q.index('-m') + 1] = f'{memory}G'; q = [x.replace('id=mem,size=3G', f'id=mem,size={memory}G') for x in q]
     q += ['-drive', 'if=pflash,format=raw,readonly=on,file=/usr/share/edk2/x64/OVMF_CODE.4m.fd', '-drive', f'if=pflash,format=raw,file={out}/vars.fd',
           '-device', 'qemu-xhci', '-nic', 'user,model=virtio-net-pci', '-audiodev', 'none,id=snd', '-device', 'intel-hda', '-device', 'hda-duplex,audiodev=snd']
     if offline: q[q.index('user,model=virtio-net-pci') - 1:q.index('user,model=virtio-net-pci') + 1] = ['-nic', 'none']
@@ -124,7 +124,7 @@ for i in range(1, gpus): q += ['-device', f'virtio-gpu-pci,id=gpu{i}']
 # starts, it waits until 4 GB are left beside what it can take, and the kernel would end the VM before anything else
 import fcntl
 free = lambda: next(int(l.split()[1]) for l in open('/proc/meminfo') if l.startswith('MemAvailable')) >> 20
-need = (memory if iso or disks else 3) + 4
+need = memory + 4
 gate = open(pathlib.Path((os.environ.get('XDG_RUNTIME_DIR') or f'/run/user/{os.getuid()}'))/'argon-vm.lock', 'w'); fcntl.flock(gate, fcntl.LOCK_EX)
 for _ in range(600):
     if free() >= need: break

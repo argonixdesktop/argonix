@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Install Android App
+Name[de]=Android-App installieren
+NoDisplay=true
+Exec=/usr/lib/argonix/System/Library/CoreServices/AndroidInstaller.app/Contents/MacOS/AndroidInstaller %f
+Icon=argonix
+MimeType=application/vnd.android.package-archive;application/x-xapk;application/x-apkm;application/x-apks;

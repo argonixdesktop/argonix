@@ -1493,6 +1493,9 @@ static NSString *line(NSDictionary *r, NSString *key)
         n->icon = [[[NSWorkspace sharedWorkspace] iconForFile:n->bundle] retain];
     } else
         app = [desktop length] ? ArgonDesktopAppForWindow(desktop) : [name length] ? ArgonDesktopAppForWindow(name) : nil;
+    // Google's services have no icon, they speak for the store
+    if (app == nil && [desktop isEqual:@"waydroid.com.google.android.gms"])
+        app = ArgonDesktopAppForWindow(@"waydroid.com.android.vending");
     n->desktop = [([desktop length] ? desktop : app[@"id"] ?: @"") copy];
     n->app = [([name length] ? name : app[@"name"] ?: @"") copy];
     if (n->group == nil)
@@ -1700,6 +1703,13 @@ static NSString *line(NSDictionary *r, NSString *key)
 
 uint32_t an_received(const an_message *message)
 {
+    // what Android has to say of itself, "Finishing system update…", is about nothing the user knows of
+    static const char *const itself[] = { "waydroid.android", "waydroid.com.android.systemui", "waydroid.com.google.android.setupwizard" };
+
+    for (size_t i = 0; message->desktop && i < sizeof(itself) / sizeof(*itself); i++)
+        if (strcmp(message->desktop, itself[i]) == 0)
+            return 0;
+
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     uint32_t number = [center receive:message];
 

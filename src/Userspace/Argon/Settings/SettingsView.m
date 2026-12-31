@@ -274,6 +274,7 @@ static NSArray *sections(void)
 #ifdef __linux__
            @[ @"assistant", @"Argonix", @"assistant", @"6b5cff" ],
            @[ @"games", NSLocalizedString(@"Games", @""), @"games", @"34b759" ],
+           @[ @"android", NSLocalizedString(@"Android Apps", @""), @"android", @"2fae72" ],
            @[ @"notifications", NSLocalizedString(@"Notifications", @""), @"bell", @"f0453a" ],
 #endif
            @[ @"sound", NSLocalizedString(@"Sound", @""), @"volume", @"f2456f" ] ],
@@ -348,6 +349,7 @@ static NSArray *paneInfo(NSString *pane)
 - (CGFloat)drawBluetoothAt:(CGFloat)y;
 - (CGFloat)drawFansAt:(CGFloat)y;
 - (CGFloat)drawGamesAt:(CGFloat)y;
+- (CGFloat)drawAndroidAt:(CGFloat)y;
 - (CGFloat)drawGraphicsAt:(CGFloat)y;
 - (CGFloat)drawTouchpadAt:(CGFloat)y;
 - (CGFloat)drawLicencesAt:(CGFloat)y;
@@ -3482,6 +3484,8 @@ static NSString *timeName(int minutes)
         return [self drawFansAt:y];
     if ([_pane isEqualToString:@"games"])
         return [self drawGamesAt:y];
+    if ([_pane isEqualToString:@"android"])
+        return [self drawAndroidAt:y];
     if ([_pane isEqualToString:@"security"])
         return [self drawSecurityAt:y];
     if ([_pane isEqualToString:@"assistant"])
@@ -3543,6 +3547,7 @@ static NSString *timeName(int minutes)
 #include "DevicePanes.m"
 #include "SnapshotPane.m"
 #include "UpdatePane.m"
+#include "AndroidPane.m"
 #include "PrinterPane.m"
 #include "SecurityPane.m"
 #include "AssistantPane.m"

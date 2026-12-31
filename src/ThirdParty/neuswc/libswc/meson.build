@@ -2,6 +2,7 @@ install_headers('swc.h')
 
 libswc_src = files(
   'accessibility.c',
+  'android.c',
   'bindings.c',
   'compositor.c',
   'data.c',

@@ -23,6 +23,7 @@
 
 #include "pd_decoration.h"
 #include "window.h"
+#include "android.h"
 #include "window_snap.h"
 #include "compositor.h"
 #include "event.h"
@@ -265,6 +266,7 @@ swc_window_close(struct swc_window *base)
 {
 	struct window *window = INTERNAL(base);
 
+	window->android.closed = true;
 	if (window->impl->close) {
 		window->impl->close(window);
 	}
@@ -624,6 +626,10 @@ resize_motion(struct pointer_handler *handler, uint32_t time, wl_fixed_t fx,
 	}
 
 	clamp_window_size(window, &width, &height);
+	if (window->android.is) {
+		android_drag(window, width, height);
+		return true;
+	}
 	window->impl->configure(window, width, height);
 	window->resize.settling = true;
 	window->resize.settle_width = width;
@@ -649,6 +655,10 @@ handle_button(struct pointer_handler *handler, uint32_t time,
 		struct window *window = wl_container_of(handler, window, move.interaction.handler);
 
 		window_snap_drop(window, wl_fixed_to_int(swc.seat->pointer->x), wl_fixed_to_int(swc.seat->pointer->y));
+	} else if (handler->motion == resize_motion) {
+		struct window *window = wl_container_of(handler, window, resize.interaction.handler);
+
+		android_drop(window, true);
 	}
 	return true;
 }
@@ -682,7 +692,7 @@ handle_attach(struct view_handler *handler)
 		window->seen = true;
 	if (has_buffer && window->frame.silent && !window->frame.listed) {
 		// tells the decorator too
-		if (kde_decoration_wanted(window->view->surface))
+		if (window->android.is || kde_decoration_wanted(window->view->surface))
 			pd_decoration_window_wanted(window);
 		else
 			pd_decoration_window_listed(window);
@@ -701,6 +711,9 @@ handle_resize(struct view_handler *handler, uint32_t old_width,
 {
 	struct window *window = wl_container_of(handler, window, view_handler);
 
+	// Android acknowledges nothing, its picture is the answer
+	if (window->android.is)
+		window->configure.acknowledged = true;
 	// the strip is redrawn at the new width
 	if (window->view->base.geometry.width != old_width)
 		pd_decoration_window_changed(window);
@@ -724,8 +737,18 @@ handle_resize(struct view_handler *handler, uint32_t old_width,
 	}
 }
 
+static void
+handle_move(struct view_handler *handler)
+{
+	struct window *window = wl_container_of(handler, window, view_handler);
+
+	if (window->android.is)
+		android_moved(window);
+}
+
 static const struct view_handler_impl view_handler_impl = {
     .attach = handle_attach,
+    .move = handle_move,
     .resize = handle_resize,
 };
 
@@ -775,6 +798,7 @@ window_initialize(struct window *window, const struct window_impl *impl,
 	window->modal = false;
 	window->pid = 0;
 	memset(&window->step, 0, sizeof(window->step));
+	memset(&window->android, 0, sizeof(window->android));
 	memset(&window->icon, 0, sizeof(window->icon));
 	window->frame.height = 0;
 	window->frame.zoomed = false;

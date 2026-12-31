@@ -43,8 +43,20 @@
  */
 enum wld_format {
 	WLD_FORMAT_XRGB8888 = __WLD_FOURCC('X', 'R', '2', '4'),
-	WLD_FORMAT_ARGB8888 = __WLD_FOURCC('A', 'R', '2', '4')
+	WLD_FORMAT_ARGB8888 = __WLD_FOURCC('A', 'R', '2', '4'),
+	// red and blue the other way around, as Android draws
+	WLD_FORMAT_XBGR8888 = __WLD_FOURCC('X', 'B', '2', '4'),
+	WLD_FORMAT_ABGR8888 = __WLD_FOURCC('A', 'B', '2', '4'),
+	// two bytes a pixel, only for a buffer the GPU draws from in place
+	WLD_FORMAT_RGB565 = __WLD_FOURCC('R', 'G', '1', '6')
 };
+
+// whether a pixel says how see-through it is
+static inline bool
+wld_format_has_alpha(uint32_t format)
+{
+	return format == WLD_FORMAT_ARGB8888 || format == WLD_FORMAT_ABGR8888;
+}
 
 enum wld_flags {
 	WLD_FLAG_MAP = 1 << 16,

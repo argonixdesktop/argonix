@@ -277,6 +277,8 @@ wn = S/'linux/whatsnew'
 app('WhatsNew', CS, [], '', f'-I{U}/UtilityKit', sources=[wn/'main.m', U/'UtilityKit/PDUtility.m'], plist=wn/'Info.plist')
 fb = S/'linux/feedback'
 app('Feedback', UT, [], '', f'-I{U}/UtilityKit', sources=[fb/'main.m', U/'UtilityKit/PDUtility.m'], plist=fb/'Info.plist')
+an = S/'linux/android'
+app('AndroidInstaller', CS, [], '', f'-I{U}/UtilityKit', sources=[an/'main.m', U/'UtilityKit/PDUtility.m'], plist=an/'Info.plist')
 fq = S/'linux/forcequit'
 app('ForceQuit', CS, [], '', f'-I{fq} -I{U}/UtilityKit', sources=[fq/'main.m', fq/'ForceQuit.m', U/'UtilityKit/PDUtility.m'], plist=fq/'Info.plist')
 app('SecurityAgent', CS, sources=[U/'loginwindow/SecurityAgent.m', U/'loginwindow/LoginStyle.m'], plist=U/'loginwindow/SecurityAgent-Info.plist', cflags=f'-I{U}/loginwindow')

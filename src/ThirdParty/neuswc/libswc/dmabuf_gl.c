@@ -36,8 +36,6 @@
 #include <unistd.h>
 #include <wld/wld.h>
 
-#define FORMAT_XRGB8888 0x34325258u
-#define FORMAT_ARGB8888 0x34325241u
 #define MOD_LINEAR 0ull
 #define MOD_INVALID 0x00ffffffffffffffull
 
@@ -56,6 +54,19 @@ static void dmabuf_trace(const char *fmt, ...)
 }
 
 static struct wld_renderer *renderer;
+
+/* what a client may send. The order is the one programs choose in, so what they have used all along stays first. A format that
+ * is missing here ends the client: Android draws all its windows with red and blue the other way around */
+static const uint32_t formats[] = { WLD_FORMAT_XRGB8888, WLD_FORMAT_ARGB8888, WLD_FORMAT_XBGR8888, WLD_FORMAT_ABGR8888, WLD_FORMAT_RGB565 };
+
+static bool
+known_format(uint32_t format)
+{
+	for (size_t i = 0; i < ARRAY_LENGTH(formats); i++)
+		if (formats[i] == format)
+			return true;
+	return false;
+}
 
 struct params {
 	struct wl_resource *resource;
@@ -126,7 +137,7 @@ create_immed(struct wl_client *client, struct wl_resource *resource, uint32_t id
 		return;
 	}
 	params->created = true;
-	if (format != FORMAT_XRGB8888 && format != FORMAT_ARGB8888) {
+	if (!known_format(format)) {
 		wl_resource_post_error(resource, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_INVALID_FORMAT, "unsupported format %#x", format);
 		return;
 	}
@@ -205,7 +216,6 @@ create_params(struct wl_client *client, struct wl_resource *resource, uint32_t i
 /* version 4: the formats go out as a table in a file and the feedback names the compositor's render node (main_device), which
  * is how a client picks the GPU to draw on (Mesa's Wayland EGL and Vulkan WSI read it). A buffer from another GPU, imported
  * and drawn from here, made an RX 7800 XT reject the compositor's submissions (amdgpu EBUSY), so the device has to match */
-static const uint32_t formats[] = { FORMAT_XRGB8888, FORMAT_ARGB8888 };
 // the layout the client's driver picked, and linear. Where the drawing GPU names layouts of its own it is those, and linear last:
 // a program on another GPU makes no other, and without it that GPU's driver shows no window at all
 static uint64_t modifiers[32] = { MOD_INVALID, MOD_LINEAR };
@@ -225,6 +235,13 @@ choose_modifiers(void)
 		modifiers[n] = MOD_LINEAR;
 		modifier_count = n + 1;
 	}
+}
+
+// the drawing GPU named its layouts for four bytes a pixel, with two only the plain one and the driver's own choice are sure
+static bool
+offered(uint32_t format, uint64_t modifier)
+{
+	return format != WLD_FORMAT_RGB565 || modifier == MOD_LINEAR || modifier == MOD_INVALID;
 }
 
 static struct {
@@ -259,7 +276,8 @@ send_feedback(struct wl_resource *fb)
 	for (uint16_t i = 0; i < TABLE_ENTRIES; i++) {
 		uint16_t *index;
 
-		if (!feedback.any_layout && modifiers[i % modifier_count] != MOD_LINEAR)
+		if ((!feedback.any_layout && modifiers[i % modifier_count] != MOD_LINEAR) ||
+		    !offered(formats[i / modifier_count], modifiers[i % modifier_count]))
 			continue;
 		if ((index = wl_array_add(&indices, sizeof(*index))))
 			*index = i;
@@ -360,7 +378,8 @@ bind_dmabuf(struct wl_client *client, void *data, uint32_t version, uint32_t id)
 	for (size_t i = 0; i < ARRAY_LENGTH(formats); ++i) {
 		if (version >= 3) {
 			for (size_t m = 0; m < modifier_count; ++m)
-				zwp_linux_dmabuf_v1_send_modifier(resource, formats[i], modifiers[m] >> 32, modifiers[m] & 0xffffffff);
+				if (offered(formats[i], modifiers[m]))
+					zwp_linux_dmabuf_v1_send_modifier(resource, formats[i], modifiers[m] >> 32, modifiers[m] & 0xffffffff);
 		} else
 			zwp_linux_dmabuf_v1_send_format(resource, formats[i]);
 	}

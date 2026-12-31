@@ -131,6 +131,9 @@ struct surface {
 	int32_t window_x, window_y;
 	int32_t window_width, window_height;
 	bool window_geometry_applied;
+	// an Android program's: only a part of it is the window, see android.c. Until when it may become larger
+	bool cut;
+	uint32_t cut_until;
 };
 
 struct surface *

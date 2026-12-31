@@ -178,6 +178,10 @@ start_compositor() {
         ) &
         helpers="$helpers $!"
     fi
+    # Android for those who want its notifications all the time. For others it starts with the first program of it
+    if [ -e "${XDG_CONFIG_HOME:-$HOME/.config}/argonix/android-stays" ] && [ -e /var/lib/argonix/android/ready ]; then
+        systemctl --user --no-block start argonix-android-session.service
+    fi
     watch_compositor
 }
 
@@ -212,6 +216,8 @@ while :; do
     else
         wait "$compositor"; status=1
     fi
+    # Android has the display it started with
+    [ ! -e /var/lib/argonix/android/ready ] || timeout 20 systemctl --user stop argonix-android-session.service 2> /dev/null
     # the keepers end with what they keep, before another compositor starts. Other programs lose their display and exit
     # only the first start comes from the logo
     unset ARGON_HOLD_PICTURE

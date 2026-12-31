@@ -23,3 +23,7 @@ image/jpeg=argonix-imageviewer.desktop;
 image/gif=argonix-imageviewer.desktop;
 image/tiff=argonix-imageviewer.desktop;
 image/bmp=argonix-imageviewer.desktop;
+application/vnd.android.package-archive=argonix-android-installer.desktop;
+application/x-xapk=argonix-android-installer.desktop;
+application/x-apkm=argonix-android-installer.desktop;
+application/x-apks=argonix-android-installer.desktop;

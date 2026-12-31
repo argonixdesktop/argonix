@@ -22,6 +22,7 @@
  */
 
 #include "surface.h"
+#include "android.h"
 #include "compositor.h"
 #include "event.h"
 #include "internal.h"
@@ -313,7 +314,7 @@ surface_apply(struct surface *surface, struct surface_pending *pending)
 	struct wld_buffer *buffer;
 	struct wld_source source;
 	uint32_t width, height;
-	bool rescaled = false;
+	bool rescaled = false, recut = false;
 
 	if (pending->commit & SURFACE_COMMIT_SCALE) {
 		rescaled = memcmp(&surface->state.scale, &pending->state.scale, sizeof(surface->state.scale)) != 0;
@@ -364,6 +365,8 @@ surface_apply(struct surface *surface, struct surface_pending *pending)
 	if (pending->commit & SURFACE_COMMIT_INPUT) {
 		pixman_region32_copy(&surface->state.input,
 		                     &pending->state.input);
+		if (surface->cut)
+			recut = android_cut(surface);
 	}
 
 	if (pending->commit & SURFACE_COMMIT_BLUR_RADIUS) {
@@ -397,8 +400,9 @@ surface_apply(struct surface *surface, struct surface_pending *pending)
 	trim_region(&surface->state.opaque, width, height);
 
 	if (surface->view) {
-		if (pending->commit & SURFACE_COMMIT_ATTACH || rescaled) {
-			view_attach(surface->view, buffer);
+		// clear all over it is no window yet
+		if (pending->commit & SURFACE_COMMIT_ATTACH || rescaled || recut) {
+			view_attach(surface->view, surface->cut && !surface->has_window_geometry ? NULL : buffer);
 		}
 #ifdef ENABLE_DRM
 		compositor_prepare_view(surface->view);

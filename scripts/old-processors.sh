@@ -7,7 +7,7 @@ set -euo pipefail
 top=$(cd "$(dirname "$0")/.." && pwd); cd "$top/build/stage"
 one() {
     [ "$(head -c4 "$1" | tr -d '\0')" = $'\x7fELF' ] || exit 0
-    wide='|%ymm|%zmm'; [[ ! $1 =~ (bin/argonix-(archive|assistant|bridge|disks?|feedback|history|maild|share|sharing|update)|MacOS/Mail)$ ]] || wide=
+    wide='|%ymm|%zmm'; [[ ! $1 =~ (bin/argonix-(android|archive|assistant|bridge|disks?|feedback|history|maild|share|sharing|update)|MacOS/Mail)$ ]] || wide=
     objdump -d --no-show-raw-insn "$1" | awk -v f="$1" -v w="\\\\<(shlx|shrx|sarx|rorx|mulx|andn|bextr|pdep|pext|lzcnt|movbe|vfn?m(add|sub)[0-9a-z]*)\\\\>$wide" \
         '/^[0-9a-f]+ </ { n = $2; next } $0 ~ w && !(n in seen) { seen[n] = 1; print "needs a newer processor: " f " " n; bad = 1 } END { exit bad }'
 }

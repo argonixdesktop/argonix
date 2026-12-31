@@ -49,7 +49,7 @@ static NSArray *searchLines(void)
             @[ @"displays", NSLocalizedString(@"Refresh rate", @"") ], @[ @"displays", NSLocalizedString(@"Font smoothing", @"") ],
 #ifdef __linux__
             @[ @"printers", NSLocalizedString(@"Add a printer", @"") ], @[ @"printers", NSLocalizedString(@"Scan a document", @"") ], @[ @"printers", NSLocalizedString(@"Print Queue", @"") ], @[ @"network", NSLocalizedString(@"Shared Folders", @"") ], @[ @"displays", NSLocalizedString(@"Line up displays", @"") ],
-            @[ @"games", NSLocalizedString(@"Fastest response", @"") ], @[ @"games", @"Steam" ],
+            @[ @"games", NSLocalizedString(@"Fastest response", @"") ], @[ @"games", @"Steam" ], @[ @"android", @"Google Play" ], @[ @"android", @"apk" ], @[ @"android", @"Waydroid" ],
 #endif
             @[ @"notifications", NSLocalizedString(@"Do Not Disturb", @"") ],
             @[ @"notifications", NSLocalizedString(@"Match the menu bar", @"") ],

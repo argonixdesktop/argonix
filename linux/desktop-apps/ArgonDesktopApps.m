@@ -127,8 +127,8 @@ static NSDictionary *program(NSDictionary *entry, NSString *ident, NSString *fil
               @"demanding": @(yes(entry, @"PrefersNonDefaultGPU") || yes(entry, @"X-KDE-RunOnDiscreteGpu") ||
                               [[entry[@"Categories"] componentsSeparatedByString:@";"] containsObject:@"Game"]),
               // kept in the list for its windows' icons, but not offered to open
-              // CUPS brings its web page as a program, Settings > Printers is there instead
-              @"shown": @(![ident isEqualToString:@"cups"] && !yes(entry, @"NoDisplay") && ([only length] == 0 || [[only componentsSeparatedByString:@";"] containsObject:@"Argonix"])) };
+              // CUPS brings its web page as a program and Waydroid a window with all of Android, Settings is there instead of both
+              @"shown": @(![@[ @"cups", @"Waydroid", @"waydroid.market" ] containsObject:ident] && !yes(entry, @"NoDisplay") && ([only length] == 0 || [[only componentsSeparatedByString:@";"] containsObject:@"Argonix"])) };
 }
 
 static NSArray *readApps(void)
@@ -455,6 +455,9 @@ static char **environmentForGPU(NSDictionary *app)
 BOOL ArgonLaunchDesktopApp(NSDictionary *app, NSArray *files)
 {
     NSMutableArray *args = [NSMutableArray arrayWithArray:arguments(app, files)];
+    // Android starts first if it does not run, and gets its windows ready
+    if ([app[@"id"] hasPrefix:@"waydroid."] && [args count] > 0 && [[args[0] lastPathComponent] isEqualToString:@"waydroid"])
+        [args setArray:@[ [variable("ARGON_ROOT", @"/usr/lib/argonix") stringByAppendingPathComponent:@"bin/argonix-android"], @"open", [app[@"id"] substringFromIndex:9] ]];
     NSString *dir = [app[@"path"] length] > 0 ? app[@"path"] : NSHomeDirectory();
 
     if ([args count] == 0)

@@ -825,7 +825,8 @@ static bool dmabuf_map(struct buffer *buffer)
 #ifdef __linux__
 	struct gl_dmabuf *d=(struct gl_dmabuf *)buffer;
 
-	if(d->modifier!=0) return false;
+	// read by the CPU a buffer goes on as four bytes a pixel
+	if(d->modifier!=0 || format_bytes_per_pixel(buffer->base.format)!=4) return false;
 	if(!d->mapping) {
 		size_t size=d->offset+(size_t)buffer->base.pitch*buffer->base.height;
 		void *p=mmap(NULL,size,PROT_READ,MAP_SHARED,d->fd,0);
@@ -876,6 +877,12 @@ static void dmabuf_destroy(struct buffer *buffer)
 	if(d->fd>=0) close(d->fd);
 	for(int i=0;i<d->more_count;i++) close(d->more[i].fd);
 	free(d);
+}
+
+// how a client's pixels lie in memory, for what is sent to a texture
+static GLenum pixel_order(const struct wld_buffer *b)
+{
+	return b->format==WLD_FORMAT_ABGR8888 || b->format==WLD_FORMAT_XBGR8888 ? GL_RGBA : GL_BGRA;
 }
 
 static bool dmabuf_attach(struct gl_renderer *r, struct gl_dmabuf *d);
@@ -1037,7 +1044,7 @@ static void take_stage(struct gl_content *c)
 		glBindBuffer(GL_PIXEL_UNPACK_BUFFER,stage->buffer);
 		glPixelStorei(GL_UNPACK_ROW_LENGTH,(GLint)c->stage_width);
 		for(int i=0;i<n;i++)
-			glTexSubImage2D(GL_TEXTURE_2D,0,b[i].x1,b[i].y1,b[i].x2-b[i].x1,b[i].y2-b[i].y1,GL_BGRA,GL_UNSIGNED_BYTE,
+			glTexSubImage2D(GL_TEXTURE_2D,0,b[i].x1,b[i].y1,b[i].x2-b[i].x1,b[i].y2-b[i].y1,pixel_order(c->upload.buffer),GL_UNSIGNED_BYTE,
 			                (const void *)(((size_t)b[i].y1*c->stage_width+(size_t)b[i].x1)*4));
 		glPixelStorei(GL_UNPACK_ROW_LENGTH,0);
 		glBindBuffer(GL_PIXEL_UNPACK_BUFFER,0);
@@ -1082,7 +1089,7 @@ static bool upload_content(struct gl_renderer *r, struct gl_content *c, const pi
 		if(!wld_map(src)) { pixman_region32_fini(&wanted); return false; }
 		glPixelStorei(GL_UNPACK_ROW_LENGTH,src->pitch/4);
 		for(int i=0;i<n;i++)
-			glTexSubImage2D(GL_TEXTURE_2D,0,b[i].x1,b[i].y1,b[i].x2-b[i].x1,b[i].y2-b[i].y1,GL_BGRA,GL_UNSIGNED_BYTE,
+			glTexSubImage2D(GL_TEXTURE_2D,0,b[i].x1,b[i].y1,b[i].x2-b[i].x1,b[i].y2-b[i].y1,pixel_order(src),GL_UNSIGNED_BYTE,
 			                (const uint8_t *)src->map+(size_t)b[i].y1*src->pitch+(size_t)b[i].x1*4);
 		glPixelStorei(GL_UNPACK_ROW_LENGTH,0);
 		wld_unmap(src);
@@ -1247,7 +1254,7 @@ static bool upload_buffer(struct gl_renderer *r, struct wld_buffer *src, const p
 	glPixelStorei(GL_UNPACK_ROW_LENGTH, src->pitch / 4);
 	if (!slot->valid || !boxes) {
 		glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, src->width, src->height,
-		                GL_BGRA, GL_UNSIGNED_BYTE, src->map);
+		                pixel_order(src), GL_UNSIGNED_BYTE, src->map);
 		slot->valid=true;
 	} else {
 		for (int i=0; i<count; i++) {
@@ -1255,7 +1262,7 @@ static bool upload_buffer(struct gl_renderer *r, struct wld_buffer *src, const p
 			int x2=boxes[i].x2>(int)src->width?(int)src->width:boxes[i].x2;
 			int y2=boxes[i].y2>(int)src->height?(int)src->height:boxes[i].y2;
 			if (x2<=x1 || y2<=y1) continue;
-			glTexSubImage2D(GL_TEXTURE_2D, 0, x1, y1, x2-x1, y2-y1, GL_BGRA, GL_UNSIGNED_BYTE,
+			glTexSubImage2D(GL_TEXTURE_2D, 0, x1, y1, x2-x1, y2-y1, pixel_order(src), GL_UNSIGNED_BYTE,
 			                (const uint8_t *)src->map + (size_t)y1*src->pitch + (size_t)x1*4);
 		}
 	}
@@ -1340,7 +1347,7 @@ static void copy_box(struct gl_renderer *r, struct wld_buffer *src,
 	glScissor(sx, th-ey, ex-sx, ey-sy);
 	draw_pixels(r, x0,y0,x1-x0,y1-y0, (m->x+(x0-ox)*m->sx)/src->width, (m->y+(y0-oy)*m->sy)/src->height,
 	            (m->x+(x1-ox)*m->sx)/src->width, (m->y+(y1-oy)*m->sy)/src->height,
-	            r->active_upload, blend?faded(r,0xffffffffu):0xffffffffu, src->format==WLD_FORMAT_XRGB8888, blend);
+	            r->active_upload, blend?faded(r,0xffffffffu):0xffffffffu, !wld_format_has_alpha(src->format), blend);
 	glDisable(GL_SCISSOR_TEST);
 }
 
@@ -3193,7 +3200,8 @@ EXPORT struct wld_buffer *wld_gl_import_dmabuf(struct wld_renderer *base, const 
 
 	if(count<1 || count>WLD_DMABUF_MAX_PLANES) return NULL;
 	const uint32_t pitch=planes[0].pitch;
-	if(!width || !height || pitch/4<width || (d=calloc(1,sizeof(*d)))==NULL) return NULL;
+	const uint32_t bytes=format_bytes_per_pixel(format);
+	if(!width || !height || !bytes || pitch/bytes<width || (d=calloc(1,sizeof(*d)))==NULL) return NULL;
 	d->fd=fcntl(planes[0].fd,F_DUPFD_CLOEXEC,3);
 	d->offset=planes[0].offset; d->modifier=modifier; d->image=EGL_NO_IMAGE_KHR;
 	buffer_initialize(&d->base,&gl_dmabuf_impl,width,height,format,pitch);

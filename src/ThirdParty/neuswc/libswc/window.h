@@ -130,6 +130,15 @@ struct window {
 		struct swc_rectangle unzoomed;
 	} frame;
 
+	// an Android program's: the size it was last told, and whether it has to hear of its place
+	struct {
+		bool is, moved;
+		uint32_t width, height;
+		// closed by the user, and an edge of it is being dragged, to there
+		bool closed, dragged;
+		struct swc_rectangle to;
+	} android;
+
 	// hidden by its button, the Dock opens it again
 	bool minimized;
 	// in front of the bars, as it or its parent is full screen and has the focus. xwm.c does this for its own windows

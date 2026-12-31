@@ -1,0 +1,11 @@
+[Unit]
+Description=Android of this person
+ConditionPathExists=/var/lib/argonix/android/ready
+# Android does not start without its socket
+Wants=pipewire-pulse.socket
+After=pipewire-pulse.socket
+
+[Service]
+ExecStart=/usr/bin/waydroid session start
+ExecStop=/usr/bin/waydroid session stop
+TimeoutStopSec=15

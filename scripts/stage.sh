@@ -53,6 +53,7 @@ for a in TextEditor ImageViewer Disks Logs; do
     d=$tmp/app-$a; mkdir "$d"; r -w 256 -h 256 "$u/$a/Resources/${a,,}.svg" -o "$d/AppIcon.png"
     for s in "$u/$a"/Resources/*.svg; do b=$(basename "$s" .svg); r -w 128 -h 128 "$s" -o "$d/$b.png"; r -w 32 -h 32 "$s" -o "$d/$b-small.png"; done
 done
+r -w 256 -h 256 "$top/linux/android/android.svg" -o "$(res "$out/System/Library/CoreServices/AndroidInstaller")/AppIcon.png"
 r -w 256 -h 256 "$top/linux/feedback/feedback.svg" -o "$(res "$out/Applications/Utilities/Feedback")/AppIcon.png"
 r -w 256 -h 256 "$u/Terminal/Resources/terminal.svg" -o "$(res "$out/Applications/Utilities/Terminal")/AppIcon.png"
 # made aside, the jobs take no spaces
@@ -154,7 +155,7 @@ sed "s|@argonRoot@|\$(cd \"\$(dirname \"\$(readlink -f \"\$0\")\")/..\" \&\& pwd
 sed "s|@argonRoot@|\"\$(cd \"\$(dirname \"\$(readlink -f \"\$0\")\")/..\" \&\& pwd)\"|" "$src/linux/login/argon-login" > "$out/bin/argon-login"; chmod 755 "$out/bin/argon-login"
 install -m755 "$src/linux/login/argon-display-wait" "$out/bin/"
 rm -f "$out"/bin/argonix-*.py   # some of an earlier build are Rust programs now
-install -m755 "$top"/build/rust/release/argonix-{archive,assistant,bridge,disk,disks,feedback,history,image,mail-notify,maild,mailview,printers,scan,share,sharing,update} "$out/bin/"
+install -m755 "$top"/build/rust/release/argonix-{android,archive,assistant,bridge,disk,disks,feedback,history,image,mail-notify,maild,mailview,printers,scan,share,sharing,update} "$out/bin/"
 # the same libraries for newer processors, configure.py. All or none: one that is missing would come from the other set
 fast=$out/lib/glibc-hwcaps/x86-64-v3; rm -rf "$out/lib/glibc-hwcaps"; mkdir -p "$fast"
 for f in "$out"/lib/lib*.so*; do f=$(basename "$f"); [ $f = libobjc.so ] || install -m755 "$top/build/v3/stage/lib/$f" "$fast/"; done

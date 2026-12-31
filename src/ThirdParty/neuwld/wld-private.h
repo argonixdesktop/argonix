@@ -189,7 +189,11 @@ format_bytes_per_pixel(enum wld_format format)
 	switch (format) {
 	case WLD_FORMAT_ARGB8888:
 	case WLD_FORMAT_XRGB8888:
+	case WLD_FORMAT_ABGR8888:
+	case WLD_FORMAT_XBGR8888:
 		return 4;
+	case WLD_FORMAT_RGB565:
+		return 2;
 	default:
 		return 0;
 	}
@@ -203,6 +207,12 @@ format_wld_to_pixman(uint32_t format)
 		return PIXMAN_a8r8g8b8;
 	case WLD_FORMAT_XRGB8888:
 		return PIXMAN_x8r8g8b8;
+	case WLD_FORMAT_ABGR8888:
+		return PIXMAN_a8b8g8r8;
+	case WLD_FORMAT_XBGR8888:
+		return PIXMAN_x8b8g8r8;
+	case WLD_FORMAT_RGB565:
+		return PIXMAN_r5g6b5;
 	default:
 		return 0;
 	}
@@ -216,6 +226,12 @@ format_pixman_to_wld(pixman_format_code_t format)
 		return WLD_FORMAT_ARGB8888;
 	case PIXMAN_x8r8g8b8:
 		return WLD_FORMAT_XRGB8888;
+	case PIXMAN_a8b8g8r8:
+		return WLD_FORMAT_ABGR8888;
+	case PIXMAN_x8b8g8r8:
+		return WLD_FORMAT_XBGR8888;
+	case PIXMAN_r5g6b5:
+		return WLD_FORMAT_RGB565;
 	default:
 		return 0;
 	}

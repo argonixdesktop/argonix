@@ -1,0 +1,13 @@
+[Unit]
+Description=Loads Android and sets it up
+Wants=network-online.target
+After=network-online.target
+
+# started by Settings, and goes on when that is closed
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/argonix/bin/argonix-android fetch
+RuntimeDirectory=argonix-android
+RuntimeDirectoryPreserve=yes
+TimeoutStartSec=6h
+Nice=5
