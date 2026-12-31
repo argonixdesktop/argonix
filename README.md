@@ -98,6 +98,12 @@ The image is in `build/iso` at the end. Write it to a USB stick, or copy it onto
 | [How it is put together](docs/ARCHITECTURE.md) | for the curious |
 | [Working on Argonix](CONTRIBUTING.md) | changing it and sending your changes |
 
+## Known issues
+
+- **Some X11 programs come up far too large on laptops.** Argonix does not tell X11 programs a scale yet, so some work one out from
+  the size of the display. Wayland programs are not affected. If the program has a setting for the size of its interface, turn that
+  down. For programs built with winit, starting them with `WINIT_X11_SCALE_FACTOR=1` in the environment helps too.
+
 ## Help and ideas
 
 Something broken, an idea, or news about how it runs on your computer? [Open an issue](https://github.com/argonixdesktop/argonix/issues/new/choose),
