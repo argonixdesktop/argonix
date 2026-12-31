@@ -21,6 +21,7 @@ static uint64_t PDAccessibilityState(void)
         { CFSTR("closeViewHotkeysEnabled"), 0x1 }, { CFSTR("reduceMotion"), 0x2 }, { CFSTR("reduceTransparency"), 0x4 },
         // contrast makes everything solid too
         { CFSTR("increaseContrast"), 0x4 | 0x8 }, { CFSTR("stickyKey"), 0x10 }, { CFSTR("slowKey"), 0x20 },
+        { CFSTR("virtualKeyboardOnOff"), 0x80 },
     };
     CFStringRef domain = CFSTR("com.apple.universalaccess");
     double size = PDAccessibilityValue(CFSTR("mouseDriverCursorSize"), domain), hold = PDAccessibilityValue(CFSTR("slowKeyDelay"), domain);

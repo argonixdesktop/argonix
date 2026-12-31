@@ -42,6 +42,9 @@ static NSArray *searchLines(void)
             @[ @"accessibility", NSLocalizedString(@"Reduce motion", @"") ], @[ @"accessibility", NSLocalizedString(@"Zoom with the keyboard", @"") ],
             @[ @"accessibility", NSLocalizedString(@"Pointer size", @"") ], @[ @"accessibility", NSLocalizedString(@"Sticky keys", @"") ],
             @[ @"accessibility", NSLocalizedString(@"Slow keys", @"") ], @[ @"accessibility", NSLocalizedString(@"Keyboard navigation", @"") ],
+#ifdef __linux__
+            @[ @"accessibility", NSLocalizedString(@"On-screen keyboard", @"") ],
+#endif
             @[ @"displays", NSLocalizedString(@"Resolution", @"") ], @[ @"displays", NSLocalizedString(@"Rotation", @"") ],
             @[ @"displays", NSLocalizedString(@"Refresh rate", @"") ], @[ @"displays", NSLocalizedString(@"Font smoothing", @"") ],
 #ifdef __linux__

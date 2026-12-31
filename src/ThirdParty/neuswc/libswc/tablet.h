@@ -10,7 +10,6 @@ struct wl_display;
 // the namespace of the on-screen keyboard's layer surface
 #define TABLET_KEYBOARD "argonix-keyboard"
 
-// true also on a computer that is no tablet, which gets nothing of this
 bool
 tablet_create(struct wl_display *display);
 // whether the client is the program for the on-screen keyboard
@@ -33,6 +32,9 @@ struct compositor_view;
 void
 tablet_keyboard_changed(struct compositor_view *keyboard, bool shown);
 
+// the on-screen keyboard was turned on or off in Settings, which any computer has
+void
+tablet_wanted_changed(void);
 struct screen;
 // how much of the bottom of a screen it takes, 0 without it
 int32_t

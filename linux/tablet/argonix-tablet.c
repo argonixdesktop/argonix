@@ -1,5 +1,5 @@
 // argonix-tablet - the on-screen keyboard, and the display that turns with the computer, for tablets without their keyboard.
-// The compositor says when that is (pd-tablet-v1), on other computers argon-session does not start this
+// The compositor says when that is (pd-tablet-v1). On other computers it runs once the keyboard was turned on in Settings, Accessibility
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 #include <cairo.h>
 #include <errno.h>
@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/mman.h>
 #include <time.h>
 #include <unistd.h>
@@ -45,7 +46,7 @@ struct key {
 struct output {
     struct wl_output *proxy;
     uint32_t name;
-    bool built_in;
+    bool built_in, main;
     int scale;
     struct output *next;
 };
@@ -80,7 +81,7 @@ static struct xkb_context *xkb;
 static struct xkb_keymap *keymap;
 static struct xkb_state *xkb_state;
 
-static bool in_tablet, locked, open_wanted, always_open;
+static bool wanted_now, in_tablet, can_turn, locked, open_wanted, always_open;
 static struct key keys[KEYS];
 static int key_count;
 // shift, control and so on: a tap is for the next key, a second one keeps it down, a third lets go
@@ -452,6 +453,10 @@ static struct output *best_output(void) {
     for (struct output *o = outputs; o; o = o->next)
         if (o->built_in)
             return o;
+    // where the menu bar is
+    for (struct output *o = outputs; o; o = o->next)
+        if (o->main)
+            return o;
     return outputs;
 }
 
@@ -483,7 +488,7 @@ static void show(enum look wanted) {
 }
 
 static void update(void) {
-    if (!in_tablet)
+    if (!wanted_now)
         show(NOTHING);
     else
         show(open_wanted ? KEYBOARD : OPENER);
@@ -613,7 +618,8 @@ static const struct wl_seat_listener seat_listener = { s_capabilities, s_name };
 // ---- displays and the rest
 
 static void o_geometry(void *d, struct wl_output *o, int32_t x, int32_t y, int32_t w, int32_t h, int32_t sub, const char *make, const char *model, int32_t t) {
-    (void)d, (void)o, (void)x, (void)y, (void)w, (void)h, (void)sub, (void)make, (void)model, (void)t;
+    (void)o, (void)w, (void)h, (void)sub, (void)make, (void)model, (void)t;
+    ((struct output *)d)->main = x == 0 && y == 0;
 }
 static void o_mode(void *d, struct wl_output *o, uint32_t f, int32_t w, int32_t h, int32_t r) { (void)d, (void)o, (void)f, (void)w, (void)h, (void)r; }
 static void o_scale(void *d, struct wl_output *o, int32_t s) { (void)o; ((struct output *)d)->scale = s; }
@@ -633,16 +639,16 @@ static void o_done(void *d, struct wl_output *o) {
 }
 static const struct wl_output_listener output_listener = { o_geometry, o_mode, o_done, o_scale, o_name, o_description };
 
-static void t_state(void *d, struct pd_tablet_v1 *t, uint32_t on, uint32_t lock) {
+static void t_state(void *d, struct pd_tablet_v1 *t, uint32_t on, uint32_t without, uint32_t lock) {
     bool unlocked = locked && !lock;
 
     (void)d, (void)t;
     // the password needs it at once, on the desktop it waits for its button
-    if (always_open || (lock && !locked) || (lock && on && !in_tablet))
+    if (always_open || (lock && !locked) || (lock && on && !wanted_now))
         open_wanted = true;
     else if (unlocked || !on)
         open_wanted = false;
-    in_tablet = on, locked = lock;
+    wanted_now = on, in_tablet = without, locked = lock;
 }
 static const struct pd_tablet_v1_listener tablet_listener = { t_state };
 
@@ -867,6 +873,8 @@ static int turn_with_sensor(void) {
     static bool said;
     int64_t now = now_ms();
 
+    if (!can_turn)
+        return -1;
     if (sensor.fd < 0 && now >= sensor.retry) {
         if (find_sensor()) {
             said = false;
@@ -893,8 +901,34 @@ static int turn_with_sensor(void) {
     return sensor.fd >= 0 ? -1 : sensor.retry > now ? (int)(sensor.retry - now) + 1 : 1;
 }
 
+static bool is_tablet(void) {
+    const char *said = getenv("ARGONIX_CHASSIS");
+    char text[32] = "";
+    int type;
+
+    type = said ? atoi(said) : read_line("/sys/class/dmi/id/chassis_type", text, sizeof(text)) ? atoi(text) : 0;
+    return type == 30 || type == 31 || type == 32;
+}
+
+// one for each compositor: the session may have started it, and Settings starts it too
+static bool only_one(void) {
+    const char *folder = getenv("XDG_RUNTIME_DIR"), *name = getenv("WAYLAND_DISPLAY");
+    char path[320];
+    int fd;
+
+    if (!folder)
+        return true;
+    snprintf(path, sizeof(path), "%s/argonix-tablet-%s.lock", folder, name && !strchr(name, '/') ? name : "wayland");
+    fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+    return fd < 0 || flock(fd, LOCK_EX | LOCK_NB) == 0 || errno != EWOULDBLOCK;
+}
+
 int main(void) {
     struct pollfd fds[2];
+
+    if (!only_one())
+        return 0;
+    can_turn = is_tablet();
 
     xkb = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
     if (!xkb || !(display = wl_display_connect(NULL))) {

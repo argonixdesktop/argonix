@@ -2,6 +2,7 @@
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 #include "tablet.h"
 #include "internal.h"
+#include "accessibility.h"
 #include "compositor.h"
 #include "event.h"
 #include "keyboard.h"
@@ -32,7 +33,7 @@
 static struct {
 	struct wl_resource *helper;
 	struct wl_event_source *settle;
-	// a tablet, or a computer whose keyboard folds away or comes off. On all others nothing here does anything
+	// a tablet, or a computer whose keyboard folds away or comes off. All others only have the keyboard, when it was turned on
 	bool capable;
 	bool has_switch, switched, detachable, on;
 	int touchpads;
@@ -47,11 +48,27 @@ static struct {
 	} room;
 } tablet;
 
+// a tablet has it when its keyboard is off and only then, whatever Settings says. Others have it when it was turned on. The
+// login screen cannot know that, argon-login tells it
+static bool
+keyboard_wanted(void)
+{
+	if (tablet.capable)
+		return tablet.on;
+	return accessibility_has(ACCESSIBILITY_SCREEN_KEYBOARD) || getenv("ARGONIX_SCREEN_KEYBOARD") != NULL;
+}
+
 static void
 send_state(void)
 {
 	if (tablet.helper)
-		pd_tablet_v1_send_state(tablet.helper, tablet.on, session_locked());
+		pd_tablet_v1_send_state(tablet.helper, keyboard_wanted(), tablet.on, session_locked());
+}
+
+void
+tablet_wanted_changed(void)
+{
+	send_state();
 }
 
 static void
@@ -187,12 +204,26 @@ put_back(void)
 		swc_window_set_geometry(&view->window->base, &tablet.room.from);
 }
 
+// the display it is on
+static struct screen *
+keyboard_screen(void)
+{
+	const struct swc_rectangle *keys = &tablet.room.keyboard->base.geometry;
+	struct screen *screen;
+
+	wl_list_for_each(screen, &swc.screens, link)
+		if (rectangle_contains_point(&screen->base.geometry, keys->x + (int32_t)keys->width / 2, keys->y + (int32_t)keys->height / 2))
+			return screen;
+	return screen_built_in();
+}
+
 static void
 make_room(void)
 {
 	struct compositor_view *view = swc.seat->keyboard->focus.view;
 	const struct swc_rectangle *screen, *keys;
 	struct swc_rectangle to;
+	struct screen *on;
 	int32_t top, bottom;
 	bool slide;
 
@@ -204,13 +235,14 @@ make_room(void)
 	if (!tablet.room.keyboard || !view || view == tablet.room.moved || session_locked() || wl_list_empty(&swc.screens))
 		return;
 	to = view->base.geometry;
-	screen = &screen_built_in()->base.geometry;
+	on = keyboard_screen();
+	screen = &on->base.geometry;
 	keys = &tablet.room.keyboard->base.geometry;
 	// what fills the screen slides up as it is: the login and lock screens have their password at the bottom
 	slide = to.x == screen->x && to.y == screen->y && to.width >= screen->width && to.height >= screen->height;
 	if (!slide && (!view->window || view->window->mode != WINDOW_MODE_STACKED))
 		return;
-	top = screen_built_in()->base.usable_geometry.y + (view->window ? (int32_t)view->window->frame.height : 0);
+	top = on->base.usable_geometry.y + (view->window ? (int32_t)view->window->frame.height : 0);
 	bottom = screen->y + (int32_t)screen->height - (int32_t)keys->height;
 	if (to.y + (int32_t)to.height <= bottom || !rectangle_overlap(&to, screen) || bottom - top < 100)
 		return;
@@ -273,7 +305,7 @@ tablet_keyboard_changed(struct compositor_view *keyboard, bool shown)
 int32_t
 tablet_keyboard_height(struct screen *screen)
 {
-	return tablet.room.keyboard && screen == screen_built_in() ? (int32_t)tablet.room.keyboard->base.geometry.height : 0;
+	return tablet.room.keyboard && screen == keyboard_screen() ? (int32_t)tablet.room.keyboard->base.geometry.height : 0;
 }
 
 bool
@@ -299,7 +331,7 @@ static void
 key(struct wl_client *client, struct wl_resource *resource, uint32_t code, uint32_t pressed)
 {
 	(void)client;
-	if (resource != tablet.helper || code == 0 || code >= KEY_COUNT || tablet.down[code] == !!pressed)
+	if (resource != tablet.helper || (pressed && !keyboard_wanted()) || code == 0 || code >= KEY_COUNT || tablet.down[code] == !!pressed)
 		return;
 	tablet.down[code] = !!pressed;
 	keyboard_handle_key(swc.seat->keyboard, get_time(), code,
@@ -366,11 +398,10 @@ tablet_create(struct wl_display *display)
 	// a tablet and one whose keyboard comes off. Those that only fold have a switch
 	tablet.detachable = type == 30 || type == 32;
 	tablet.capable = tablet.detachable || type == 31;
-	if (!tablet.capable)
-		return true;
 	tablet.room.focus.notify = &focus_changed;
 	wl_signal_add(&swc.seat->keyboard->focus.event_signal, &tablet.room.focus);
-	tablet.settle = wl_event_loop_add_timer(swc.event_loop, &settled, NULL);
+	if (tablet.capable)
+		tablet.settle = wl_event_loop_add_timer(swc.event_loop, &settled, NULL);
 	update_soon();
 	return wl_global_create(display, &pd_tablet_v1_interface, 1, NULL, &bind) != NULL;
 }

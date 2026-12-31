@@ -25,8 +25,13 @@ cat /proc/sys/kernel/random/boot_id > "$HOME/boot"
 "$root/bin/argon-display-wait"
 
 trap 'kill "$compositor" 2> /dev/null; exit 0' TERM INT HUP
+read -r chassis 2> /dev/null < /sys/class/dmi/id/chassis_type || chassis=
+case ${ARGONIX_CHASSIS:-$chassis} in 30|31|32) tablet=1;; *) tablet=;; esac
 for try in 1 2 3; do
     rm -f "$ARGON_DISPLAY_FILE"
+    # somebody here turned the on-screen keyboard on, Settings left that beside the pictures of the lock screens
+    unset ARGONIX_SCREEN_KEYBOARD
+    for f in /var/lib/argonix-look/*.keyboard; do [ ! -f "$f" ] || export ARGONIX_SCREEN_KEYBOARD=1; done
     "$root/bin/neuswc" >> "$logs/login-neuswc.log" 2>&1 &
     compositor=$!
     for i in $(seq 300); do
@@ -35,12 +40,11 @@ for try in 1 2 3; do
         sleep 0.05
     done
     if [ -f "$ARGON_DISPLAY_FILE" ]; then
-        # a tablet without its keyboard needs one to type the password with
-        read -r chassis 2> /dev/null < /sys/class/dmi/id/chassis_type || chassis=
-        case ${ARGONIX_CHASSIS:-$chassis} in 30|31|32)
+        # a tablet without its keyboard needs one to type the password with, there it is open. Elsewhere its button is
+        [ -z "$tablet$ARGONIX_SCREEN_KEYBOARD" ] ||
             ( set -a; . "$ARGON_DISPLAY_FILE"; set +a
-              while kill -0 "$compositor" 2> /dev/null; do ARGONIX_TABLET_LOGIN=1 "$root/bin/argonix-tablet"; sleep 1; done ) >> "$logs/argonix-tablet.log" 2>&1 &
-        esac
+              [ -z "$tablet" ] || export ARGONIX_TABLET_LOGIN=1
+              while kill -0 "$compositor" 2> /dev/null; do "$root/bin/argonix-tablet"; sleep 1; done ) >> "$logs/argonix-tablet.log" 2>&1 &
         # loginwindow again when it fails on a compositor that runs on. Status 0: somebody logged in
         while kill -0 "$compositor" 2> /dev/null; do
             ( set -a; . "$ARGON_DISPLAY_FILE"; set +a

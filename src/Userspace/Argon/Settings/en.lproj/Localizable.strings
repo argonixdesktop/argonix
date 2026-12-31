@@ -880,6 +880,9 @@
 "Pointer size" = "Pointer size";
 "Press Shift, Control, Option or Command first and the other key after it, twice keeps it down" = "Press Shift, Control, Option or Command first and the other key after it, twice keeps it down";
 "Slow keys" = "Slow keys";
+"On-screen keyboard" = "On-screen keyboard";
+"Always on for a tablet, it is there when the keyboard is off" = "Always on for a tablet, it is there when the keyboard is off";
+"Type with the mouse or a finger, its button is at the bottom right" = "Type with the mouse or a finger, its button is at the bottom right";
 "Sticky keys" = "Sticky keys";
 "Tab moves between controls, Control-F2 goes to the menu bar and Control-F3 to the Dock" = "Tab moves between controls, Control-F2 goes to the menu bar and Control-F3 to the Dock";
 "Time to hold a key" = "Time to hold a key";

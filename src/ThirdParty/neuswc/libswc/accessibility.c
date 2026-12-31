@@ -9,6 +9,7 @@
 #include "pointer.h"
 #include "seat.h"
 #include "swc.h"
+#include "tablet.h"
 #include "util.h"
 
 #include <fcntl.h>
@@ -405,6 +406,8 @@ handle_state(int fd, uint32_t mask, void *data)
 	}
 	if ((old ^ state) & (ACCESSIBILITY_STICKY_KEYS | ACCESSIBILITY_SLOW_KEYS))
 		accessibility_reset_keys();
+	if ((old ^ state) & ACCESSIBILITY_SCREEN_KEYBOARD)
+		tablet_wanted_changed();
 	apply_values();
 	compositor_damage_all();
 	return 0;

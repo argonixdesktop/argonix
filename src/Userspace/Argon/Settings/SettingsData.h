@@ -32,6 +32,12 @@ void PDSetAccessibilityNumber(NSString *key, NSNumber *value);
 // Tab reaches every control, and the menu bar and the Dock have a key
 BOOL PDKeyboardNavigation(void);
 void PDSetKeyboardNavigation(BOOL on);
+#ifdef __linux__
+// the on-screen keyboard. A tablet always has it, its keyboard comes off
+BOOL PDIsTablet(void);
+BOOL PDScreenKeyboard(void);
+void PDSetScreenKeyboard(BOOL on);
+#endif
 // KeyRepeat or InitialKeyRepeat, in steps of 15 ms, nil for the usual one
 void PDSetKeyRepeat(NSString *key, NSNumber *steps);
 

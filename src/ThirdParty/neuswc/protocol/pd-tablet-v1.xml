@@ -33,7 +33,8 @@
       <description summary="how the computer is used">
         Sent on bind and at each change.
       </description>
-      <arg name="tablet" type="uint" summary="1 without its keyboard"/>
+      <arg name="keyboard" type="uint" summary="1 when the on-screen keyboard is wanted"/>
+      <arg name="tablet" type="uint" summary="1 without its keyboard, the display turns"/>
       <arg name="locked" type="uint" summary="1 while the screen is locked"/>
     </event>
   </interface>

@@ -3295,6 +3295,17 @@ static double pointerSpeedHeld = 0;
         PDSetKeyboardNavigation(on);
         [self setNeedsDisplay:YES];
     }]];
+#ifdef __linux__
+    BOOL tablet = PDIsTablet();
+
+    [keys addObject:[self switchRow:NSLocalizedString(@"On-screen keyboard", @"")
+                                sub:tablet ? NSLocalizedString(@"Always on for a tablet, it is there when the keyboard is off", @"")
+                                           : NSLocalizedString(@"Type with the mouse or a finger, its button is at the bottom right", @"")
+                               code:NO dot:nil on:PDScreenKeyboard() enabled:!tablet toggle:^(BOOL on) {
+        PDSetScreenKeyboard(on);
+        [self setNeedsDisplay:YES];
+    }]];
+#endif
     y = [self title:NSLocalizedString(@"Keyboard", @"") at:y];
     return [self card:keys at:y];
 }

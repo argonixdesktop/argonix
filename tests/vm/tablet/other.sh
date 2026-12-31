@@ -18,10 +18,13 @@ ok('no helper runs', subprocess.call(['pgrep', '-x', 'argonix-tablet'], stdout=s
 pid = subprocess.check_output(['pgrep', '-x', 'Terminal'], text=True).split()[0]
 env = dict(l.split('=', 1) for l in open(f'/proc/{pid}/environ').read().split('\0') if '=' in l)
 as_user = ['setpriv', '--reuid=1000', '--regid=1000', '--clear-groups']; e = {k: env[k] for k in ('WAYLAND_DISPLAY', 'XDG_RUNTIME_DIR', 'HOME')} | {'PATH': '/usr/bin'}
-ok('not even when it is started by hand', subprocess.run(['timeout', '3', *as_user, '/argon/bin/argonix-tablet'], env=e, capture_output=True).returncode == 1)
+h = subprocess.Popen([*as_user, '/argon/bin/argonix-tablet'], env=e); time.sleep(2); shot('by-hand'); ok('started by hand it waits', h.poll() is None)
+ok('there is only one', subprocess.run(['timeout', '3', *as_user, '/argon/bin/argonix-tablet'], env=e).returncode == 0); h.kill()
 ok('the display stays', ' turn 0 ' in subprocess.run([*as_user, '/argon/bin/argon-displays'], env=e, capture_output=True, text=True).stdout)
 from PIL import Image, ImageChops
 a, b = (Image.open(f'/out/{n}.png').convert('RGB').crop((0, 30, 1920, 1080)) for n in ('before', 'after'))
-d = ImageChops.difference(a, b).getbbox(); ok(f'the picture stays {d}', d is None or (d[2] - d[0] < 20 and d[3] - d[1] < 30))
+c = Image.open('/out/by-hand.png').convert('RGB').crop((0, 30, 1920, 1080))
+for n, x in (('the picture stays', b), ('nothing shows started by hand', c)):
+    d = ImageChops.difference(a, x).getbbox(); ok(f'{n} {d}', d is None or (d[2] - d[0] < 20 and d[3] - d[1] < 30))
 P
 echo done

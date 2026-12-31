@@ -18,6 +18,7 @@
 #define ACCESSIBILITY_STICKY_KEYS 0x10
 #define ACCESSIBILITY_SLOW_KEYS 0x20
 #define ACCESSIBILITY_KEYBOARD_NAVIGATION 0x40
+#define ACCESSIBILITY_SCREEN_KEYBOARD 0x80
 // two bits each for control, option, shift and command: 1 waits for the next key, 2 stays down
 #define ACCESSIBILITY_STICKY_NOTIFICATION "org.puredarwin.WindowServer.stickykeys"
 

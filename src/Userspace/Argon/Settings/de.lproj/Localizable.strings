@@ -880,6 +880,9 @@
 "Pointer size" = "Zeigergröße";
 "Press Shift, Control, Option or Command first and the other key after it, twice keeps it down" = "Umschalt, Control, Option oder Befehl zuerst drücken, dann die andere Taste, zweimal hält sie fest";
 "Slow keys" = "Tastenverzögerung";
+"On-screen keyboard" = "Bildschirmtastatur";
+"Always on for a tablet, it is there when the keyboard is off" = "Auf einem Tablet immer an, sie ist da, wenn die Tastatur ab ist";
+"Type with the mouse or a finger, its button is at the bottom right" = "Mit der Maus oder dem Finger tippen, der Knopf dafür ist unten rechts";
 "Sticky keys" = "Einfingerbedienung";
 "Tab moves between controls, Control-F2 goes to the menu bar and Control-F3 to the Dock" = "Tab wechselt zwischen Bedienelementen, Control-F2 führt zur Menüleiste und Control-F3 zum Dock";
 "Time to hold a key" = "Haltezeit einer Taste";

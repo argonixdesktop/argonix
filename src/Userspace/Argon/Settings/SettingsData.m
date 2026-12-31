@@ -146,6 +146,8 @@ BOOL PDAccessibilityEnabled(NSString *key)
     return [value respondsToSelector:@selector(boolValue)] && [value boolValue];
 }
 
+static int run(NSArray *argv);
+
 // the compositor runs as root and cannot read a person's choices, the menu bar sends the same ones at login
 static void pushAccessibility(void)
 {
@@ -194,6 +196,53 @@ void PDSetKeyboardNavigation(BOOL on)
     PDSetGlobalPref(@"AppleKeyboardUIMode", on ? @2 : nil);
     accessibilityChanged();
 }
+
+#ifdef __linux__
+BOOL PDIsTablet(void)
+{
+    NSString *type = [[NSProcessInfo processInfo] environment][@"ARGONIX_CHASSIS"]
+        ?: [NSString stringWithContentsOfFile:@"/sys/class/dmi/id/chassis_type" encoding:NSUTF8StringEncoding error:NULL];
+    int n = [type intValue];
+
+    return n == 30 || n == 31 || n == 32;
+}
+
+BOOL PDScreenKeyboard(void)
+{
+    return PDIsTablet() || PDAccessibilityEnabled(@"virtualKeyboardOnOff");
+}
+
+static void leaveMark(NSString *path, BOOL there)
+{
+    int fd;
+
+    if (!there) {
+        unlink([path fileSystemRepresentation]);
+        return;
+    }
+    fd = open([path fileSystemRepresentation], O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0644);
+    if (fd >= 0)
+        close(fd);
+}
+
+void PDSetScreenKeyboard(BOOL on)
+{
+    NSDictionary *environment = [[NSProcessInfo processInfo] environment];
+    NSString *folder = [environment[@"XDG_CONFIG_HOME"] ?: [NSHomeDirectory() stringByAppendingPathComponent:@".config"] stringByAppendingPathComponent:@"argonix"];
+    NSString *program = [environment[@"ARGON_ROOT"] ?: @"/usr/lib/argonix" stringByAppendingPathComponent:@"bin/argonix-tablet"];
+
+    if (PDIsTablet())
+        return;
+    [[NSFileManager defaultManager] createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:NULL];
+    // for argon-session at the next login, and for the login screen, which cannot look into anybody's home
+    leaveMark([folder stringByAppendingPathComponent:@"screen-keyboard"], on);
+    leaveMark([NSString stringWithFormat:@"/var/lib/argonix-look/%u.keyboard", (unsigned)getuid()], on);
+    PDSetAccessibility(@"virtualKeyboardOnOff", on);
+    // until then from here. It ends by itself when there is one already
+    if (on)
+        run(@[ @"/bin/sh", @"-c", @"setsid \"$0\" < /dev/null > /dev/null 2>&1 &", program ]);
+}
+#endif
 
 void PDSetKeyRepeat(NSString *key, NSNumber *steps)
 {
