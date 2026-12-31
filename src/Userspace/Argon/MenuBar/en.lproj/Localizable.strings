@@ -233,3 +233,11 @@
 "Click to install it." = "Click to install it.";
 
 "Report a Problem or Idea\U2026" = "Report a Problem or Idea\U2026";
+
+/* Updates that install themselves */
+"Update Not Finished…" = "Update Not Finished…";
+"The update isn't finished" = "The update isn't finished";
+"A last step failed. Don't restart yet, click to see more." = "A last step failed. Don't restart yet, click to see more.";
+"Restart soon to finish it. Until then some programs may not open." = "Restart soon to finish it. Until then some programs may not open.";
+"Restart…" = "Restart…";
+"Log Out…" = "Log Out…";

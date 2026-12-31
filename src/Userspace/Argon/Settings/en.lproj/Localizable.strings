@@ -1408,3 +1408,10 @@
 "This document could not be changed. It may be done already, or belong to somebody else." = "This document could not be changed. It may be done already, or belong to somebody else.";
 
 "Position on the main display" = "Position on the main display";
+
+/* Updates that install themselves */
+"The update isn't finished" = "The update isn't finished";
+"Install updates automatically" = "Install updates automatically";
+"Waiting until the computer is plugged in" = "Waiting until the computer is plugged in";
+"Waiting for a connection that isn't metered" = "Waiting for a connection that isn't metered";
+"Reminds you when a restart is needed, and never restarts by itself" = "Reminds you when a restart is needed, and never restarts by itself";

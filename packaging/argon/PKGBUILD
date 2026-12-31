@@ -74,7 +74,7 @@ package_argonix() {
     ln -s ../avahi-daemon.service "$pkgdir/usr/lib/systemd/system/multi-user.target.wants/avahi-daemon.service"
     install -d "$pkgdir/usr/lib/systemd/system/timers.target.wants"
     ln -s ../argonix-timezone.timer "$pkgdir/usr/lib/systemd/system/timers.target.wants/argonix-timezone.timer"
-    install -Dm644 -t "$pkgdir/usr/lib/systemd/system" "$l"/update/argonix-update.{service,timer}
+    install -Dm644 -t "$pkgdir/usr/lib/systemd/system" "$l"/update/argonix-update.{service,timer} "$l/update/argonixupdate.slice"
     ln -s ../argonix-update.timer "$pkgdir/usr/lib/systemd/system/timers.target.wants/argonix-update.timer"
     install -Dm644 -t "$pkgdir/usr/lib/systemd/system" "$l"/history/argonix-history.{service,timer}
     ln -s ../argonix-history.timer "$pkgdir/usr/lib/systemd/system/timers.target.wants/argonix-history.timer"

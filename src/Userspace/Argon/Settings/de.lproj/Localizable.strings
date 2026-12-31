@@ -1594,3 +1594,10 @@
 "This document could not be changed. It may be done already, or belong to somebody else." = "Dieses Dokument konnte nicht geändert werden. Vielleicht ist es schon fertig oder gehört jemand anderem.";
 
 "Position on the main display" = "Position auf dem Hauptbildschirm";
+
+/* Updates that install themselves */
+"The update isn't finished" = "Das Update ist nicht abgeschlossen";
+"Install updates automatically" = "Updates automatisch installieren";
+"Waiting until the computer is plugged in" = "Wartet, bis der Computer am Strom hängt";
+"Waiting for a connection that isn't metered" = "Wartet auf eine Verbindung ohne Datenlimit";
+"Reminds you when a restart is needed, and never restarts by itself" = "Erinnert dich, wenn ein Neustart nötig ist, und startet nie von selbst neu";

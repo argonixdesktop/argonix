@@ -1,6 +1,7 @@
 // UpdateState.h - what argonix-update left to be done, for Settings and the menu bar
 // Copyright (c) 2026 The Argonix contributors, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 #define UPDATE_STATE @"/var/lib/argonix/update/state"
+#define UPDATE_AUTO "/var/lib/argonix/update/auto"
 
 static NSDictionary *UpdateFile(NSString *path)
 {

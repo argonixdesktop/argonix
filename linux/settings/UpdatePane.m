@@ -186,6 +186,13 @@ static NSString *updateRevision(NSString *version)
     }
     if (busy || updateAsked)
         return [self updateHead:NSLocalizedString(@"Checking for updates…", @"") sub:version sign:@"down" color:accent() at:y];
+    // before all else: with this a restart may go wrong
+    if ([trouble isEqualToString:@"hook"]) {
+        y = [self updateHead:NSLocalizedString(@"The update isn't finished", @"") sub:updateTrouble(trouble) sign:@"warn" color:orange at:y];
+        if ([packages count] > 0)
+            return [self updateButton:NSLocalizedString(@"Update Now", @"") at:y action:^{ [self updateRun:@"argonix-update" arguments:@[ @"start" ]]; }];
+        return [self updateButton:NSLocalizedString(@"Check Now", @"") at:y action:^{ [self updateRun:@"argonix-update-check" arguments:@[]]; }];
+    }
     if ([need isEqualToString:@"restart"]) {
         y = [self updateHead:NSLocalizedString(@"Restart to finish the update", @"") sub:NSLocalizedString(@"Everything is installed. Restart whenever it suits you.", @"") sign:@"check" color:green at:y];
         return [self updateButton:NSLocalizedString(@"Restart…", @"") at:y action:^{ notify_post("org.argonix.update.finish"); }];
@@ -196,7 +203,7 @@ static NSString *updateRevision(NSString *version)
     }
     if (trouble != nil) {
         y = [self updateHead:NSLocalizedString(@"Not updated", @"") sub:updateTrouble(trouble) sign:@"warn" color:orange at:y];
-        if (![trouble isEqualToString:@"snapshot"] && ![trouble isEqualToString:@"hook"])
+        if (![trouble isEqualToString:@"snapshot"])
             y = [self updateButton:NSLocalizedString(@"Try Again", @"") at:y action:^{ [self updateRun:@"argonix-update-check" arguments:@[]]; }];
         return y;
     }
@@ -268,6 +275,14 @@ static NSString *updateRevision(NSString *version)
 - (CGFloat)drawUpdateAt:(CGFloat)y
 {
     y = [self drawUpdateStateAt:y] + 6;
+    BOOL by_itself = access(UPDATE_AUTO, F_OK) == 0;
+    NSString *held = by_itself ? updateText(UpdateFile(UPDATE_STATE), @"held") : nil;
+    NSString *sub = [held isEqualToString:@"battery"] ? NSLocalizedString(@"Waiting until the computer is plugged in", @"")
+                  : [held isEqualToString:@"metered"] ? NSLocalizedString(@"Waiting for a connection that isn't metered", @"")
+                                                      : NSLocalizedString(@"Reminds you when a restart is needed, and never restarts by itself", @"");
+    y = [self card:@[ [self switchRow:NSLocalizedString(@"Install updates automatically", @"") sub:sub code:NO dot:nil on:by_itself enabled:YES toggle:^(BOOL to) {
+        [self runHelper:@"argonix-update" arguments:@[ @"auto", to ? @"on" : @"off" ] waiting:nil];
+    }] ] at:y] + 6;
     y = [self card:@[ [self buttonRow:NSLocalizedString(@"What's New", @"") note:[NSString stringWithFormat:NSLocalizedString(@"See what %@ brought", @""), PDSystemVersion()] action:^{
         [[NSWorkspace sharedWorkspace] launchApplication:@"/System/Library/CoreServices/WhatsNew.app"];
     }] ] at:y] + 6;

@@ -221,3 +221,11 @@
 "Click to install it." = "Klicke, um es zu installieren.";
 
 "Report a Problem or Idea\U2026" = "Problem oder Idee melden\U2026";
+
+/* Updates that install themselves */
+"Update Not Finished…" = "Update nicht abgeschlossen …";
+"The update isn't finished" = "Das Update ist nicht abgeschlossen";
+"A last step failed. Don't restart yet, click to see more." = "Ein letzter Schritt ist fehlgeschlagen. Starte noch nicht neu, klicke für mehr.";
+"Restart soon to finish it. Until then some programs may not open." = "Starte bald neu, um es abzuschließen. Bis dahin öffnen sich manche Programme vielleicht nicht.";
+"Restart…" = "Neu starten …";
+"Log Out…" = "Abmelden …";

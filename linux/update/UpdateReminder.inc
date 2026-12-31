@@ -15,13 +15,18 @@ static id updateKept(NSString *domain, NSString *key)
     return [(id)CFPreferencesCopyAppValue((CFStringRef)key, (CFStringRef)domain) autorelease];
 }
 
-// restart, logout, available or nil
+// Updates install themselves, see argonix-update auto
+static BOOL updateAuto(void) { return access(UPDATE_AUTO, F_OK) == 0; }
+
+// hook (a last step failed, a restart may go wrong), restart, logout, available or nil
 static NSString *updateLeft(void)
 {
     NSDictionary *state = UpdateFile(UPDATE_STATE);
     NSString *need = UpdateNeeds(state);
     NSArray *packages = [state[@"packages"] isKindOfClass:[NSArray class]] ? state[@"packages"] : nil;
 
+    if ([state[@"trouble"] isEqual:@"hook"])
+        return @"hook";
     return need ?: [packages count] > 0 ? @"available" : nil;
 }
 
@@ -74,10 +79,10 @@ static NSString *updateArgonix(NSString **had)
 
     if (left == nil)
         return;
-    BOOL available = [left isEqualToString:@"available"];
-    NSString *title = available ? NSLocalizedString(@"Update Available…", @"")
+    BOOL available = [left isEqualToString:@"available"], hook = [left isEqualToString:@"hook"];
+    NSString *title = hook ? NSLocalizedString(@"Update Not Finished…", @"") : available ? NSLocalizedString(@"Update Available…", @"")
                     : [left isEqualToString:@"restart"] ? NSLocalizedString(@"Restart to Finish Update…", @"") : NSLocalizedString(@"Log Out to Finish Update…", @"");
-    [[menu addItemWithTitle:title action:available ? @selector(openUpdate:) : @selector(finishUpdate:) keyEquivalent:@""] setTarget:self];
+    [[menu addItemWithTitle:title action:available || hook ? @selector(openUpdate:) : @selector(finishUpdate:) keyEquivalent:@""] setTarget:self];
     [menu addItem:[NSMenuItem separatorItem]];
 }
 
@@ -85,18 +90,30 @@ static NSString *updateArgonix(NSString **had)
 {
     NSString *left = updateLeft(), *last = updateKept(UpdatePrefs, @"Said"), *had = nil, *argonix = nil;
     double when = [updateKept(UpdatePrefs, @"SaidAt") doubleValue], now = [[NSDate date] timeIntervalSince1970];
-    BOOL available = [left isEqualToString:@"available"];
+    BOOL available = [left isEqualToString:@"available"], hook = [left isEqualToString:@"hook"], by_itself = updateAuto();
+    NSDictionary *state = UpdateFile(UPDATE_STATE);
+    BOOL soon = [left isEqualToString:@"restart"] && [state[@"after"][@"soon"] isEqual:@YES];
 
     if (left == nil) {
         if ([last length] > 0 && ![last isEqualToString:@"available"])
             updateKeep(UpdatePrefs, @"Said", @"");
         return;
     }
+    // it comes by itself. Only when that did not happen for days, always on battery for one, it is worth a word
+    if (available && by_itself) {
+        struct stat st;
+        double since = stat(UPDATE_AUTO, &st) == 0 ? st.st_mtim.tv_sec : 0;
+
+        if ([state[@"installed"] isKindOfClass:[NSNumber class]])
+            since = MAX(since, [state[@"installed"] doubleValue]);
+        if (now - since < 3 * 86400.0)
+            return;
+    }
     if (available)
         argonix = updateArgonix(&had);
     BOOL fresh = argonix != nil && ![argonix isEqual:updateKept(UpdatePrefs, @"SaidVersion")];
     // what is new is said at once, and again after a day. A new Argonix is said at once, and that there are updates every third day at most: there nearly always are
-    if (!fresh && (available || [left isEqualToString:last]) && now >= when && now - when < (available ? 3 : 1) * 86400.0)
+    if (!fresh && (available || [left isEqualToString:last]) && now >= when && now - when < (available ? 3 * 86400.0 : by_itself && soon ? 4 * 3600.0 : 86400.0))
         return;
     updateKeep(UpdatePrefs, @"Said", left);
     updateKeep(UpdatePrefs, @"SaidAt", @(now));
@@ -107,6 +124,11 @@ static NSString *updateArgonix(NSString **had)
     NSString *text = available ? NSLocalizedString(@"Install it whenever you like.", @"")
                    : [left isEqualToString:@"restart"] ? NSLocalizedString(@"Restart when it suits you to finish it.", @"")
                                                        : NSLocalizedString(@"Save your work, then log out and back in to finish it.", @"");
+    if (hook) {
+        title = NSLocalizedString(@"The update isn't finished", @"");
+        text = NSLocalizedString(@"A last step failed. Don't restart yet, click to see more.", @"");
+    } else if (soon)
+        text = NSLocalizedString(@"Restart soon to finish it. Until then some programs may not open.", @"");
     if (argonix != nil) {
         title = [NSString stringWithFormat:NSLocalizedString(@"Argonix %@ is available", @""), argonix];
         text = had != nil ? [NSString stringWithFormat:NSLocalizedString(@"You have %@. Click to install it.", @""), had] : NSLocalizedString(@"Click to install it.", @"");
@@ -116,7 +138,17 @@ static NSString *updateArgonix(NSString **had)
     NSTask *task = [[[NSTask alloc] init] autorelease];
 
     [task setLaunchPath:program];
-    [task setArguments:@[ [root stringByAppendingPathComponent:@"Applications/Settings.app/Contents/Resources/AppIcon.png"], title, text ]];
+    NSArray *words = @[ [root stringByAppendingPathComponent:@"Applications/Settings.app/Contents/Resources/AppIcon.png"], title, text ];
+    // nobody saw one that came by itself, so its message stays until it is answered
+    if (by_itself && !available && !hook)
+        words = [words arrayByAddingObject:[left isEqualToString:@"restart"] ? NSLocalizedString(@"Restart…", @"") : NSLocalizedString(@"Log Out…", @"")];
+    [task setArguments:words];
+    // one message at a time: the one before goes
+    static NSTask *shown;
+    if ([shown isRunning])
+        [shown terminate];
+    [shown release];
+    shown = [task retain];
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
         @try {
             [task launch];
@@ -125,9 +157,10 @@ static NSString *updateArgonix(NSString **had)
             NSLog(@"MenuBar: %@ did not start: %@", program, e);
             return;
         }
-        // 10: it was clicked
-        if ([task terminationStatus] == 10)
-            dispatch_async(dispatch_get_main_queue(), ^{ [self openUpdate:nil]; });
+        // 10: it was clicked, 11: its button
+        int how = [task terminationStatus];
+        if (how == 10 || how == 11)
+            dispatch_async(dispatch_get_main_queue(), ^{ how == 11 ? [self finishUpdate:nil] : [self openUpdate:nil]; });
     });
 }
 

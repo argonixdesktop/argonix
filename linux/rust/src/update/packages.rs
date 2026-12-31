@@ -201,6 +201,8 @@ fn load_and_put_on(what: &[Package], c: &str, db: &[&str], first: u64, total: u6
 }
 
 fn put_on(what: &[Package], c: &str) -> Res<Vec<String>> {
+    auto::finish_first();
+    let kept = auto::Modules::keep();
     step("install", Some(0.), json!({ "count": what.len() }))?;
     let (from, to) = io::pipe()?;
     let mut p = {
@@ -217,7 +219,9 @@ fn put_on(what: &[Package], c: &str) -> Res<Vec<String>> {
         else if l.contains("post-transaction") { let _ = step("finish", Some(0.92), Value::Null); }
         said.push_back(l); if said.len() > 400 { said.pop_front(); }
     }
-    let status = p.wait()?; let said: String = said.into_iter().collect();
+    let status = p.wait();
+    if let Some(Err(e)) = kept.map(auto::Modules::give_back) { eprintln!("the modules of this kernel are gone until the restart: {e}"); }
+    let status = status?; let said: String = said.into_iter().collect();
     let _ = put(format!("{HERE}/install.log"), &said, 0o644);
     if !status.success() { return Err(why(&said)); }
     if said.contains("command failed to execute correctly") || said.contains("==> ERROR") { return Err(Trouble::new("hook", tail(&said, 2000))); }

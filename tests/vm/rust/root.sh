@@ -53,6 +53,21 @@ update() {
 }
 [ $P != old ] || { K=old B=$OLD O=$NEW; update; }
 [ $P != new ] || { K=new B=$NEW O=$OLD; update; }
+if [ $P = auto ]; then # updates that install themselves
+    K=auto; older; install -m755 $NEW/argonix-update $OLD/argonix-update; u=$OLD/argonix-update A=/var/lib/argonix/update/auto H=/etc/pacman.d/hooks
+    hook() { printf '[Trigger]\nOperation = Upgrade\nType = Package\nTarget = nano\n[Action]\nWhen = PostTransaction\nExec = /usr/bin/bash /run/last-step\n' > $H/zz-last.hook; echo "$1" > /run/last-step; }
+    looked() { for i in $(seq 300); do sleep .2; systemctl is-active argonix-update.service | grep -q activ || break; done; }
+    mkdir -p /run/ps/BAT0; echo Battery > /run/ps/BAT0/type; echo Discharging > /run/ps/BAT0/status; mount --bind /run/ps /sys/class/power_supply
+    $u auto on; sleep 1; looked; ok "on battery it finds and waits" '[ -e $A ] && [ "$(J "s[\"held\"]")" = battery ] && pacman -Q nano | grep -q " 1.0-1" && ! systemctl -q is-active argonix-update-install'
+    umount /sys/class/power_supply; hook 'touch /run/mid; sleep 6; touch /run/whole'; systemctl start argonix-update.service
+    for i in $(seq 400); do [ -e /run/mid ] && break; sleep .2; done; systemctl show argonix-update-install -p Slice -p Nice -p KillMode | tr '\n' ' '; t0=$SECONDS; systemctl stop argonix-update-install
+    ok "plugged in it installs, and a shutdown in the middle waits for it" '[ -e /run/whole ] && [ $((SECONDS - t0)) -ge 4 ] && ! pacman -Q nano google-chrome | grep -q " 1.0-1" && [ "$(J "s[\"packages\"]")" = "[]" ] && [ "$(J "s[\"installed\"] > 0")" = True ]'
+    ok "no lock is left" '[ ! -e /var/lib/pacman/db.lck ]'
+    d=$(ls -d /var/lib/pacman/local/nano-[0-9]*); v=${d##*/nano-}; sed -i "s/^$v\$/1.0-1/" $d/desc; mv $d /var/lib/pacman/local/nano-1.0-1; hook 'exit 1'; systemctl start argonix-update.service
+    for i in $(seq 200); do sleep .2; [ "$(J 's.get("trouble")')" = hook ] && break; done; ok "a failed last step is said" '[ "$(J "s[\"trouble\"]")" = hook ]'
+    sleep 1; systemctl start argonix-update.service; ok "and stays said after the next look" '[ "$(J "s[\"trouble\"]")" = hook ]'
+    $u auto off; ok "off" '[ ! -e $A ]'; $u auto maybe 2>/dev/null; ok "nothing else" '[ $? = 2 ]'; echo done; exit
+fi
 [ $P = unit ] || { echo done; exit; }
 # the new one where the old one was: by its unit, which shuts it in, and in the background
 K=unit; older; install -m755 $NEW/argonix-update $OLD/argonix-update; ls /usr/lib/systemd/system/argonix-update.service && systemctl start argonix-update.service; ok "it looks, shut in by systemd" '[ "$(J "len(s[\"packages\"])")" = 2 ]'; systemctl status argonix-update.service --no-pager | tail -4

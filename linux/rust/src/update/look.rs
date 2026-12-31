@@ -83,7 +83,7 @@ pub fn afterwards(names: &[String]) -> Option<&'static str> {
     let (cpu, nvidia) = (read("/proc/cpuinfo").unwrap_or_default(), Path::new("/proc/driver/nvidia/version").exists());
     let maps = |p: &str| replaced(&read(format!("/proc/{p}/maps")).unwrap_or_default());
     let modules = Path::new("/usr/lib/modules").join(read("/proc/sys/kernel/osrelease").unwrap_or_default().trim());
-    if names.iter().any(|n| starts_with(n, &cpu, nvidia) || CORE.contains(&n.as_str())) || !modules.is_dir() || maps("1") { return Some("restart"); }
+    if names.iter().any(|n| starts_with(n, &cpu, nvidia) || CORE.contains(&n.as_str())) || !modules.join("pkgbase").exists() || maps("1") { return Some("restart"); }
     for e in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
         let p = e.file_name().to_string_lossy().into_owned();
         if !p.bytes().all(|c| c.is_ascii_digit()) { continue; }
@@ -93,6 +93,11 @@ pub fn afterwards(names: &[String]) -> Option<&'static str> {
         if m.uid() >= 1000 && (exe.starts_with(OURS) || ["pipewire", "wireplumber", "pipewire-pulse", "Xwayland"].contains(&n)) && maps(&p) { return Some("logout"); }
     }
     None
+}
+/// Whether the restart should not wait long: programs that draw with NVIDIA start no more when its driver is newer than what runs.
+pub fn soon() -> bool {
+    let runs = read("/sys/module/nvidia/version").unwrap_or_default(); let runs = runs.trim();
+    !runs.is_empty() && !Path::new(&format!("/usr/lib/libnvidia-glcore.so.{runs}")).exists()
 }
 pub fn sessions() -> Vec<String> {
     run("loginctl", &["list-sessions", "--no-legend"]).map(|s| s.text().lines().filter_map(|l| Some(l.split_whitespace().next()?.to_string())).collect()).unwrap_or_default()

@@ -1,0 +1,7 @@
+[Unit]
+Description=Updates that install themselves
+
+[Slice]
+# only what the desktop and everybody's programs leave
+CPUWeight=idle
+IOWeight=1
