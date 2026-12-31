@@ -457,7 +457,7 @@ struct wld_dmabuf_plane {
 };
 struct wld_buffer *wld_gl_import_dmabuf(struct wld_renderer *renderer, const struct wld_dmabuf_plane *planes, int count, uint32_t width,
                                         uint32_t height, uint32_t format, uint64_t modifier);
-// the layouts to name to programs when the driver cannot sample linear buffers as plain textures (NVIDIA's), else 0
-size_t wld_gl_own_layouts(struct wld_renderer *renderer, uint64_t *modifiers, size_t size);
+// the layouts of the driver's own that can be drawn from. plain is false where a linear one cannot be (NVIDIA's)
+size_t wld_gl_own_layouts(struct wld_renderer *renderer, uint64_t *modifiers, size_t size, bool *plain);
 
 #endif

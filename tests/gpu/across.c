@@ -62,7 +62,7 @@ int main(int c, char **v)
     PFN_vkGetMemoryFdKHR get = (PFN_vkGetMemoryFdKHR)vkGetDeviceProcAddr(d, "vkGetMemoryFdKHR");
     DO(get(d, &(VkMemoryGetFdInfoKHR){ .sType = VK_STRUCTURE_TYPE_MEMORY_GET_FD_INFO_KHR, .memory = mem, .handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT }, &fd));
 
-    struct wld_buffer *w = wld_gl_import_dmabuf(r, fd, W, H, WLD_FORMAT_ARGB8888, (uint32_t)lay.rowPitch, (uint32_t)lay.offset, 0);
+    struct wld_buffer *w = wld_gl_import_dmabuf(r, &(struct wld_dmabuf_plane){ fd, (uint32_t)lay.offset, (uint32_t)lay.rowPitch }, 1, W, H, WLD_FORMAT_ARGB8888, 0);
     printf("%s: the showing GPU takes the program's buffer, a line of %d bytes\n", w ? "PASS" : "FAIL", (int)lay.rowPitch);
     // the kinds of display buffer in the compositor's own order
     struct wld_buffer *frame = NULL;

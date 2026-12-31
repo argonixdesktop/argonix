@@ -3167,7 +3167,7 @@ static bool dmabuf_attach(struct gl_renderer *r, struct gl_dmabuf *d)
 	return true;
 }
 
-EXPORT size_t wld_gl_own_layouts(struct wld_renderer *base, uint64_t *modifiers, size_t size)
+EXPORT size_t wld_gl_own_layouts(struct wld_renderer *base, uint64_t *modifiers, size_t size, bool *plain)
 {
 	PFNEGLQUERYDMABUFMODIFIERSEXTPROC query=(PFNEGLQUERYDMABUFMODIFIERSEXTPROC)eglGetProcAddress("eglQueryDmaBufModifiersEXT");
 	struct gl_renderer *r=wld_is_gl(base) ? gl_renderer(base) : NULL;
@@ -3175,14 +3175,14 @@ EXPORT size_t wld_gl_own_layouts(struct wld_renderer *base, uint64_t *modifiers,
 	EGLBoolean external[128];
 	EGLint count=0;
 	size_t n=0;
-	bool linear=true;
 
+	*plain=true;
 	if(!r || !query || !query(r->display,WLD_FORMAT_ARGB8888,ARRAY_LENGTH(found),found,external,&count)) return 0;
 	for(EGLint i=0;i<count;i++) {
-		if(found[i]==0) linear=!external[i];
+		if(found[i]==0) *plain=!external[i];
 		else if(!external[i] && n<size) modifiers[n++]=found[i];
 	}
-	return linear ? 0 : n;
+	return n;
 }
 
 EXPORT struct wld_buffer *wld_gl_import_dmabuf(struct wld_renderer *base, const struct wld_dmabuf_plane *planes, int count, uint32_t width,

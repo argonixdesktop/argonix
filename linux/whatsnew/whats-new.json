@@ -1,4 +1,8 @@
 [
+  { "version": 144, "pages": [
+    { "picture": "programs", "open": "launchpad",
+      "title": "Laptops with two graphics cards", "text": "Programs that draw on the second graphics card, often an NVIDIA one, open their windows now. Before, some stopped with a message that no graphics adapter was found. You do not have to change anything.",
+      "title_de": "Laptops mit zwei Grafikkarten", "text_de": "Programme, die auf der zweiten Grafikkarte zeichnen, oft einer von NVIDIA, öffnen jetzt ihre Fenster. Vorher hörten manche mit der Meldung auf, dass keine Grafikkarte gefunden wurde. Du musst nichts ändern." } ] },
   { "version": 142, "pages": [
     { "picture": "feedback", "open": "feedback",
       "title": "Tell us what you think", "text": "Something is broken, or you have an idea? Click the Argonix symbol at the top left and choose Report a Problem or Idea. Write a sentence or two and click Send. Everybody can read it, so leave out names and passwords.",

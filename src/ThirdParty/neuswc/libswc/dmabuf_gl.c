@@ -206,8 +206,8 @@ create_params(struct wl_client *client, struct wl_resource *resource, uint32_t i
  * is how a client picks the GPU to draw on (Mesa's Wayland EGL and Vulkan WSI read it). A buffer from another GPU, imported
  * and drawn from here, made an RX 7800 XT reject the compositor's submissions (amdgpu EBUSY), so the device has to match */
 static const uint32_t formats[] = { FORMAT_XRGB8888, FORMAT_ARGB8888 };
-// the layout the client's driver picked, and linear which Mesa's drivers all sample. NVIDIA's samples neither: there it is
-// the layouts it names itself, and linear last, for programs on another GPU, whose buffers are read by the CPU
+// the layout the client's driver picked, and linear. Where the drawing GPU names layouts of its own it is those, and linear last:
+// a program on another GPU makes no other, and without it that GPU's driver shows no window at all
 static uint64_t modifiers[32] = { MOD_INVALID, MOD_LINEAR };
 static size_t modifier_count = 2;
 #define TABLE_ENTRIES (ARRAY_LENGTH(formats) * modifier_count)
@@ -215,8 +215,12 @@ static size_t modifier_count = 2;
 static void
 choose_modifiers(void)
 {
-	size_t n = wld_gl_own_layouts(renderer, modifiers, ARRAY_LENGTH(modifiers) - 1);
+	bool plain;
+	size_t n = wld_gl_own_layouts(renderer, modifiers, ARRAY_LENGTH(modifiers) - 1, &plain);
 
+	// Mesa's drivers name up to dozens. The first two are what programs have been offered here all along, and draw in
+	if (plain && n > 2)
+		n = 2;
 	if (n) {
 		modifiers[n] = MOD_LINEAR;
 		modifier_count = n + 1;
