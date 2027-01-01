@@ -11,7 +11,7 @@
 
 ![Built on CachyOS](https://img.shields.io/badge/built_on-CachyOS-2b6cb0) ![Desktop: Wayland](https://img.shields.io/badge/desktop-Wayland-2b6cb0) ![Computers: x86_64](https://img.shields.io/badge/computers-x86__64-2b6cb0)
 
-[Tour](docs/FEATURES.md) · [Intelligence](#argonix-intelligence) · [Get it](#get-it) · [Documentation](#documentation) · [Help and ideas](#help-and-ideas)
+[Tour](docs/FEATURES.md) · [Intelligence](#argonix-intelligence) · [Android](#android-apps-beside-all-the-others) · [Get it](#get-it) · [Documentation](#documentation) · [Help and ideas](#help-and-ideas)
 
 <img src="docs/pictures/calendar.jpg" width="900" alt="The Argonix desktop in dark mode with Calendar open">
 
@@ -31,6 +31,7 @@ An assistant that is part of the desktop. Say "Hey Argonix", or click its icon a
 
 - **It does things:** opens programs, finds files, writes mail, plans your calendar, sets timers, changes settings.
 - **You choose what it thinks with:** Claude, ChatGPT, Grok or Gemini, with the plan you already have or an API key. Or a server of your own.
+- **Connected with one click:** Argonix installs what is needed and opens the sign-in page.
 - **It asks first** before it sends, changes or deletes anything, and shows exactly what will happen.
 - **It is off** until you turn it on.
 
@@ -41,7 +42,7 @@ An assistant that is part of the desktop. Say "Hey Argonix", or click its icon a
 <table>
 <tr>
 <td width="50%" valign="top"><img src="docs/pictures/mail.jpg" alt="Mail"><p><b>Mail and Calendar</b><br>Gmail, iCloud and other providers, several accounts at once.</p></td>
-<td width="50%" valign="top"><img src="docs/pictures/launcher.jpg" alt="The app launcher"><p><b>Launcher</b><br>Every program on one screen. Type to find one.</p></td>
+<td width="50%" valign="top"><img src="docs/pictures/launcher.jpg" alt="Launchpad"><p><b>Launchpad</b><br>Every program on one screen, in folders if you like. Type to find one.</p></td>
 </tr>
 <tr>
 <td width="50%" valign="top"><img src="docs/pictures/settings.jpg" alt="Settings and Control Center"><p><b>Settings and Control Center</b><br>The whole computer in one place, light or dark.</p></td>
@@ -55,17 +56,49 @@ An assistant that is part of the desktop. Say "Hey Argonix", or click its icon a
 
 [Take the whole tour](docs/FEATURES.md)
 
+## Android apps, beside all the others
+
+One switch in Settings loads Android with the Play Store ([Waydroid](https://waydro.id)) and leads you through the sign-in with Google.
+This part is new, so expect a rough edge here and there.
+
+- **Windows like any other:** a title bar, a Dock icon, a place in Launchpad, and <kbd>F11</kbd> for the whole screen.
+- **Notifications** arrive with those of your other programs.
+- **Apps from a file:** double-click an .apk, .apks, .apkm or .xapk. Apps made only for phone processors do not run, and Argonix says so.
+- **If Android hangs,** Argonix notices and starts it again.
+
 ## What else it brings
+
+**Every day**
 
 | | |
 |---|---|
-| **Your Linux programs** | Wayland and X11 programs show up in the Dock, search and the launcher |
+| **Your Linux programs** | Wayland and X11 programs show up in the Dock, search and Launchpad |
 | **Your browser** | Chrome or Firefox, chosen while installing, straight from Google or Mozilla |
+| **Launchpad and Dock, your way** | drag programs into place, make folders, and put the Dock at the bottom, left or right |
+| **Pictures and films of the screen** | press <kbd>Print</kbd> for a display or an area, or record a film with sound |
+| **Printing and scanning** | finds the printers around you, shows what is printing, scans pages into one PDF with text you can search |
+| **Folder sharing** | right-click a folder to share it on your network, and choose who may open or change it |
+
+**Your computer**
+
+| | |
+|---|---|
+| **Several displays** | line them up with one click, and choose the display a program always opens on |
+| **Fans** | automatic, quiet, full speed, or a curve you draw, for the fans of the computer and its graphics cards |
+| **Disks** | check, repair, erase and partition, make an image of a drive and put it back |
 | **Games** | Steam, a choice of graphics card per program, tearing control for full-screen games |
+| **Touch and tablets** | with the keyboard off, one on the screen, a picture that turns with the tablet, and a held finger for the right click |
+| **Old and new computers** | the installer picks the packages that suit the processor |
+
+**Peace of mind**
+
+| | |
+|---|---|
+| **Earlier versions of your files** | right-click a file to get back how it was |
+| **Updates by themselves** | if you like: in the background, and nothing restarts without you |
 | **A way back** | the system is saved before every update |
 | **Safety** | a firewall that is on, signed packages, disk encryption if you want it |
-| **Tablets** | with the keyboard off, one on the screen, and a picture that turns with the tablet |
-| **Old and new computers** | the installer picks the packages that suit the processor |
+| **Your say** | report a problem or an idea from the menu at the top left |
 
 ## Get it
 
@@ -104,6 +137,8 @@ The image is in `build/iso` at the end. Write it to a USB stick, or copy it onto
 - **Some X11 programs come up far too large on laptops.** Argonix does not tell X11 programs a scale yet, so some work one out from
   the size of the display. Wayland programs are not affected. If the program has a setting for the size of its interface, turn that
   down. For programs built with winit, starting them with `WINIT_X11_SCALE_FACTOR=1` in the environment helps too.
+- **Programs built on Chromium can flicker on old Radeon graphics cards,** such as those in iMacs from 2011. Google Chrome is started in
+  a way that avoids it. For others that take Chromium's options, `--ozone-platform=x11` may help.
 
 ## Help and ideas
 
