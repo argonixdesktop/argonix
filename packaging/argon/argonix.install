@@ -10,6 +10,11 @@ chrome() {
     [ -f $f ] && [ ! -L $f ] && grep -q 'chrome-flags.conf says' $f && ! grep -q ARGONIX_NO_FENCES $f || return 0
     sed -i '/^exec \/opt\/google\/chrome\/google-chrome /i [ -z "$ARGONIX_NO_FENCES" ] || [[ " ${more[*]} $*" = *" --ozone-platform"* ]] || set -- --ozone-platform=x11 "$@"' $f
 }
+# compressed memory from now on, not only from the next start. It waits for that where the kernel was just replaced
+memory() {
+    [ -d run/systemd/system ] && ! grep -q '^/dev/zram' proc/swaps || return 0
+    { echo N > sys/module/zswap/parameters/enabled; usr/bin/systemctl --quiet daemon-reload && usr/bin/systemctl --quiet start dev-zram0.swap; } 2> /dev/null || :
+}
 post_install() { names; chrome; }
 # the fans go on with the new one, there is only something running where somebody set them
-post_upgrade() { names; chrome; [ ! -d run/systemd/system ] || usr/bin/systemctl --quiet try-restart argonix-fans.service 2> /dev/null || :; }
+post_upgrade() { names; chrome; memory; [ ! -d run/systemd/system ] || usr/bin/systemctl --quiet try-restart argonix-fans.service 2> /dev/null || :; }

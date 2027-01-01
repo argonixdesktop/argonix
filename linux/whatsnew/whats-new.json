@@ -1,4 +1,12 @@
 [
+  { "version": 167, "pages": [
+    { "picture": "programs",
+      "title": "More room in memory", "text": "Argonix now compresses what programs do not need at the moment. Computers with little memory no longer come to a halt as soon as it is full, above all with Android running.",
+      "title_de": "Mehr Platz im Speicher", "text_de": "Argonix komprimiert jetzt, was Programme gerade nicht brauchen. Computer mit wenig Speicher bleiben nicht mehr stehen, sobald er voll ist, vor allem wenn Android läuft." },
+    { "picture": "programs",
+      "title": "Sound stays when memory runs out", "text": "When there is no room left at all, the program that takes the most is ended. Until now it was often the sound or a part of the desktop.",
+      "title_de": "Der Ton bleibt, wenn der Speicher ausgeht", "text_de": "Wenn gar kein Platz mehr ist, wird das Programm beendet, das am meisten braucht. Bisher traf es oft den Ton oder einen Teil des Schreibtischs." }
+  ] },
   { "version": 166, "pages": [
     { "picture": "programs",
       "title": "Notification Center keeps running", "text": "Changing Glass in Settings could end Notification Center when it had not been opened since you logged in. It came back by itself, and now it no longer goes.",
