@@ -1,4 +1,9 @@
 [
+  { "version": 166, "pages": [
+    { "picture": "programs",
+      "title": "Notification Center keeps running", "text": "Changing Glass in Settings could end Notification Center when it had not been opened since you logged in. It came back by itself, and now it no longer goes.",
+      "title_de": "Die Mitteilungszentrale läuft weiter", "text_de": "Wer in den Einstellungen das Glas änderte, konnte damit die Mitteilungszentrale beenden, solange sie seit der Anmeldung nicht geöffnet worden war. Sie kam von selbst zurück, und jetzt bleibt sie da." }
+  ] },
   { "version": 163, "pages": [
     { "picture": "programs", "open": "android",
       "title": "Android apps open again", "text": "With a PIN or pattern, which Google may ask for, Android locked itself at every start and its apps never appeared. The lock of Argonix is enough now. The first app you open after this update takes a little longer.",
