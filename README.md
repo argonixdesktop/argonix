@@ -137,8 +137,8 @@ The image is in `build/iso` at the end. Write it to a USB stick, or copy it onto
 - **Some X11 programs come up far too large on laptops.** Argonix does not tell X11 programs a scale yet, so some work one out from
   the size of the display. Wayland programs are not affected. If the program has a setting for the size of its interface, turn that
   down. For programs built with winit, starting them with `WINIT_X11_SCALE_FACTOR=1` in the environment helps too.
-- **Programs built on Chromium can flicker on old Radeon graphics cards,** such as those in iMacs from 2011. Google Chrome is started in
-  a way that avoids it. For others that take Chromium's options, `--ozone-platform=x11` may help.
+- **Programs built on Chromium, other than Google Chrome, can flicker on old Radeon graphics cards,** such as those in iMacs from 2011.
+  For those that take Chromium's options, `--ozone-platform=x11` may help. Google Chrome itself is fixed.
 
 ## Help and ideas
 
