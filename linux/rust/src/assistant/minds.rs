@@ -19,6 +19,26 @@ pub const SERVICES: &[Service] = &[
     service("gemini", "Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", true, false, ""),
     service("own", "My own server", "", false, false, ""),
 ];
+impl Service {
+    /// The page where an account gets a key.
+    pub fn keys(&self) -> &'static str {
+        match self.id { "claude" => "https://platform.claude.com/settings/keys", "gpt" => "https://platform.openai.com/api-keys", "grok" => "https://console.x.ai", "gemini" => "https://aistudio.google.com/apikey", _ => "" }
+    }
+}
+/// The model to begin with, out of all a service lists: the newest for conversations. With a server of one's own the only one there is.
+pub fn suggested(service: &str, all: &[String]) -> Option<String> {
+    let family = match service { "claude" => "claude-opus-", "gpt" => "gpt-", "grok" => "grok-", "gemini" => "gemini-", _ => return if all.len() == 1 { all.first().cloned() } else { None } };
+    // what follows the family: the version, such as 5.2 or 4-6, and then nothing, a date, or a word for a smaller or other kind
+    let rank = |m: &String| -> Option<((u32, u32), bool, std::cmp::Reverse<usize>)> {
+        let rest = m.strip_prefix(family)?; let mut parts = rest.split('-'); let mut v = parts.next()?.split('.').map(|n| n.parse::<u32>().ok().filter(|n| *n < 100));
+        let major = v.next()??; let minor = match v.next() { Some(n) => n?, None => 0 }; let words: Vec<&str> = parts.collect();
+        let (minor, words) = match words.first().and_then(|w| w.parse::<u32>().ok()) { Some(n) if n < 100 && service == "claude" => (n, &words[1..]), _ => (minor, &words[..]) };
+        let fine = |w: &&str| w.bytes().all(|c| c.is_ascii_digit()) || ["pro", "flash", "fast", "mini", "latest", "preview", "reasoning", "non"].contains(w); if !words.iter().all(fine) { return None; }
+        // Gemini has no model without such a word, and the quick one is the one everybody may use
+        let plain = if service == "gemini" { words == ["flash"] } else { words.iter().all(|w| w.bytes().all(|c| c.is_ascii_digit())) }; Some(((major, minor), plain, std::cmp::Reverse(m.len())))
+    };
+    all.iter().filter_map(|m| Some((rank(m)?, m))).max_by_key(|(r, _)| (r.1, r.0, r.2)).map(|(_, m)| m.clone())
+}
 pub fn known(id: &str) -> Option<&'static Service> { SERVICES.iter().find(|s| s.id == id) }
 
 /// A tool as an AI is told of it: name, what it does, and the schema of its arguments.
@@ -242,6 +262,15 @@ mod tests {
     fn answer(events: &[Value]) -> String { format!("HTTP/1.1 200 OK\r\n\r\n{}", events.iter().map(|e| format!("event: x\ndata: {e}\n\n")).collect::<String>()) }
     fn claude(at: &str) -> Net { let mut n = net("claude", "", "sk-test", "", true, "S".into(), vec![("t", "d", json!({"type": "object", "properties": {}}))]); n.address = format!("{at}/v1"); n }
     fn asked(q: &str) -> Value { serde_json::from_str(q.split_once("\n\n").unwrap().1).unwrap() }
+    #[test]
+    fn a_model_to_begin_with() {
+        let s = |service: &str, l: &[&str]| suggested(service, &l.iter().map(|m| m.to_string()).collect::<Vec<_>>());
+        assert_eq!(s("gpt", &["babbage-002", "chatgpt-image-1", "gpt-4", "gpt-4-0613", "gpt-4o", "gpt-5.2", "gpt-5.2-2026-01-01", "gpt-5.2-codex", "gpt-5.3-mini", "gpt-image-1", "gpt-realtime", "tts-1"]).as_deref(), Some("gpt-5.2"));
+        assert_eq!(s("grok", &["grok-2-image", "grok-3", "grok-4-0709", "grok-4-fast", "grok-code-fast-1", "grok-imagine"]).as_deref(), Some("grok-4-0709"));
+        assert_eq!(s("gemini", &["aqa", "gemini-2.5-flash", "gemini-2.5-pro", "gemini-3-flash", "gemini-3-flash-lite", "gemini-3.5-pro", "gemini-embedding-001"]).as_deref(), Some("gemini-3-flash"));
+        assert_eq!(s("claude", &["claude-haiku-5-5", "claude-opus-4-6", "claude-opus-5-6"]).as_deref(), Some("claude-opus-5-6"));
+        assert_eq!((s("gpt", &["whisper-1"]), s("own", &["a", "b"]), s("own", &["a"])), (None, None, Some("a".into())));
+    }
     #[test]
     fn addresses() {
         for (a, b) in [("localhost:8080", "http://localhost:8080/v1"), (" example.org/ ", "https://example.org/v1"), ("https://a.b/v1/chat/completions", "https://a.b/v1"), ("box:1/x", "http://box:1/x"), ("192.168.1.2", "http://192.168.1.2/v1"), ("", "")] { assert_eq!(tidy(a), b); }

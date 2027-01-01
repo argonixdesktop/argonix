@@ -9,6 +9,7 @@
 
 struct surface;
 struct window;
+struct wl_client;
 
 // whether a program that calls itself this is one of Android's
 bool
@@ -33,6 +34,17 @@ void
 android_left(struct window *window);
 void
 android_back(struct window *window);
+// Whether it is Waydroid, before its window has a name. NAMED when one of its windows has said so.
+// Waydroid waits for the answer to each new window with its windows locked. Told in that moment that the window has the keyboard, it asks
+// Android's window manager, which may just be waiting for the same lock: all of Android hangs. So the keyboard comes with the first picture
+bool
+android_client(struct wl_client *client, bool named);
+// and goes behind the window it was behind, and the one that had the keyboard keeps it: nobody asked for it to come to the front
+void
+android_behind(struct window *window);
+// Its window is on the screen for the first time. True when it was given a size, which is then not looked at again
+bool
+android_opened(struct window *window);
 // so an edge that is dragged shows where it would be, and the program hears of it once, at the end
 void
 android_drag(struct window *window, uint32_t width, uint32_t height);

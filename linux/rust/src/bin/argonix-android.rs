@@ -8,6 +8,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt, PermissionsExt, symlink};
+use std::os::unix::process::CommandExt;
 use std::os::unix::net::{UnixDatagram, UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -22,10 +23,13 @@ usage: argonix-android on              loads Waydroid and Android with Google Pl
        argonix-android open PACKAGE    opens a program, and starts Android before that if need be
        argonix-android install FILE    installs an .apk, .apks, .apkm or .xapk file. Says how it went as JSON
        argonix-android remove PACKAGE  removes a program
+       argonix-android restart         ends all of Android and starts it anew, when it hangs or crashed
        argonix-android quit PACKAGE    ends a program at once, whatever it is doing
-       argonix-android google          the number under which Google registers this Android
+       argonix-android begin           waits until Android is set up, starts it, gets the number under which Google registers it and says
+                                       when that is there. Goes on until somebody has signed in to the Play Store
+       argonix-android store           opens the Play Store. Before the first sign-in it looks anew whether Google knows this computer
        argonix-android stay on|off     whether Android runs from the login on, for its notifications, or sleeps when no program of it is open
-       argonix-android tidy            takes the programs of an Android that is gone out of the Launchpad
+       argonix-android tidy [--data]   takes the programs of an Android that is gone out of the Launchpad, with --data also its number
        argonix-android fetch | serve   what the two services run";
 const PLACE: &str = "/var/lib/argonix/android";
 const STATE: &str = "/run/argonix-android/setup";
@@ -277,7 +281,8 @@ impl Drop for Shell { fn drop(&mut self) { let _ = self.child.kill(); let _ = se
 /// The desktop draws title bars, shadows and movement itself, and takes the edges to resize a window. It has a keyboard, on the screen
 /// too for tablets, so Android's stays away. Its title bar of 0 would be one without an end and take every click, so it has 1 (0x100 is
 /// one pixel, 1 is none), which the compositor cuts off
-const STYLE: &str = "settings put secure show_ime_with_hard_keyboard 0; settings put global render_shadows_in_compositor 1; settings put global window_animation_scale 0; settings put global transition_animation_scale 0; \
+/// Programs made for one size only would leave their window and fill the display when it is resized, so all of them may be
+const STYLE: &str = "settings put global force_resizable_activities 1; settings put global enable_non_resizable_multi_window 1; settings put secure show_ime_with_hard_keyboard 0; settings put global render_shadows_in_compositor 1; settings put global window_animation_scale 0; settings put global transition_animation_scale 0; \
 for d in decor_shadow_focused_thickness decor_shadow_unfocused_thickness resize_corner resize_handle; do \
 cmd overlay fabricate --target com.android.systemui --name Argonix_$d com.android.systemui:dimen/freeform_$d 0x05 0x00000001; cmd overlay enable --user 0 com.android.shell:Argonix_$d; done; \
 cmd overlay fabricate --target com.android.systemui --name Argonix_caption com.android.systemui:dimen/freeform_decor_caption_height 0x05 0x00000100; cmd overlay enable --user 0 com.android.shell:Argonix_caption";
@@ -311,6 +316,9 @@ fn task_of(list: &str, package: &str) -> Option<u32> {
     list.lines().find_map(|l| { let (id, rest) = l.trim().strip_prefix("taskId=")?.split_once(": ")?; if rest.strip_prefix(package)?.starts_with('/') { id.parse().ok() } else { None } })
 }
 
+/// "volume is 5 in range [0..15]"
+fn loudest(said: &str) -> Option<u32> { said.rsplit_once("..")?.1.split(']').next()?.trim().parse().ok().filter(|n| (1..=100).contains(n)) }
+
 /// A datagram and who sent it
 fn received(s: &UnixDatagram, buffer: &mut [u8]) -> Option<(usize, u32)> {
     let mut control = [0u64; 8];
@@ -340,6 +348,19 @@ fn peer(s: &UnixStream) -> Option<u32> {
     }
 }
 
+/// Waydroid's display service and Android's window manager can wait for each other for ever, when a window opens as the focus changes.
+/// Android sees that after a minute and starts its system anew. This does the same at once. One that sleeps does not answer either, and one
+/// that is just starting is slow: SYSTEM is the process that ran for a while, no other is ended
+fn hung(system: &str) {
+    if system.is_empty() || !system.bytes().all(|c| c.is_ascii_digit()) || sleeps() || !Path::new("/sys/fs/cgroup/lxc.payload.waydroid").exists() { return; }
+    let Ok(mut shell) = Shell::new() else { return };
+    if shell.run("am stack list >/dev/null", 5).is_ok() || sleeps() { return; }
+    let Ok(mut shell) = Shell::new() else { return };
+    if shell.run("pidof system_server", 5).is_ok_and(|p| p == system) {
+        eprintln!("Android hangs, its system is started anew");
+        let _ = shell.run(&format!("kill -9 {system}"), 5);
+    }
+}
 /// Waits for Android, makes it look as it belongs here, and hands its windows their places
 fn windows(s: &UnixDatagram, running: &Mutex<Option<Android>>) {
     let mut b = [0u8; 400];
@@ -348,24 +369,34 @@ fn windows(s: &UnixDatagram, running: &Mutex<Option<Android>>) {
         *running.lock().unwrap() = None;
         // nothing is asked of a container that is not there
         if !Path::new("/sys/fs/cgroup/lxc.payload.waydroid").exists() { while received(s, &mut b).is_some() {} continue; }
+        if sleeps() { std::thread::sleep(Duration::from_millis(500)); continue; }
         let Ok(mut shell) = Shell::new() else { std::thread::sleep(Duration::from_secs(1)); continue };
         let mut up = false;
         while !up { match shell.run("getprop sys.boot_completed", 10) { Ok(v) if v == "1" => up = true, Ok(_) => std::thread::sleep(Duration::from_millis(200)), Err(_) => break } }
         if !up { std::thread::sleep(Duration::from_millis(500)); continue; }
         if let Err(e) = shell.run(STYLE, 60) { eprintln!("{e}"); continue; }
         if let Some(z) = zone() { let _ = shell.run(&format!("cmd alarm set-timezone {z}"), 20); }
+        // Android begins at a third. How loud it is the desktop says, for it as for every program, so here it is all there is
+        if let Some(n) = shell.run("cmd media_session volume --stream 3 --get", 10).ok().as_deref().and_then(loudest) { let _ = shell.run(&format!("cmd media_session volume --stream 3 --set {n}"), 10); }
         // from the next start on
         if let Some(l) = language() { let _ = shell.run(&format!("setprop persist.sys.locale {l}"), 20); }
         let mut property = |n: &str| shell.run(&format!("getprop {n}"), 10).unwrap_or_default();
         let (Ok(uid), scale) = (property("waydroid.host.uid").parse(), property("waydroid.display_scale").parse().ok().filter(|s| (0.5..=4.).contains(s)).unwrap_or(1.)) else { continue };
         *running.lock().unwrap() = Some(Android { uid, scale });
         eprintln!("Android runs, scale {scale}");
+        let (system, since) = (shell.run("pidof system_server", 10).unwrap_or_default(), Instant::now());
+        let mut looked = Instant::now();
         let mut tasks: HashMap<String, u32> = HashMap::new();
         'run: loop {
             // of several places for one window only the last counts
             let mut latest: BTreeMap<String, [i64; 4]> = BTreeMap::new();
             let mut one = received(s, &mut b);
             if one.is_none() && !matches!(shell.child.try_wait(), Ok(None)) { break; }
+            // also when nothing is asked of it: a program that opens is what makes it hang, and nobody else would notice
+            if one.is_none() && looked.elapsed() > Duration::from_secs(10) {
+                if !sleeps() && shell.run("am stack list >/dev/null", 10).is_err() { break; }
+                looked = Instant::now();
+            }
             let _ = s.set_nonblocking(true);
             while let Some((n, from)) = one {
                 if from == uid && let Some((p, at)) = std::str::from_utf8(&b[..n]).ok().and_then(placed) { latest.insert(p.into(), at); }
@@ -385,6 +416,7 @@ fn windows(s: &UnixDatagram, running: &Mutex<Option<Android>>) {
             }
         }
         eprintln!("Android ended");
+        if since.elapsed() > Duration::from_secs(60) { hung(&system); }
     }
 }
 
@@ -422,6 +454,13 @@ fn google(uid: u32) -> Answer<String> {
     let id: String = db.query_row("select value from main where name = 'android_id'", [], |r| r.get(0)).map_err(|_| "wait")?;
     if !id.is_empty() && id.bytes().all(|c| c.is_ascii_digit()) { Ok(id) } else { Err("wait".into()) }
 }
+/// Its processes first: that needs nobody's answer, neither its own nor that of an Android that is busy. Then Android is to leave it ended,
+/// and its tasks go, which would keep their windows or open it again. What tells is whether one is left
+fn quit(package: &str) -> Answer<String> {
+    let tasks = format!("am stack list | grep -F ': {package}/' | sed 's/.*taskId=\\([0-9]*\\):.*/\\1/'");
+    let said = inner(&format!("p=$(pidof {package}); [ -z \"$p\" ] || kill -9 $p; am force-stop {package}; for t in $({tasks}); do am stack remove $t; done >/dev/null 2>&1; echo left $({tasks})"), 30)?;
+    if said.lines().last().is_some_and(|l| l.trim() == "left") { Ok(String::new()) } else { eprintln!("{package} does not end: {}", tail(&said, 300)); Err("failed".into()) }
+}
 fn request(s: UnixStream, running: &Mutex<Option<Android>>) {
     let _ = s.set_read_timeout(Some(Duration::from_secs(60)));
     let Some(from) = peer(&s) else { return };
@@ -435,8 +474,10 @@ fn request(s: UnixStream, running: &Mutex<Option<Android>>) {
         (Some((uid, _)), _) if uid != from => Err("other".to_string()),
         (None, _) => Err("off".into()),
         (_, ["ready"]) => Ok(String::new()),
-        (_, ["quit", p]) if good_package(p) => inner(&format!("am force-stop {p}"), 20).and_then(|s| if s.is_empty() { Ok(s) } else { Err("failed".into()) }),
+        (_, ["quit", p]) if good_package(p) => quit(p),
         (_, ["google"]) => google(from),
+        // only whether there is one. Whose it is stays in Android
+        (_, ["signed"]) => inner("dumpsys account | grep -c 'Account {name=.*type=com.google}'", 20).map(|n| if n.parse().unwrap_or(0) > 0 { "yes" } else { "no" }.into()),
         (_, [w @ ("dark" | "light")]) => inner(&format!("cmd uimode night {}", if *w == "dark" { "yes" } else { "no" }), 20).map(|_| String::new()),
         (_, [w @ ("stay" | "sleep")]) => inner(&format!("setprop persist.waydroid.suspend {}", *w == "sleep"), 20).map(|_| String::new()),
         (_, ["remove", p]) if good_package(p) => inner(&format!("pm uninstall {p} || pm uninstall --user 0 {p}"), 60).and_then(|s| if s.contains("Success") { Ok(String::new()) } else { Err("failed".into()) }),
@@ -483,14 +524,132 @@ fn awake() -> Answer<()> {
     if !Path::new(PLACE).join("ready").exists() { return Err("none".into()); }
     // the display of now, and Android needs it
     let _ = Run::session("systemctl").args(["--user", "import-environment", "WAYLAND_DISPLAY"]).seconds(10).done();
+    // One that is said to run and does not answer has crashed or hangs, and would never answer. One that only sleeps is woken first
+    // and one that has just been started, by another program maybe, gets its time
+    let since = Run::session("systemctl").args(["--user", "show", "-P", "ActiveEnterTimestampMonotonic", SESSION]).seconds(10).done().ok().and_then(|s| s.text().trim().parse::<u64>().ok()).filter(|n| *n > 0);
+    let up = fs::read_to_string("/proc/uptime").ok().and_then(|t| t.split('.').next()?.parse::<u64>().ok()).unwrap_or(0);
+    let active = Run::session("systemctl").args(["--user", "is-active", "--quiet", SESSION]).seconds(10).done().is_ok_and(|s| s.ok());
+    let mut stuck = since.filter(|_| active).map(|n| Instant::now() + Duration::from_secs(150u64.saturating_sub(up.saturating_sub(n / 1_000_000)).max(30)));
+    if stuck.is_some() { unfreeze(); }
     let _ = Run::session("systemctl").args(["--user", "start", SESSION]).seconds(30).done();
-    let until = Instant::now() + Duration::from_secs(120);
+    let mut until = Instant::now() + Duration::from_secs(120);
     loop {
+        if stuck.is_some_and(|s| Instant::now() > s) { stuck = None; anew(); until = Instant::now() + Duration::from_secs(120); }
         match ask("ready", &[]) { Err(e) if e == "off" && Instant::now() < until => std::thread::sleep(Duration::from_millis(150)), Err(e) => return Err(e), Ok(_) => break }
     }
     // it sleeps when nothing of it was seen for a while. A program that opens wakes it, the rest here has to
-    let _ = Run::session("busctl").args(["--system", "call", "id.waydro.Container", "/ContainerManager", "id.waydro.ContainerManager", "Unfreeze"]).seconds(10).done();
+    unfreeze();
     Ok(())
+}
+/// Its end stops the container too, and the next start makes it again. What the programs stored stays
+fn anew() {
+    eprintln!("Android does not answer and is started anew");
+    for a in ["stop", "reset-failed", "start"] { let _ = Run::session("systemctl").args(["--user", a, SESSION]).seconds(60).done(); }
+}
+/// Waydroid looks up once who shows notifications and talks to that one for good. When Notification Center starts anew, no program of
+/// Android would notify any more, until Android starts anew too. dbus-python follows when it is asked to
+fn following(text: &str) -> Option<String> {
+    let (old, new) = (r#"get_object("org.freedesktop.Notifications", "/org/freedesktop/Notifications")"#, r#"get_object("org.freedesktop.Notifications", "/org/freedesktop/Notifications", follow_name_owner_changes=True)"#);
+    (text.matches(old).count() == 1).then(|| text.replace(old, new))
+}
+/// Waydroid as it is installed, with that, from a copy made at each start: updates of it arrive as ever. One that is different goes as it is
+fn copied(from: &Path, to: &Path) -> Answer<PathBuf> {
+    let part = "tools/services/notification_manager.py";
+    let text = following(&io(fs::read_to_string(from.join(part)))?).ok_or("another Waydroid")?;
+    if to.exists() { io(fs::remove_dir_all(to))?; }
+    io(fs::create_dir_all(to))?;
+    if !io(Run::new("cp").args(["-r", "--preserve=mode", "--", &from.join("tools").to_string_lossy(), &from.join("data").to_string_lossy(), &from.join("waydroid.py").to_string_lossy(), &to.to_string_lossy()]).seconds(20).done())?.ok() { return Err("copy".into()); }
+    io(fs::write(to.join(part), text))?;
+    Ok(to.join("waydroid.py"))
+}
+fn session() -> Answer<()> {
+    let installed = fs::canonicalize("/usr/bin/waydroid").unwrap_or_else(|_| "/usr/bin/waydroid".into());
+    let copy = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|p| p.is_absolute()).ok_or_else(|| "no runtime folder".to_string()).and_then(|r| copied(installed.parent().ok_or("no folder")?, &r.join("argonix-waydroid")));
+    let mut c = match &copy { Ok(p) => { let mut c = Command::new("/usr/bin/python3"); c.arg(p); c } Err(e) => { eprintln!("Waydroid as it is: {e}"); Command::new("/usr/bin/waydroid") } };
+    Err(c.args(["session", "start"]).exec().to_string())
+}
+fn unfreeze() { let _ = Run::session("busctl").args(["--system", "call", "id.waydro.Container", "/ContainerManager", "id.waydro.ContainerManager", "Unfreeze"]).seconds(10).done(); }
+/// One that sleeps does not answer, and is not woken only to be asked
+fn sleeps() -> bool { fs::read_to_string("/sys/fs/cgroup/lxc.payload.waydroid/cgroup.events").map_or(true, |t| t.lines().any(|l| l == "frozen 1")) }
+
+// ---- Google lets an Android that it did not certify into the Play Store once its owner told it the number. Only the person can do
+// that, on Google's page. All around it happens by itself
+
+/// What Settings shows: the number, and then "signed"
+fn google_file() -> Answer<PathBuf> { Ok(config()?.join("argonix/android-google")) }
+fn good_number(t: &str) -> bool { (8..=20).contains(&t.len()) && t.bytes().all(|c| c.is_ascii_digit()) }
+
+fn begin() -> Answer<()> {
+    let folder = config()?.join("argonix"); io(fs::create_dir_all(&folder))?; let file = google_file()?;
+    // one is enough
+    let run = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|p| p.is_absolute()).ok_or("no session")?;
+    let lock = io(OpenOptions::new().create(true).truncate(false).write(true).mode(0o600).open(run.join("argonix-android-begin")))?;
+    // Settings takes it for a moment to see whether this runs
+    if !(0..10).any(|n| { if n > 0 { std::thread::sleep(Duration::from_millis(50)); } lock.try_lock().is_ok() }) { return Ok(()); }
+    // the download may take long, and may be given up
+    let until = Instant::now() + Duration::from_secs(6 * 3600); let began = Instant::now();
+    while !Path::new(PLACE).join("ready").exists() {
+        let step = fs::read(STATE).ok().and_then(|t| serde_json::from_slice::<Value>(&t).ok()).map(|v| v["step"].as_str().unwrap_or("").to_string());
+        if Instant::now() > until || began.elapsed() > Duration::from_secs(20) && step.as_deref().is_none_or(|s| s == "trouble") { return Ok(()); }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    let kept = || fs::read_to_string(&file).unwrap_or_default().trim().to_string();
+    if kept() == "signed" { return Ok(()); }
+    if !good_number(&kept()) {
+        awake()?;
+        // somebody who did all this before
+        if ask("signed", &[]).is_ok_and(|a| a == "yes") { return store(&file, b"signed", 0o600); }
+        // Google gives the number soon after the first start, when there is a connection
+        let until = Instant::now() + Duration::from_secs(900);
+        let number = loop {
+            unfreeze();
+            match ask("google", &[]) { Ok(n) if good_number(&n) => break n, Err(e) if e == "other" => return Err(e), _ if Instant::now() > until => return Err("wait".into()), _ => std::thread::sleep(Duration::from_secs(3)) }
+        };
+        store(&file, number.as_bytes(), 0o600)?;
+        let german = std::env::var("LANG").is_ok_and(|l| l.starts_with("de"));
+        let (title, body) = if german { ("Android ist bereit", "Für den Play Store fehlt noch die Anmeldung bei Google. Klicke hier, Argonix führt dich hindurch.") }
+            else { ("Android is ready", "The Play Store still needs you to sign in to Google. Click here and Argonix walks you through it.") };
+        let _ = Run::session("busctl").args(["--user", "call", "org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "Notify", "susssasa{sv}i",
+            if german { "Android-Apps" } else { "Android Apps" }, "0", "", title, body, "0", "1", "desktop-entry", "s", "argonix-android", "-1"]).seconds(10).done();
+    }
+    // whoever signs in does so in an Android that is awake. For some hours, and Settings starts this again
+    let until = Instant::now() + Duration::from_secs(3 * 3600);
+    while Instant::now() < until && Path::new(PLACE).join("ready").exists() && good_number(&kept()) {
+        if !sleeps() && ask("signed", &[]).is_ok_and(|a| a == "yes") { return store(&file, b"signed", 0o600); }
+        std::thread::sleep(Duration::from_secs(5));
+    }
+    Ok(())
+}
+/// The Play Store from the Dock or the Launchpad. Before Google knows this computer it would only say that it is not certified, so
+/// Settings opens, with what is left to do
+fn store_or_steps() -> Answer<()> {
+    let file = google_file()?;
+    if fs::read_to_string(&file).unwrap_or_default().trim() != "signed" {
+        awake()?;
+        match ask("signed", &[]).as_deref() {
+            Ok("yes") => { io(fs::create_dir_all(config()?.join("argonix")))?; store(&file, b"signed", 0o600)?; }
+            Ok("no") => {
+                let here = io(std::env::current_exe())?; let settings = here.parent().ok_or("failed")?.join("../Applications/Settings.app/Contents/MacOS/Settings");
+                return io(Command::new(settings).arg("android").stdin(Stdio::null()).spawn()).map(|_| ());
+            }
+            _ => {}
+        }
+    }
+    open("com.android.vending")
+}
+/// Google's services keep for long what they last heard about this computer, unless they are started anew
+fn play_store() -> Answer<()> {
+    if fs::read_to_string(google_file()?).unwrap_or_default().trim() != "signed" {
+        awake()?;
+        if ask("signed", &[]).is_ok_and(|a| a == "no") { for p in ["com.android.vending", "com.google.android.gms"] { let _ = ask(&format!("quit {p}"), &[]); } }
+    }
+    open("com.android.vending")
+}
+
+/// Also when Android just sleeps, or is being looked at anew after it did
+fn end(package: &str) -> Answer<()> {
+    unfreeze(); let until = Instant::now() + Duration::from_secs(20);
+    loop { match ask(&format!("quit {package}"), &[]) { Err(e) if e == "off" && !sleeps() && Instant::now() < until => std::thread::sleep(Duration::from_millis(200)), a => return a.map(|_| ()) } }
 }
 
 /// Opens it, in the look the desktop has now
@@ -593,16 +752,21 @@ fn put(file: &str) -> Answer<Value> {
 }
 /// The file says it for the next login and to the service, which reads it itself
 fn stay(on: bool) -> Answer<()> {
-    let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config"))).ok_or("no home folder")?;
+    let config = config()?;
     let file = config.join("argonix/android-stays");
     if on { io(fs::create_dir_all(config.join("argonix")))?; io(fs::write(&file, ""))?; awake()?; } else if file.exists() { io(fs::remove_file(&file))?; }
     match ask(if on { "stay" } else { "sleep" }, &[]) { Err(e) if on || e != "off" => Err(e), _ => Ok(()) }
+}
+fn config() -> Answer<PathBuf> {
+    std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config"))).ok_or_else(|| "no home folder".into())
 }
 fn applications() -> Answer<PathBuf> {
     let data = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).filter(|p| p.is_absolute());
     Ok(data.or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share"))).ok_or("no home folder")?.join("applications"))
 }
-fn tidy() -> Answer<()> {
+fn tidy(data: bool) -> Answer<()> {
+    // an Android that keeps what it stored keeps its number and its account
+    if data { let _ = fs::remove_file(google_file()?); }
     for e in io(fs::read_dir(applications()?))?.flatten() {
         let n = e.file_name().to_string_lossy().into_owned();
         if n.starts_with("waydroid.") && n.ends_with(".desktop") { let _ = fs::remove_file(e.path()); }
@@ -619,13 +783,18 @@ fn main() {
         ["off"] => { root(); off(false) }
         ["off", "--data"] => { root(); off(true) }
         ["serve"] => { root(); serve() }
+        ["open", "com.android.vending"] => store_or_steps(),
         ["open", p] if good_package(p) => open(p),
         ["install", f] => match put(f) { Ok(v) => { say(&v.to_string()); Ok(()) } Err(e) => { say(&json!({"step": "trouble", "trouble": e}).to_string()); std::process::exit(1) } },
         ["remove", p] if good_package(p) => awake().and_then(|()| ask(&format!("remove {p}"), &[])).map(|_| ()),
-        ["quit", p] if good_package(p) => ask(&format!("quit {p}"), &[]).map(|_| ()),
-        ["google"] => awake().and_then(|()| ask("google", &[])).map(|id| say(&id)),
+        ["quit", p] if good_package(p) => end(p),
+        ["begin"] => begin(),
+        ["store"] => play_store(),
+        ["restart"] => { anew(); awake() }
+        ["session"] => session(),
         ["stay", w @ ("on" | "off")] => stay(*w == "on"),
-        ["tidy"] => tidy(),
+        ["tidy"] => tidy(false),
+        ["tidy", "--data"] => tidy(true),
         _ => fail(USAGE, 2),
     };
     if let Err(e) = done { fail(&e, 1) }
@@ -665,6 +834,19 @@ mod tests {
         assert_eq!(wanted(v(&["base.apk", "split_config.arm64_v8a.apk", "split_config.x86_64.apk", "split_config.en.apk"])), Ok(v(&["base.apk", "split_config.x86_64.apk", "split_config.en.apk"])));
         assert_eq!(wanted(v(&["base.apk", "split_config.arm64_v8a.apk"])), Err("arm".into()));
         assert_eq!(wanted(v(&["base.apk", "config.en.apk"])), Ok(v(&["base.apk", "config.en.apk"])));
+    }
+    #[test]
+    fn follows() {
+        let t = "x = dbus.SessionBus().get_object(\"org.freedesktop.Notifications\", \"/org/freedesktop/Notifications\"),"; let n = following(t).unwrap();
+        assert!(n.ends_with("\"/org/freedesktop/Notifications\", follow_name_owner_changes=True),")); assert_eq!((following(&n), following("")), (None, None));
+    }
+    #[test]
+    fn loud() {
+        assert_eq!(loudest("[V] will get volume\n[V] Connecting to AudioService\n[V] volume is 5 in range [0..15]"), Some(15)); assert_eq!((loudest("Error: no service"), loudest("[0..x]"), loudest("")), (None, None, None));
+    }
+    #[test]
+    fn numbers() {
+        assert!(good_number("3847561029384756102")); for bad in ["", "signed", "12", "3847561029384756102;x", "384756102938475610211"] { assert!(!good_number(bad), "{bad}"); }
     }
     #[test]
     fn manifest() {

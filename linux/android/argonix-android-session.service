@@ -6,6 +6,6 @@ Wants=pipewire-pulse.socket
 After=pipewire-pulse.socket
 
 [Service]
-ExecStart=/usr/bin/waydroid session start
+ExecStart=/usr/lib/argonix/bin/argonix-android session
 ExecStop=/usr/bin/waydroid session stop
 TimeoutStopSec=15

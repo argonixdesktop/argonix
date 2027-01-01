@@ -461,6 +461,15 @@ static void hurry(BOOL on)
     hurry(NO);
 }
 
+- (void)couldNotEnd:(FQApp *)app why:(NSString *)why
+{
+    NSAlert *alert = [[[NSAlert alloc] init] autorelease];
+
+    [alert setMessageText:[NSString stringWithFormat:NSLocalizedString(@"“%@” could not be ended.", @""), app->name]];
+    [alert setInformativeText:why];
+    [alert runModal];
+}
+
 - (void)forceQuit:(id)sender
 {
     // the list goes on while the question is open, the answer is about this one
@@ -480,8 +489,19 @@ static void hurry(BOOL on)
         if (app->package != nil) {
             NSString *root = [[NSProcessInfo processInfo] environment][@"ARGON_ROOT"] ?: @"/usr/lib/argonix";
             @try {
-                [NSTask launchedTaskWithLaunchPath:[root stringByAppendingPathComponent:@"bin/argonix-android"]
-                                         arguments:@[ @"quit", app->package ]];
+                NSTask *task = [NSTask launchedTaskWithLaunchPath:[root stringByAppendingPathComponent:@"bin/argonix-android"]
+                                                        arguments:@[ @"quit", app->package ]];
+
+                // it looks whether the app is gone, which takes a moment
+                dispatch_async(dispatch_get_global_queue(0, 0), ^{
+                    [task waitUntilExit];
+                    int status = [task terminationStatus];
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        if (status != 0)
+                            [self couldNotEnd:app why:NSLocalizedString(@"Android does not answer. Turn Android Apps off and on again in Settings, or restart the computer.", @"")];
+                        [self refresh:nil];
+                    });
+                });
             } @catch (NSException *e) {
                 failed = ENOENT;
             }
@@ -489,12 +509,8 @@ static void hurry(BOOL on)
         for (NSNumber *pid in app->processes)
             if (started([pid intValue]) == [app->processes[pid] unsignedLongLongValue] && kill([pid intValue], SIGKILL) != 0 && errno != ESRCH)
                 failed = errno;
-        if (failed != 0) {
-            alert = [[[NSAlert alloc] init] autorelease];
-            [alert setMessageText:[NSString stringWithFormat:NSLocalizedString(@"“%@” could not be ended.", @""), app->name]];
-            [alert setInformativeText:[NSString stringWithUTF8String:strerror(failed)]];
-            [alert runModal];
-        }
+        if (failed != 0)
+            [self couldNotEnd:app why:[NSString stringWithUTF8String:strerror(failed)]];
         [self performSelector:@selector(refresh:) withObject:nil afterDelay:.15];
     }
     [_window makeKeyAndOrderFront:nil];

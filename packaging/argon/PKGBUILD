@@ -102,6 +102,7 @@ package_argonix() {
     install -Dm644 "$config/argonix-intelligence.desktop" "$pkgdir/usr/share/applications/argonix-intelligence.desktop"
     install -Dm644 "$config/argonix-get-browser.desktop" "$pkgdir/usr/share/applications/argonix-get-browser.desktop"
     install -Dm644 "$config/argonix-android-installer.desktop" "$pkgdir/usr/share/applications/argonix-android-installer.desktop"
+    install -Dm644 "$config/argonix-android.desktop" "$pkgdir/usr/share/applications/argonix-android.desktop"
     install -Dm644 "$config/argonix-printers.desktop" "$pkgdir/usr/share/applications/argonix-printers.desktop"
     install -d "$pkgdir/usr/share/icons/hicolor/256x256/apps"; rsvg-convert -w 256 -o "$pkgdir/usr/share/icons/hicolor/256x256/apps/argonix-get-browser.png" "$config/argonix-get-browser.svg"
     rsvg-convert -w 256 -o "$pkgdir/usr/share/icons/hicolor/256x256/apps/argonix-printers.png" "$config/argonix-printers.svg"

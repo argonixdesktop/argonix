@@ -84,7 +84,11 @@ type Mark = (String, bool, String, String, String, bool);
 /// A program of a service that is being installed: its process, or that it is to be stopped before there is one.
 #[derive(Clone, Copy, PartialEq)]
 enum Coming { Loading, Process(u32), Stop }
+/// A service that is being connected from its installation to its first answer. `n` tells one attempt from the next
+#[derive(Clone)]
+struct Joining { n: u64, service: String, step: &'static str }
 pub struct Inner {
+    joining: Option<Joining>, joined: u64,
     pub config: Config, pub locked: bool, pub turn: Option<Arc<Turn>>, pub me: Option<Me>, pub learnt: Option<Vec<Vec<f64>>>,
     state: &'static str, asking: Option<Arc<Turn>>, mind: Option<Arc<dyn Mind>>, mark: Option<Mark>, hands: Arc<Hands>, card: Option<Arc<Card>>,
     /// When there was an answer last, and when a server was woken last
@@ -132,7 +136,7 @@ const HELP: &[(&str, &str)] = &[
 impl Service {
     pub fn begin() -> S {
         let locked = ask_locked(); let me = read_json(&KEPT.join("me.json")).and_then(|m| Some(Me { print: m["print"].as_array()?.iter().map(Value::as_f64).collect::<Option<_>>()?, alike: m["alike"].as_f64()? }));
-        let inner = Inner { config: Config::load(), locked, turn: None, me, learnt: None, state: "idle", asking: None, mind: None, mark: None, hands: Arc::default(), card: None, last: 0., warmed: 0., follow: false, free: false, by: 2., words_at: 0., seen: HashMap::new(), signed: HashMap::new(), coming: BTreeMap::new(), signing: HashMap::new(), getting: None, window: false, app: None };
+        let inner = Inner { joining: None, joined: 0, config: Config::load(), locked, turn: None, me, learnt: None, state: "idle", asking: None, mind: None, mark: None, hands: Arc::default(), card: None, last: 0., warmed: 0., follow: false, free: false, by: 2., words_at: 0., seen: HashMap::new(), signed: HashMap::new(), coming: BTreeMap::new(), signing: HashMap::new(), getting: None, window: false, app: None };
         // it lives as long as the program
         let s: S = Box::leak(Box::new(Service { inner: Mutex::new(inner), voice: Voice::default(), alarms: Alarms::default(), order: Mutex::default(), making: Mutex::default(), bridging: Mutex::default(), clients: Mutex::default(), resting: AtomicBool::new(false) }));
         std::thread::spawn(move || s.alarms.run(s));
@@ -352,7 +356,7 @@ impl Service {
     /// A service, as Settings shows it.
     fn about(&self, m: &minds::Service) -> Value {
         let own = self.by_program(m.id); let model = self.model_of(m.id, own); let model = if model.is_empty() && !own { m.usual.into() } else { model };
-        let mut v = json!({"id": m.id, "name": m.name, "key": key_file(m.id).exists(), "needs_key": m.needs_key && !own, "model": model, "way": if own { "program" } else { "key" }});
+        let mut v = json!({"id": m.id, "name": m.name, "key": key_file(m.id).exists(), "needs_key": m.needs_key && !own, "keys": m.keys(), "model": model, "way": if own { "program" } else { "key" }});
         if let Some(p) = programs::known(m.id) { let there = p.at().is_some(); let i = self.i(); v["program"] = p.name.into(); v["installed"] = there.into(); v["signed"] = json!(i.signed.get(m.id).copied().flatten()); v["coming"] = i.coming.contains_key(m.id).into(); v["from"] = p.from.into(); }
         v
     }
@@ -361,14 +365,63 @@ impl Service {
     fn get_program(&'static self, service: &str) -> Res<()> {
         let p = self.program(service)?; { let mut i = self.i(); if i.coming.contains_key(service) { return Ok(()); } i.coming.insert(service.into(), Coming::Loading); }
         std::thread::spawn(move || {
-            let begun = |pid| { if self.i().coming.insert(p.service.into(), Coming::Process(pid)) == Some(Coming::Stop) { signal_all(pid, libc::SIGKILL); } };
             let r = self.guarded("installing", || {
-                p.bring(begun)?; let chosen = !text(&self.i().config.0["ways"], p.service).is_empty(); if !chosen { let mut m = Map::new(); m.insert("ways".into(), json!({p.service: "program"})); self.set(m)?; } self.check(p.service)
+                p.bring(|pid| self.begun(p, pid))?; let chosen = !text(&self.i().config.0["ways"], p.service).is_empty(); if !chosen { let mut m = Map::new(); m.insert("ways".into(), json!({p.service: "program"})); self.set(m)?; } self.check(p.service)
             });
             let e = match r { Some(Ok(_) | Err(No::Stopped)) => String::new(), Some(Err(No::Trouble(e) | No::Refused(e))) => e, None => "It could not be installed.".into() };
             self.i().coming.remove(p.service); self.tell(&json!({"event": "program", "service": p.service, "error": e})); self.changed();
         });
         Ok(())
+    }
+    fn begun(&self, p: &programs::Program, pid: u32) { if self.i().coming.insert(p.service.into(), Coming::Process(pid)) == Some(Coming::Stop) { signal_all(pid, libc::SIGKILL); } }
+
+    // one click from nothing to an assistant that answers
+
+    /// Connects a service: installs its program, lets the person sign in, asks it something and turns the assistant on. With a key or a
+    /// server of one's own there is only the question.
+    fn connect(&'static self, service: &str, way: &str) -> Res<()> {
+        let Some(its) = minds::known(service) else { return refused("There is no such service.") }; let own = way == "program"; if own { self.program(service)?; }
+        self.stop_connecting(); let mut m = Map::new(); m.insert("service".into(), service.into()); if programs::known(service).is_some() { m.insert("ways".into(), json!({service: if own { "program" } else { "key" }})); } self.set(m)?;
+        let n = { let mut i = self.i(); i.joined += 1; let n = i.joined; i.joining = Some(Joining { n, service: service.into(), step: if own { "install" } else { "try" } }); n }; self.changed();
+        std::thread::spawn(move || {
+            let r = self.guarded("connecting", || self.join(its, own, n)).unwrap_or_else(|| trouble("Something went wrong in the assistant."));
+            { let mut i = self.i(); if i.joining.as_ref().is_none_or(|j| j.n != n) { return; } i.joining = None; }
+            let (answer, error) = match r { Ok(a) => (a, String::new()), Err(No::Stopped) => Default::default(), Err(No::Trouble(e) | No::Refused(e)) => (String::new(), e) };
+            self.tell(&json!({"event": "connected", "service": its.id, "answer": answer, "error": error})); self.changed();
+        });
+        Ok(())
+    }
+    /// On to the next step, unless the person gave up or chose another meanwhile.
+    fn step(&self, n: u64, step: &'static str) -> Res<()> {
+        { let mut i = self.i(); match &mut i.joining { Some(j) if j.n == n => j.step = step, _ => return Err(No::Stopped) } } self.changed(); Ok(())
+    }
+    fn join(&'static self, its: &'static minds::Service, own: bool, n: u64) -> Res<String> {
+        if own {
+            let p = self.program(its.id)?;
+            if p.at().is_none() {
+                // one that is on its way already is waited for
+                let mine = { let mut i = self.i(); let mine = !i.coming.contains_key(its.id); if mine { i.coming.insert(its.id.into(), Coming::Loading); } mine };
+                if mine { self.changed(); let r = p.bring(|pid| self.begun(p, pid)); self.i().coming.remove(its.id); r?; }
+                else { while self.i().coming.contains_key(its.id) { std::thread::sleep(Duration::from_millis(300)); self.step(n, "install")?; } if p.at().is_none() { return trouble(format!("{} could not be installed.", p.name)); } }
+            }
+            self.step(n, "sign")?;
+            if self.check(its.id)?["signed"] != true {
+                self.step(n, "sign")?; self.sign_in(its.id)?;
+                loop {
+                    std::thread::sleep(Duration::from_millis(300)); let (signed, open) = { let i = self.i(); if i.joining.as_ref().is_none_or(|j| j.n != n) { return Err(No::Stopped); } (i.signed.get(its.id) == Some(&Some(true)), i.signing.contains_key(its.id)) };
+                    // the window may be gone before anybody looked whether it worked
+                    if signed || !open && self.check(its.id)?["signed"] == true { break; }
+                    if !open { return trouble("The sign-in was not finished."); }
+                }
+            }
+        } else if self.model_of(its.id, false).is_empty() { self.models(true)?; }
+        self.step(n, "try")?; let said = self.try_it()?; self.step(n, "try")?;
+        if self.i().config.text("service") != its.id { return Err(No::Stopped); }
+        let mut m = Map::new(); m.insert("on".into(), true.into()); self.set(m)?; Ok(said)
+    }
+    fn stop_connecting(&self) {
+        let Some(j) = self.i().joining.take() else { return }; if j.step == "install" { self.stop_program(&j.service); }
+        if let Some(t) = self.i().signing.remove(&j.service) { signal_all(t, libc::SIGKILL); } self.changed();
     }
     fn stop_program(&self, service: &str) { let mut i = self.i(); if let Some(c) = i.coming.get_mut(service) { if let Coming::Process(p) = *c { signal_all(p, libc::SIGKILL); } else { *c = Coming::Stop; } } }
     fn try_it(&self) -> Res<String> {
@@ -390,15 +443,17 @@ impl Service {
                 if gone { self.i().signing.remove(p.service); }
                 if self.check(p.service).is_ok_and(|v| v["signed"] == true) || gone { break; }
             }
+            // signed in, the window has nothing more to say
+            if mine && self.i().signed.get(p.service) == Some(&Some(true)) && matches!(t.try_wait(), Ok(None)) { std::thread::sleep(Duration::from_secs(2)); signal_all(pid, libc::SIGTERM); }
             if mine { self.i().seen.remove(&(p.service.into(), "program".into())); self.set_mind(None); self.changed(); }
-            // the person closes the window when they have read it
+            // one that says what went wrong is closed by the person
             let _ = t.wait(); let mut i = self.i(); if i.signing.get(p.service) == Some(&pid) { i.signing.remove(p.service); }
         });
         Ok(())
     }
     fn config(&self) -> Value {
         let services: Vec<Value> = SERVICES.iter().map(|m| self.about(m)).collect(); let guests: Vec<Value> = guests().iter().map(|g| json!({"id": g.id, "name": g.name})).collect(); let i = self.i(); let mut c = i.config.0.clone();
-        for (k, v) in [("services", json!(services)), ("can_speak", self.voice.there().into()), ("getting", i.getting.is_some().into()), ("voice_size", ears::size(&VOICE).into()), ("natural", ears::natural(&VOICE).into()), ("guests", json!(guests)), ("knows_me", i.me.is_some().into()), ("learning", json!(i.learnt.as_ref().map(Vec::len)))] { c[k] = v; }
+        for (k, v) in [("services", json!(services)), ("connecting", json!(i.joining.as_ref().map(|j| json!({"service": j.service, "step": j.step})))), ("can_speak", self.voice.there().into()), ("getting", i.getting.is_some().into()), ("voice_size", ears::size(&VOICE).into()), ("natural", ears::natural(&VOICE).into()), ("guests", json!(guests)), ("knows_me", i.me.is_some().into()), ("learning", json!(i.learnt.as_ref().map(Vec::len)))] { c[k] = v; }
         c
     }
     fn set(&'static self, changes: Map<String, Value>) -> Res<Value> {
@@ -420,7 +475,7 @@ impl Service {
     fn models(&'static self, fresh: bool) -> Res<Vec<String>> {
         let (service, address, known) = { let i = self.i(); (i.config.text("service"), i.config.text("address"), i.seen.clone()) }; let own = self.by_program(&service); let k = (service.clone(), if own { "program".into() } else if service == "own" { address.clone() } else { String::new() });
         let found = match known.get(&k).filter(|_| !fresh) { Some(f) => f.clone(), None => { let f = if own { programs::program(&service, "", true, String::new(), vec![])?.models()? } else { minds::net(&service, &address, &key_of(&service)?, "", true, String::new(), vec![]).models()? }; self.i().seen.insert(k, f.clone()); f } };
-        if !own && found.len() == 1 && self.model_of(&service, false).is_empty() { let mut m = Map::new(); m.insert("models".into(), json!({service: found[0]})); self.set(m)?; }
+        if !own && self.model_of(&service, false).is_empty() && let Some(one) = minds::suggested(&service, &found) { let mut m = Map::new(); m.insert("models".into(), json!({service: one})); self.set(m)?; }
         Ok(found)
     }
     fn get_voice(&'static self) {
@@ -438,7 +493,7 @@ impl Service {
             "ask" => done(self.ask(word("text")?, p.get("spoken") == Some(&true.into()))?), "talk" => done(self.talk()), "answer" => done(self.answer(word("card")?, p.get("yes") == Some(&true.into()))?), "stop" => done(self.stop()),
             "new" => { self.stop(); self.set_mind(None); self.i().warmed = 0.; done(()) } "warm" => done(self.warm()), "state" => Ok(self.state()), "config" => Ok(self.config()), "set" => self.set(p.clone()),
             "set_key" => { let id = word("service")?; if minds::known(id).is_none() { return refused("There is no such service."); } keep_key(id, word("key")?.trim())?; self.i().seen.retain(|k, _| k.0 != id); self.set_mind(None); done(self.changed()) }
-            "models" => Ok(json!(self.models(p.get("fresh") == Some(&true.into()))?)), "check" => self.check(word("service")?), "sign_in" => done(self.sign_in(word("service")?)?), "get_program" => done(self.get_program(word("service")?)?), "stop_program" => done(self.stop_program(word("service")?)), "try" => Ok(self.try_it()?.into()),
+            "models" => Ok(json!(self.models(p.get("fresh") == Some(&true.into()))?)), "check" => self.check(word("service")?), "sign_in" => done(self.sign_in(word("service")?)?), "get_program" => done(self.get_program(word("service")?)?), "stop_program" => done(self.stop_program(word("service")?)), "connect" => done(self.connect(word("service")?, word("way")?)?), "stop_connecting" => done(self.stop_connecting()), "try" => Ok(self.try_it()?.into()),
             "get_voice" => done(self.get_voice()), "stop_voice" => { let mut i = self.i(); if i.getting.is_some() { i.getting = Some(false); } done(()) } "drop_voice" => { self.voice.end(); let _ = fs::remove_dir_all(&*VOICE); done(self.tell(&json!({"event": "voice", "done": null, "there": false, "error": ""}))) }
             "sample" => { self.voice.quiet(self); self.voice.setup(self); done(self.voice.say(self, "Hi, I'm Argonix. What can I do for you?")) }
             "learn_voice" => {

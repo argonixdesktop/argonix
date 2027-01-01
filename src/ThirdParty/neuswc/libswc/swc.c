@@ -551,6 +551,12 @@ error0:
 	return false;
 }
 
+EXPORT bool
+swc_has_fences(void)
+{
+	return wld_gl_has_fences(swc.backend->renderer);
+}
+
 EXPORT void
 swc_finalize(void)
 {

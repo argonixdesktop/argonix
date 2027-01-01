@@ -19,7 +19,7 @@ usage: run.py OUTDIR [--iso FILE] [--disk FILE]... [--memory GB] [--cpu NAME] [-
        --vga gives it a plain graphics card with memory the firmware can draw in, as real computers have: for the startup picker
        --vars goes on with the firmware's settings of an earlier run, its OUTDIR/vars.fd, with the start entries made there
        --window shows the VM over the whole screen and leaves it running after the steps. Ctrl+Q puts it away, closing it ends it
-steps:  wait:SECONDS  done:SECONDS (until root.sh says done)  shot:NAME  shot2:NAME (the display on the second GPU)  move:X,Y  click:X,Y  rclick:X,Y  drag:X1,Y1,X2,Y2  down:X,Y  glide:X1,Y1,X2,Y2  sweep:X1,Y1,X2,Y2,SECONDS (as a fast mouse)  up:  key:a+b  type:text  wake: (from sleep)  plug:IMAGE  unplug:IMAGE (a USB drive)  until:FILE (in OUTDIR, made by root.sh)
+steps:  wait:SECONDS  done:SECONDS (until root.sh says done)  shot:NAME  shot2:NAME (the display on the second GPU)  move:X,Y  click:X,Y  rclick:X,Y  drag:X1,Y1,X2,Y2  down:X,Y  glide:X1,Y1,X2,Y2  sweep:X1,Y1,X2,Y2,SECONDS (as a fast mouse)  up:  rel:DX,DY (with a mouse, from where the pointer is, also to another display)  press: (the button, there)  key:a+b  type:text  wake: (from sleep)  plug:IMAGE  unplug:IMAGE (a USB drive)  until:FILE (in OUTDIR, made by root.sh)  touch:FILE (in OUTDIR, for root.sh)
         film:SECONDS (every picture of the screen, tests/vm/film.py tells them apart)
 The guest root is the host's /usr with build/deps on top, read-only, and build/stage at /argon.
 """
@@ -98,7 +98,7 @@ q = ['qemu-system-x86_64', '-enable-kvm', '-cpu', 'host', '-smp', processors or 
      + (' quiet splash vt.global_cursor_default=0 plymouth.ignore-serial-consoles' if login else '')
      + ''.join(f' video=Virtual-{i}:{others or f"{size[0]}x{size[1]}"}e' for i in range(1 if window else 2, outputs + 1)),
      '-serial', f'file:{out}/serial.log', '-qmp', f'unix:{sock}/qmp,server=on,wait=off', '-device', gpu,
-     '-device', 'virtio-tablet-pci', '-device', 'virtio-keyboard-pci', '-display',
+     '-device', 'virtio-tablet-pci', *(['-device', 'virtio-mouse-pci'] if any(s.startswith('rel:') for s in steps) else []), '-device', 'virtio-keyboard-pci', '-display',
      f'sdl,full-screen=on,gl={"on" if gl else "off"}' if window else 'egl-headless,rendernode=/dev/dri/renderD128' if gl else 'none']
 for tag in shares: q += ['-chardev', f'socket,id={tag},path={sock}/{tag}', '-device', f'vhost-user-fs-pci,chardev={tag},tag={tag}']
 if net and not (iso or disks): q += ['-nic', 'user,model=virtio-net-pci']
@@ -167,6 +167,7 @@ try:
                 if (out/'root.log').exists() and (out/'root.log').read_text(errors='replace').rstrip().endswith('done'): break
                 time.sleep(.2)
             else: print(f'root.sh was not done after {v} s')
+        elif op == 'touch': (out/v).touch()
         elif op == 'until':
             # root.sh makes the file when it is ready for the next step
             for _ in range(200):
@@ -195,6 +196,12 @@ try:
             btn('left', False)
         elif op == 'down': pos(*v.split(',')); btn('left', True)
         elif op == 'up': btn('left', False)
+        elif op == 'press': btn('left', True)
+        elif op == 'rel':
+            # in small steps, so that how far it gets is the same every time
+            x, y = map(int, v.split(',')); n = max(abs(x), abs(y)) // 8 or 1
+            for i in range(n):
+                ev(*({'type': 'rel', 'data': {'axis': a, 'value': d * (i + 1) // n - d * i // n}} for a, d in (('x', x), ('y', y)))); time.sleep(.01)
         elif op == 'glide':
             # from where the pointer is said to be, slowly enough to be seen as a drag
             x1, y1, x2, y2 = map(int, v.split(','))

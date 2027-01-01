@@ -584,6 +584,7 @@ set_app_id(struct wl_client *client, struct wl_resource *resource,
 	if (!android_app(app_id) || toplevel->window.android.is)
 		return;
 	toplevel->window.android.is = true;
+	android_client(client, true);
 	toplevel->xdg_surface->surface->cut = true;
 	toplevel->xdg_surface->surface->has_window_geometry = false;
 	// it always asks to fill the screen, for the clear surface around its window
@@ -763,6 +764,7 @@ xdg_toplevel_new(struct wl_client *client, uint32_t version, uint32_t id,
 	}
 	toplevel->window.frame.silent = true;
 	wl_array_init(&toplevel->states);
+	toplevel->window.android.waits = toplevel->window.base.no_focus = android_client(client, false);
 	toplevel->first = wl_event_loop_add_idle(swc.event_loop, &send_first_configure, toplevel);
 	wl_resource_set_implementation(toplevel->resource, &toplevel_impl, toplevel,
 	                               &destroy_toplevel);

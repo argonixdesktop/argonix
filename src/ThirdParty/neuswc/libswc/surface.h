@@ -134,6 +134,9 @@ struct surface {
 	// an Android program's: only a part of it is the window, see android.c. Until when it may become larger
 	bool cut;
 	uint32_t cut_until;
+	// the size Android was asked for last, whenever it comes, and whether that is the whole of a display
+	int32_t cut_width, cut_height;
+	bool cut_full;
 };
 
 struct surface *

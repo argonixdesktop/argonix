@@ -428,6 +428,12 @@ swc_window_set_fullscreen(struct swc_window *base, struct swc_screen *screen)
 	update_covering(focused_window());
 }
 
+EXPORT bool
+swc_window_is_fullscreen(const struct swc_window *base)
+{
+	return INTERNAL((struct swc_window *)base)->mode == WINDOW_MODE_FULLSCREEN;
+}
+
 EXPORT void
 swc_window_unset_fullscreen(struct swc_window *base)
 {
@@ -589,7 +595,15 @@ move_motion(struct pointer_handler *handler, uint32_t time, wl_fixed_t fx,
 			break;
 		}
 	}
+	struct screen *before = window_screen(window);
+
 	view_move(&window->view->base, x, y);
+	// A full screen window keeps covering its display while the focus is on another one. The window that is dragged there
+	// brings the focus along and has to be seen
+	if (window_screen(window) != before && focused_window() == window) {
+		update_covering(window);
+		raise_window(window->view);
+	}
 	return true;
 }
 
@@ -688,6 +702,12 @@ handle_attach(struct view_handler *handler)
 		window->handler->unmapped(window->handler_data);
 	else if (has_buffer && window->handler->mapped)
 		window->handler->mapped(window->handler_data);
+	if (first && (window->android.is || window->android.waits)) {
+		android_behind(window);
+		// full screen from the start, when it was made anew there
+		if (window->mode == WINDOW_MODE_FULLSCREEN)
+			update_covering(focused_window());
+	}
 	if (has_buffer)
 		window->seen = true;
 	if (has_buffer && window->frame.silent && !window->frame.listed) {
@@ -700,8 +720,11 @@ handle_attach(struct view_handler *handler)
 		pd_decoration_window_mapped(window);
 	else
 		pd_decoration_window_unmapped(window);
+	// the menu bar leaves for it
+	if (first && window->android.is && window->mode == WINDOW_MODE_FULLSCREEN)
+		pd_decoration_window_fullscreen(window);
 	// now that it is known whether it has a strip
-	if (first)
+	if (first && !(window->android.is && android_opened(window)))
 		window_fit(window);
 }
 

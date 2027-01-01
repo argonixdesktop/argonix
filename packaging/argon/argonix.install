@@ -4,6 +4,12 @@ names() {
     [ -f $f ] && ! grep -q '^hosts:.*mdns' $f || return 0
     if grep -q '^hosts:.* resolve' $f; then sed -i '/^hosts:/s/ resolve/ mdns_minimal [NOTFOUND=return] resolve/' $f; else sed -i '/^hosts:/s/ dns/ mdns_minimal [NOTFOUND=return] dns/' $f; fi
 }
-post_install() { names; }
+# Chrome's starter from before r161 does not know the cards it flickers on. Later ones come with the line, see browsers.rs
+chrome() {
+    local f=usr/bin/google-chrome-stable
+    [ -f $f ] && [ ! -L $f ] && grep -q 'chrome-flags.conf says' $f && ! grep -q ARGONIX_NO_FENCES $f || return 0
+    sed -i '/^exec \/opt\/google\/chrome\/google-chrome /i [ -z "$ARGONIX_NO_FENCES" ] || [[ " ${more[*]} $*" = *" --ozone-platform"* ]] || set -- --ozone-platform=x11 "$@"' $f
+}
+post_install() { names; chrome; }
 # the fans go on with the new one, there is only something running where somebody set them
-post_upgrade() { names; [ ! -d run/systemd/system ] || usr/bin/systemctl --quiet try-restart argonix-fans.service 2> /dev/null || :; }
+post_upgrade() { names; chrome; [ ! -d run/systemd/system ] || usr/bin/systemctl --quiet try-restart argonix-fans.service 2> /dev/null || :; }

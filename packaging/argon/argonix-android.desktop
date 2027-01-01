@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Android Apps
+Name[de]=Android-Apps
+NoDisplay=true
+Exec=/usr/lib/argonix/Applications/Settings.app/Contents/MacOS/Settings android
+Icon=argonix

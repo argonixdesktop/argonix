@@ -689,7 +689,7 @@ static NSTimer *timer(NSTimeInterval seconds, id target, SEL action, BOOL repeat
 @interface CenterView : NSView {
 @public
     NSMutableArray *rows;
-    NSMutableSet *open, *options;
+    NSMutableSet *openGroups, *options;
     // the one a reply is written to
     Note *replying;
     NSTextField *field;
@@ -729,7 +729,7 @@ static NSTimer *timer(NSTimeInterval seconds, id target, SEL action, BOOL repeat
     }
     for (NSString *g in order) {
         NSArray *all = groups[g];
-        BOOL spread = [all count] == 1 || [open containsObject:g];
+        BOOL spread = [all count] == 1 || [openGroups containsObject:g];
 
         if ([all count] > 1 && spread) {
             Row *r = [[[Row alloc] init] autorelease];
@@ -895,7 +895,7 @@ static NSTimer *timer(NSTimeInterval seconds, id target, SEL action, BOOL repeat
             if (p.x > NSMaxX(r) - [NSLocalizedString(@"Clear All", @"") sizeWithAttributes:small].width - 20)
                 [self clear:row->group];
             else
-                [open removeObject:row->group];
+                [openGroups removeObject:row->group];
             [self rebuild];
             return;
         }
@@ -905,7 +905,7 @@ static NSTimer *timer(NSTimeInterval seconds, id target, SEL action, BOOL repeat
             if (hit == HitClose)
                 [self clear:row->group];
             else
-                [open addObject:row->group];
+                [openGroups addObject:row->group];
         } else if (hit == HitClose)
             [center drop:row->note reason:AN_DISMISSED];
         else if (hit == HitOptions)
@@ -953,7 +953,7 @@ static NSTimer *timer(NSTimeInterval seconds, id target, SEL action, BOOL repeat
 {
     scroll = 0;
     pointer = NSMakePoint(-100, -100);
-    [open removeAllObjects];
+    [openGroups removeAllObjects];
     [options removeAllObjects];
     [start release];
     start = [(still() ? [NSDate distantPast] : [NSDate date]) retain];
@@ -1444,7 +1444,7 @@ static int minutes(NSString *key, int usual)
         [panel setAcceptsMouseMovedEvents:YES];
         CenterView *v = [[[CenterView alloc] initWithFrame:frame] autorelease];
         v->rows = [[NSMutableArray alloc] init];
-        v->open = [[NSMutableSet alloc] init];
+        v->openGroups = [[NSMutableSet alloc] init];
         v->options = [[NSMutableSet alloc] init];
         [panel setContentView:v];
         [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(panelResigned:) name:NSWindowDidResignKeyNotification object:panel];

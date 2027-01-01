@@ -10,7 +10,9 @@
 #include "android.h"
 #include "compositor.h"
 #include "internal.h"
+#include "keyboard.h"
 #include "screen.h"
+#include "seat.h"
 #include "surface.h"
 #include "util.h"
 #include "view.h"
@@ -72,7 +74,7 @@ android_cut(struct surface *surface)
 {
 	const pixman_box32_t *box;
 	int32_t x, y, width, height;
-	bool known = surface->has_window_geometry;
+	bool known = surface->has_window_geometry, asked = false;
 
 	// what is left of or above the display Waydroid never takes out of the region again (it subtracts from 0, 0 on), so a window
 	// that was at the edge once would reach there for good. Without it one at the edge starts at 0, see tell
@@ -82,6 +84,17 @@ android_cut(struct surface *surface)
 	y = (box->y1 ? box->y1 + OUTSET : 0) + CAPTION;
 	width = box->x2 - OUTSET - x;
 	height = box->y2 - OUTSET - y;
+	// At the edge of the display the region ends with it, so it says the size only roughly. What was asked for is exact
+	if (surface->cut_full && abs(width - surface->cut_width) <= OUTSET && abs(height + CAPTION - surface->cut_height) <= OUTSET + CAPTION) {
+		x = y = 0;
+		width = surface->cut_width;
+		height = surface->cut_height;
+		asked = true;
+	} else if (!surface->cut_full && surface->cut_width && abs(width - surface->cut_width) <= OUTSET && abs(height - surface->cut_height) <= OUTSET) {
+		width = surface->cut_width;
+		height = surface->cut_height;
+		asked = true;
+	}
 	// nothing in it for a moment, or not yet
 	if (width <= 0 || height <= 0)
 		return false;
@@ -90,7 +103,8 @@ android_cut(struct surface *surface)
 		pixman_region32_intersect_rect(&surface->state.input, &surface->state.input, x, y, (uint32_t)width, (uint32_t)height);
 		return false;
 	}
-	if (known && (int32_t)(get_time() - surface->cut_until) > 0 && x <= surface->window_x && y <= surface->window_y &&
+	// a program may take long to draw a new size, and that is no menu
+	if (known && !asked && (int32_t)(get_time() - surface->cut_until) > 0 && x <= surface->window_x && y <= surface->window_y &&
 	    x + width >= surface->window_x + surface->window_width && y + height >= surface->window_y + surface->window_height)
 		return false;
 	if (!known)
@@ -115,7 +129,9 @@ tell(struct window *window, uint32_t width, uint32_t height)
 	char text[320];
 	int length;
 
-	height += CAPTION;
+	// over a whole display the line of the title bar is part of it
+	if (window->mode != WINDOW_MODE_FULLSCREEN)
+		height += CAPTION;
 	if (!screen || !android_app(window->base.app_id))
 		return;
 	if (fd < 0 && (fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0)) < 0)
@@ -184,16 +200,115 @@ android_resize(struct window *window, uint32_t width, uint32_t height)
 	window->android.width = width;
 	window->android.height = height;
 	window->view->surface->cut_until = get_time() + ASKED_MS;
+	window->view->surface->cut_width = (int32_t)width;
+	window->view->surface->cut_height = (int32_t)height;
+	window->view->surface->cut_full = window->mode == WINDOW_MODE_FULLSCREEN;
 	tell(window, width, height);
 	android_moved(window);
 }
 
+// The Play Store lays itself out for a tablet when it is wide enough, and would open as narrow as a phone
+#define STORE "waydroid.com.android.vending"
+#define STORE_WIDTH 1280
+#define STORE_HEIGHT 840
+
+bool
+android_opened(struct window *window)
+{
+	struct screen *screen;
+	struct swc_rectangle to;
+
+	// Made anew for another size, it first reaches over the whole display. It gets the size again that it was made for
+	if (window->android.back) {
+		window->android.back = false;
+		android_resize(window, window->android.width, window->android.height);
+		return true;
+	}
+	if (strcmp(window->base.app_id, STORE) != 0 || window->mode != WINDOW_MODE_STACKED || !(screen = window_screen(window)))
+		return false;
+	to = screen->base.usable_geometry;
+	to.width = MIN(STORE_WIDTH, to.width * 9 / 10);
+	to.height = MIN(STORE_HEIGHT, to.height * 85 / 100);
+	to.x += (int32_t)(screen->base.usable_geometry.width - to.width) / 2;
+	to.y += (int32_t)(screen->base.usable_geometry.height - to.height) / 2;
+	swc_window_set_geometry(&window->base, &to);
+	return true;
+}
+
 #define AGAIN_MS 5000
+
+static struct wl_client *waydroid;
+
+static void
+waydroid_gone(struct wl_listener *listener, void *data)
+{
+	waydroid = NULL;
+}
+
+static struct wl_listener waydroid_listener = { .notify = &waydroid_gone };
+
+bool
+android_client(struct wl_client *client, bool named)
+{
+	char path[64], line[512];
+	pid_t pid;
+	FILE *file;
+
+	if (client == waydroid)
+		return true;
+	if (!named) {
+		wl_client_get_credentials(client, &pid, NULL, NULL);
+		snprintf(path, sizeof(path), "/proc/%d/cgroup", (int)pid);
+		if (!(file = fopen(path, "re")))
+			return false;
+		while (!named && fgets(line, sizeof(line), file))
+			named = strstr(line, "lxc.payload.waydroid") != NULL;
+		fclose(file);
+		if (!named)
+			return false;
+	}
+	if (waydroid)
+		wl_list_remove(&waydroid_listener.link);
+	waydroid = client;
+	wl_client_add_destroy_listener(client, &waydroid_listener);
+	return true;
+}
+
+// one of the views there are, or none
+static struct compositor_view *
+still(const struct compositor_view *gone)
+{
+	struct compositor_view *view;
+
+	wl_list_for_each(view, compositor_views(), link)
+		if (view == gone)
+			return view;
+	return NULL;
+}
+
+void
+android_behind(struct window *window)
+{
+	struct compositor_view *front = still(window->android.front), *typed = still(window->android.typed);
+
+	window->android.front = window->android.typed = NULL;
+	if (window->android.waits) {
+		window->android.waits = false;
+		window->base.no_focus = false;
+		if (!typed && window->handler->entered)
+			window->handler->entered(window->handler_data);
+	}
+	if (front && front != window->view)
+		compositor_view_restack(window->view, front, false);
+}
 
 static struct {
 	char app_id[256];
-	struct swc_rectangle at, unzoomed;
+	struct swc_rectangle at, unzoomed, before;
 	bool zoomed;
+	unsigned mode, mode_before;
+	// the window in front of it and the one with the keyboard, only to be compared, as they may be gone. None when it was itself
+	struct compositor_view *front, *typed;
 	uint32_t time;
 } left[8];
 
@@ -215,6 +330,23 @@ android_left(struct window *window)
 		left[slot].at.x = window->move.x;
 		left[slot].at.y = window->move.y;
 	}
+	// the size it was going to have, not the one it still had
+	if (window->android.width && window->android.height) {
+		left[slot].at.width = window->android.width;
+		left[slot].at.height = window->android.height;
+	}
+	left[slot].front = NULL;
+	left[slot].typed = swc.seat->keyboard->focus.view == window->view ? NULL : swc.seat->keyboard->focus.view;
+	if (swc.seat->keyboard->focus.view != window->view)
+		for (struct wl_list *l = window->view->link.prev; l != compositor_views() && !left[slot].front; l = l->prev) {
+			struct compositor_view *view = wl_container_of(l, view, link);
+
+			if (view->window && view->visible && view->stack_layer == window->view->stack_layer)
+				left[slot].front = view;
+		}
+	left[slot].mode = window->mode;
+	left[slot].mode_before = window->prev.mode;
+	left[slot].before = window->prev.geom;
 	left[slot].zoomed = window->frame.zoomed && window->mode == WINDOW_MODE_TILED;
 	left[slot].unzoomed = window->frame.unzoomed;
 	left[slot].time = get_time();
@@ -229,6 +361,17 @@ android_back(struct window *window)
 		left[i].app_id[0] = '\0';
 		window->base.placed = true;
 		swc_window_set_position(&window->base, left[i].at.x, left[i].at.y);
+		window->android.back = true;
+		window->android.front = left[i].front;
+		window->android.typed = left[i].typed;
+		window->android.width = left[i].at.width;
+		window->android.height = left[i].at.height;
+		if (left[i].mode == WINDOW_MODE_FULLSCREEN) {
+			window->mode = WINDOW_MODE_FULLSCREEN;
+			window->prev.mode = left[i].mode_before;
+			window->prev.geom = left[i].before;
+			compositor_apply_window_style(window->view);
+		}
 		if (left[i].zoomed) {
 			window->frame.zoomed = true;
 			window->frame.unzoomed = left[i].unzoomed;

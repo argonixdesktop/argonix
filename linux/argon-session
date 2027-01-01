@@ -87,7 +87,7 @@ watch_compositor() {
 
 start_compositor() {
     rm -f "$ARGON_DISPLAY_FILE"
-    unset WAYLAND_DISPLAY DISPLAY
+    unset WAYLAND_DISPLAY DISPLAY ARGONIX_NO_FENCES
     if [ -n "$ARGON_LAUNCH" ]; then
         "$ARGON_LAUNCH" -- "$ARGON_ROOT/bin/neuswc" >> "$log" 2>&1 &
     else
@@ -103,7 +103,7 @@ start_compositor() {
     set -a; . "$ARGON_DISPLAY_FILE"; set +a
     # programs that systemd or D-Bus start, portals among them, find the display too
     if [ -n "$DBUS_SESSION_BUS_ADDRESS" ] && command -v dbus-update-activation-environment > /dev/null; then
-        dbus-update-activation-environment ${INVOCATION_ID:+--systemd} WAYLAND_DISPLAY ${DISPLAY:+DISPLAY} \
+        dbus-update-activation-environment ${INVOCATION_ID:+--systemd} WAYLAND_DISPLAY ${DISPLAY:+DISPLAY} ${ARGONIX_NO_FENCES:+ARGONIX_NO_FENCES} \
             XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE > /dev/null 2>&1
     fi
     keep System/Library/CoreServices Finder -desktop

@@ -342,6 +342,12 @@ void
 swc_window_focus(struct swc_window *window);
 
 /**
+ * Whether the window is in full screen mode, whatever size its picture has at the moment.
+ */
+bool
+swc_window_is_fullscreen(const struct swc_window *window);
+
+/**
  * Sets the window to stacked mode.
  *
  * A window in this mode has its size specified by the client. The window's
@@ -700,6 +706,13 @@ struct swc_manager {
  */
 bool
 swc_may_jump(void);
+
+/**
+ * Whether the graphics driver has fences, which some programs take for granted
+ * on Wayland. True as well where no graphics card draws.
+ */
+bool
+swc_has_fences(void);
 
 /**
  * Initializes the compositor using the specified display, event_loop, and

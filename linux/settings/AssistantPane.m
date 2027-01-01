@@ -21,9 +21,8 @@ static BOOL helperAsking;
 static NSTimeInterval helperTried;
 static int helperLearnt = -1, helperLearnOf = 4;   // how often the name was said to learn the voice, -1 when that is not going on
 static BOOL helperLearnAgain;
-static int helperStep;   // of the setup, 1 to 4, 0 when it is not open
-static BOOL helperTrying;
-static NSString *helperAnswer;   // to the setup's small question
+static int helperStep;   // of the setup, 1 to 3, 0 when it is not open
+static NSString *helperAnswer;   // the first one of an AI that was just connected
 
 static id heldIn(NSDictionary *d, NSString *key, Class kind) { return [d[key] isKindOfClass:kind] ? d[key] : nil; }
 #define hstr(d, k) ((NSString *)heldIn(d, k, [NSString class]))
@@ -44,6 +43,14 @@ static id heldIn(NSDictionary *d, NSString *key, Class kind) { return [d[key] is
         // a program was installed, or could not be
         if ([hstr(d, @"error") length])
             [self setMessage:NSLocalizedString(hstr(d, @"error"), @"")];
+        [self helperRead];
+    } else if ([d[@"event"] isEqual:@"connected"]) {
+        // it answered, or something is in the way. Nothing of both when the person stopped it
+        if ([d[@"service"] isEqual:helperConfig[@"service"]]) {
+            [helperAnswer release];
+            helperAnswer = [[hstr(d, @"answer") length] ? hstr(d, @"answer") : nil copy];
+            [self setMessage:[hstr(d, @"error") length] ? NSLocalizedString(hstr(d, @"error"), @"") : nil];
+        }
         [self helperRead];
     } else if ([d[@"event"] isEqual:@"learn"]) {
         NSNumber *heard = heldIn(d, @"heard", [NSNumber class]);
@@ -93,7 +100,7 @@ static id heldIn(NSDictionary *d, NSString *key, Class kind) { return [d[key] is
         [helperWaiting removeAllObjects];
         [helperConfig release];
         helperConfig = nil;
-        helperAsking = helperTrying = NO;
+        helperAsking = NO;
         [self setNeedsDisplay:YES];
     });
 }
@@ -285,14 +292,18 @@ static id heldIn(NSDictionary *d, NSString *key, Class kind) { return [d[key] is
     if (coming)
         state = NSLocalizedString(@"Installing…", @""), button = NSLocalizedString(@"Stop", @"");
     else if (!there)
-        state = NSLocalizedString(@"Not installed", @""), button = NSLocalizedString(@"Install", @"");
+        state = NSLocalizedString(@"Not connected", @""), button = NSLocalizedString(@"Connect", @"");
     else if (signedIn)
         state = NSLocalizedString(@"Signed in", @""), button = NSLocalizedString(@"Check Again", @"");
     else
-        state = known ? NSLocalizedString(@"Not signed in", @"") : NSLocalizedString(@"One moment…", @""), button = NSLocalizedString(@"Sign In…", @"");
+        state = known ? NSLocalizedString(@"Not connected", @"") : NSLocalizedString(@"One moment…", @""), button = NSLocalizedString(@"Connect", @"");
     return [self row:hstr(s, @"program") ?: @"" value:state button:button action:^{
         [self helperSays:nil];
-        [self helper:coming ? @"stop_program" : !there ? @"get_program" : signedIn ? @"check" : @"sign_in" with:@{ @"service": service } done:^(id r, NSString *e) {
+        if (!coming && !signedIn) {
+            [self helperJoin:s way:@"program"];
+            return;
+        }
+        [self helper:coming ? @"stop_program" : @"check" with:@{ @"service": service } done:^(id r, NSString *e) {
             [self helperSays:e];
             [self helperRead];
             if (signedIn)
@@ -329,7 +340,10 @@ static id heldIn(NSDictionary *d, NSString *key, Class kind) { return [d[key] is
         [self helper:@"set_key" with:@{ @"service": service, @"key": key } done:^(id r, NSString *e) {
             [self helperSays:e];
             [self helperRead];
-            [self helperList:YES];
+            if (e == nil && [key length] && helperStep == 2)
+                [self helperJoin:s way:@"key"];
+            else
+                [self helperList:YES];
         }];
     }];
 }
@@ -373,14 +387,47 @@ static id heldIn(NSDictionary *d, NSString *key, Class kind) { return [d[key] is
     }];
 }
 
-#pragma mark Setup, in four steps
+#pragma mark Setup, in three steps
+
+// who is signed in already on this computer
+- (void)helperLook
+{
+    for (NSDictionary *s in heldIn(helperConfig, @"services", [NSArray class]))
+        if ([s[@"installed"] boolValue])
+            [self helper:@"check" with:@{ @"service": s[@"id"] } done:^(id r, NSString *e) { [self helperRead]; }];
+}
 
 - (void)helperStepTo:(int)step
 {
+    // whoever goes back wants no window to sign in with any more
+    if (helperStep == 2 && step < 2 && heldIn(helperConfig, @"connecting", [NSDictionary class]) != nil)
+        [self helper:@"stop_connecting" with:nil done:nil];
+    if (step == 1)
+        [self helperLook];
     helperStep = step;
     [helperAnswer release];
     helperAnswer = nil;
     [self helperSays:nil];
+}
+
+// one click: the service installs its program, lets the person sign in, asks it something and turns the assistant on
+- (void)helperJoin:(NSDictionary *)s way:(NSString *)way
+{
+    helperStep = 2;
+    [helperAnswer release];
+    helperAnswer = nil;
+    [self helperSays:nil];
+    [self helper:@"connect" with:@{ @"service": s[@"id"], @"way": way } done:^(id r, NSString *e) {
+        if (e != nil)
+            [self helperSays:e];
+        [self helperRead];
+    }];
+}
+
+// the name people know it by
+- (NSString *)helperName:(NSDictionary *)s
+{
+    return [s[@"id"] isEqual:@"own"] ? NSLocalizedString(@"Your server", @"") : [s[@"id"] isEqual:@"gpt"] ? @"ChatGPT" : s[@"name"];
 }
 
 // the buttons below a step: back, or out of the setup from the first, and on once the step is done
@@ -402,123 +449,113 @@ static id heldIn(NSDictionary *d, NSString *key, Class kind) { return [d[key] is
     return y + 24 + 20;
 }
 
-// a service to choose, the whole row is clicked
+// a service to choose, with the button that does all the rest
 - (NSDictionary *)helperChoice:(NSDictionary *)s
 {
-    NSString *service = s[@"id"], *program = hstr(s, @"program");
-    BOOL own = [service isEqual:@"own"], chosen = [service isEqual:helperConfig[@"service"]];
-    NSString *sub = own ? NSLocalizedString(@"Ollama, LM Studio, vLLM and others", @"") : [program length] ? [NSString stringWithFormat:NSLocalizedString(@"With your plan, through %@", @""), program] : NSLocalizedString(@"API key", @"");
+    NSString *service = s[@"id"], *name = [self helperName:s];
+    BOOL own = [service isEqual:@"own"], known = [s[@"signed"] isKindOfClass:[NSNumber class]], key = [s[@"way"] isEqual:@"key"] && [s[@"key"] boolValue];
+    BOOL there = own ? [hstr(helperConfig, @"address") length] > 0 : key || ([s[@"installed"] boolValue] && known && [s[@"signed"] boolValue]);
+    NSString *sub = own ? NSLocalizedString(@"For experts: Ollama, LM Studio, vLLM and others", @"") : key ? NSLocalizedString(@"Your key is kept on this computer", @"") :
+        there ? NSLocalizedString(@"You are signed in on this computer", @"") : [NSString stringWithFormat:NSLocalizedString(@"Sign in with your %@ account", @""), name];
 
     return [self row:46 draw:^(NSRect r) {
-        NSRect dot = NSMakeRect(NSMinX(r) + 14, NSMidY(r) - 8, 16, 16);
-
-        [(chosen ? accent() : rgb(0xd8, 0xd3, 0xce)) setFill];
-        [[NSBezierPath bezierPathWithOvalInRect:dot] fill];
-        [(chosen ? [NSColor whiteColor] : surface()) setFill];
-        [[NSBezierPath bezierPathWithOvalInRect:NSInsetRect(dot, chosen ? 5 : 1.5, chosen ? 5 : 1.5)] fill];
-        [self drawLabel:own ? NSLocalizedString(@"Your server", @"") : s[@"name"] sub:sub in:NSMakeRect(NSMaxX(dot) + 12, NSMinY(r), NSMaxX(r) - NSMaxX(dot) - 24, NSHeight(r)) code:NO];
-        [self hit:r block:^(NSPoint p, BOOL dragging) {
-            if (dragging)
+        CGFloat right = [self wifiControl:there ? NSLocalizedString(@"Use", @"") : NSLocalizedString(@"Connect", @"") button:YES right:NSMaxX(r) - 12 mid:NSMidY(r) action:^{
+            if (!own) {
+                [self helperJoin:s way:key ? @"key" : @"program"];
                 return;
-            NSMutableDictionary *to = [NSMutableDictionary dictionaryWithObject:service forKey:@"service"];
-            // with a plan nothing more has to be paid, so that comes first until something else was chosen
-            if ([program length] && ![s[@"key"] boolValue] && [hstr(heldIn(helperConfig, @"ways", [NSDictionary class]), service) length] == 0)
-                to[@"ways"] = @{ service: @"program" };
-            [self helperSays:nil];
-            [self helperSet:to];
+            }
+            [self helperStepTo:2];
+            [self helperSet:@{ @"service": service }];
         }];
+
+        [self drawLabel:name sub:sub in:NSMakeRect(NSMinX(r) + 14, NSMinY(r), right - NSMinX(r) - 28, NSHeight(r)) code:NO];
     }];
 }
 
-- (CGFloat)helperConnectAt:(CGFloat)y ready:(BOOL *)ready
+- (CGFloat)helperConnectAt:(CGFloat)y
 {
-    NSDictionary *s = [self helperService];
-    NSString *service = s[@"id"], *program = hstr(s, @"program");
-    BOOL own = [service isEqual:@"own"], plan = [s[@"way"] isEqual:@"program"], there = [s[@"installed"] boolValue];
-    BOOL signedIn = [s[@"signed"] isKindOfClass:[NSNumber class]] && [s[@"signed"] boolValue];
+    NSDictionary *s = [self helperService], *now = heldIn(helperConfig, @"connecting", [NSDictionary class]);
+    NSString *service = s[@"id"], *name = [self helperName:s], *keys = hstr(s, @"keys"), *step = hstr(now, @"step");
+    BOOL own = [service isEqual:@"own"], plan = [s[@"way"] isEqual:@"program"], busy = now != nil, done = helperAnswer != nil;
     NSMutableArray *rows = [NSMutableArray array];
 
-    *ready = plan ? there && signedIn && ![s[@"coming"] boolValue] : [helperModels count] > 0;
-    if (own)
-        [rows addObject:[self helperAddressRow]];
-    [rows addObject:plan ? [self helperProgram:s] : [self helperKeyRow:s]];
-    if (!plan && helperTrouble != nil)
-        [rows addObject:[self buttonRow:NSLocalizedString(@"Try Again", @"") note:NSLocalizedString(helperTrouble, @"") action:^{ [self helperList:YES]; [self setNeedsDisplay:YES]; }]];
-    else if (!plan && helperAsking)
-        [rows addObject:[self valueRow:NSLocalizedString(@"Model", @"") value:NSLocalizedString(@"Asking the server…", @"")]];
-    if ([program length])
-        [rows addObject:[self buttonRow:plan ? NSLocalizedString(@"Use an API Key Instead", @"") : NSLocalizedString(@"Use My Plan Instead", @"") note:plan ? NSLocalizedString(@"A key is billed by use, apart from a plan you may have.", @"") : [NSString stringWithFormat:NSLocalizedString(@"With your plan, through %@", @""), program] action:^{
-            [self helperSays:nil];
-            [self helperSet:@{ @"ways": @{ service: plan ? @"key" : @"program" } }];
-        }]];
-    y = [self card:rows at:y];
-    if (*ready)
-        return [self lead:own ? NSLocalizedString(@"The server answers.", @"") : NSLocalizedString(@"All set. Go on to try it.", @"") at:y - 8];
-    if (own)
-        return [self lead:NSLocalizedString(@"Enter where your server is. Ollama on this computer is at http://localhost:11434/v1.", @"") at:y - 8];
-    if (!plan)
-        return y;
-    if ([s[@"coming"] boolValue])
-        return [self lead:NSLocalizedString(@"This takes a minute or two. It is loaded from its maker.", @"") at:y - 8];
-    return [self lead:there ? NSLocalizedString(@"A window opens and your browser asks you to sign in. Argonix never sees your password.", @"") : [NSString stringWithFormat:NSLocalizedString(@"%@ comes from its maker and goes into your home folder.", @""), program] at:y - 8];
-}
+    if (!plan) {
+        if (own)
+            [rows addObject:[self helperAddressRow]];
+        else if ([keys length] && ![s[@"key"] boolValue])
+            [rows addObject:[self buttonRow:NSLocalizedString(@"Get a Key…", @"") note:[NSString stringWithFormat:NSLocalizedString(@"Make one in your account at %@ and copy it", @""), s[@"name"]] action:^{
+                [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:keys]];
+            }]];
+        [rows addObject:[self helperKeyRow:s]];
+        if (own && [helperModels count] > 1) {
+            NSString *model = hstr(s, @"model");
+            NSArray *offered = [helperModels containsObject:model] ? helperModels : [@[ NSLocalizedString(@"Choose…", @"") ] arrayByAddingObjectsFromArray:helperModels];
 
-- (CGFloat)helperTryAt:(CGFloat)y name:(NSString *)name
-{
-    NSMutableArray *rows = [NSMutableArray array];
-
-    if (helperTrying)
-        [rows addObject:[self valueRow:[NSString stringWithFormat:NSLocalizedString(@"Ask %@ one small question", @""), name] value:NSLocalizedString(@"Asking…", @"")]];
-    else
-        [rows addObject:[self buttonRow:helperAnswer ? NSLocalizedString(@"Ask Again", @"") : NSLocalizedString(@"Say Hello", @"") note:[NSString stringWithFormat:NSLocalizedString(@"Ask %@ one small question", @""), name] primary:helperAnswer == nil action:^{
-            helperTrying = YES;
-            [helperAnswer release];
-            helperAnswer = nil;
-            [self helperSays:nil];
-            [self helper:@"try" with:nil done:^(id r, NSString *e) {
-                helperTrying = NO;
-                // the setup may have gone elsewhere meanwhile
-                if (helperStep != 3)
-                    return;
-                [helperAnswer release];
-                helperAnswer = [([r isKindOfClass:[NSString class]] && [r length] ? r : nil) copy];
-                [self helperSays:e];
-            }];
-        }]];
-    if (helperAnswer != nil) {
-        NSDictionary *a = attrs(@"Inter-Regular", 13, rgb(0x1b, 0x1b, 0x1b));
-        CGFloat room = [self paneWidth] - 24, h = ceil([helperAnswer boundingRectWithSize:NSMakeSize(room, 1000) options:NSStringDrawingUsesLineFragmentOrigin attributes:a].size.height);
-        NSString *answer = [[helperAnswer retain] autorelease];
-
-        h = MIN(h, 120);
-        [rows addObject:[self row:h + 20 draw:^(NSRect r) { [answer drawInRect:NSMakeRect(NSMinX(r) + 12, NSMinY(r) + 10, room, h) withAttributes:a]; }]];
+            [rows addObject:[self popupRow:NSLocalizedString(@"Model", @"") items:offered selected:[helperModels containsObject:model] ? [offered indexOfObject:model] : 0 pick:^(NSUInteger i) {
+                if ([helperModels containsObject:offered[i]])
+                    [self helperSet:@{ @"models": @{ service: offered[i] } }];
+            }]];
+        }
+        y = [self card:rows at:y];
+        if (own && [hstr(helperConfig, @"address") length] == 0)
+            return [self lead:NSLocalizedString(@"Enter where your server is. Ollama on this computer is at http://localhost:11434/v1.", @"") at:y - 8];
     }
+    // what is done, what is going on, and what comes yet
+    rows = [NSMutableArray array];
+    int at = done ? 4 : [step isEqual:@"install"] ? 1 : [step isEqual:@"sign"] ? 2 : [step isEqual:@"try"] ? 3 : 0, n = 0;
+    if (plan) {
+        [rows addObject:[self stepRow:++n done:at > 1 || [s[@"installed"] boolValue] title:[NSString stringWithFormat:NSLocalizedString(@"Get %@ onto this computer", @""), name]
+                                  sub:at == 1 ? NSLocalizedString(@"One moment, this can take a minute or two…", @"") : NSLocalizedString(@"Happens by itself", @"") button:nil primary:at == 1 action:nil]];
+        [rows addObject:[self stepRow:++n done:at > 2 title:NSLocalizedString(@"Sign in", @"")
+                                  sub:at == 2 ? NSLocalizedString(@"Now it's your turn: sign in on the page in your browser", @"") : NSLocalizedString(@"On its own page. Argonix never sees your password", @"") button:nil primary:at == 2 action:nil]];
+    }
+    [rows addObject:[self stepRow:++n done:done title:done ? [NSString stringWithFormat:NSLocalizedString(@"%@ says hello", @""), name] : NSLocalizedString(@"Say hello", @"")
+                              sub:done ? helperAnswer : at == 3 ? NSLocalizedString(@"Waiting for the first answer…", @"") : NSLocalizedString(@"Happens by itself", @"") button:nil primary:at == 3 action:nil]];
+    if (busy)
+        [rows addObject:[self buttonRow:NSLocalizedString(@"Stop", @"") note:NSLocalizedString(@"Connecting…", @"") action:^{ [self helper:@"stop_connecting" with:nil done:nil]; }]];
+    else if (!done && (plan || own || [s[@"key"] boolValue]))
+        [rows addObject:[self buttonRow:_message ? NSLocalizedString(@"Try Again", @"") : NSLocalizedString(@"Connect", @"") note:_message ? NSLocalizedString(@"Not connected", @"") : @"" primary:YES action:^{ [self helperJoin:s way:plan ? @"program" : @"key"]; }]];
     y = [self card:rows at:y];
-    return [self lead:helperAnswer ? NSLocalizedString(@"It works.", @"") : NSLocalizedString(@"This shows that everything is connected.", @"") at:y - 8];
+    if (done)
+        return [self lead:NSLocalizedString(@"Connected. Argonix Intelligence is on.", @"") at:y - 8];
+    if (at == 2)
+        y = [self lead:NSLocalizedString(@"The small window belongs to it: a code or address you need is in there. It closes by itself.", @"") at:y - 8];
+    if (own || busy)
+        return y;
+    return [self card:@[ [self buttonRow:plan ? NSLocalizedString(@"Use an API Key Instead", @"") : NSLocalizedString(@"Sign In Instead", @"") note:plan ? NSLocalizedString(@"For experts. A key is billed by use, apart from a plan.", @"") : NSLocalizedString(@"Easier, with the account you have", @"") action:^{
+        [self helperSays:nil];
+        [self helperSet:@{ @"ways": @{ service: plan ? @"key" : @"program" } }];
+    }] ] at:y];
 }
 
 - (CGFloat)drawAssistantSetupAt:(CGFloat)y
 {
     NSDictionary *s = [self helperService];
-    NSString *name = [s[@"id"] isEqual:@"own"] ? NSLocalizedString(@"your server", @"") : s[@"name"], *title, *next = NSLocalizedString(@"Continue", @"");
+    NSString *title, *next = NSLocalizedString(@"Continue", @"");
     BOOL ready = YES;
 
-    title = helperStep == 1 ? NSLocalizedString(@"Choose an AI", @"") : helperStep == 2 ? [NSString stringWithFormat:NSLocalizedString(@"Connect %@", @""), name] : helperStep == 3 ? NSLocalizedString(@"Try it", @"") : NSLocalizedString(@"Your voice", @"");
-    y = [self title:[NSString stringWithFormat:NSLocalizedString(@"Step %d of 4: %@", @""), helperStep, title] at:y];
+    BOOL first = helperStep <= 1;
+
+    title = first ? NSLocalizedString(@"Choose an AI", @"") : helperStep == 2 ? [NSString stringWithFormat:NSLocalizedString(@"Connect %@", @""), [self helperName:s]] : NSLocalizedString(@"Your voice", @"");
+    y = [self title:[NSString stringWithFormat:NSLocalizedString(@"Step %d of 3: %@", @""), MAX(helperStep, 1), title] at:y];
     if (_message != nil)
         y = [self lead:_message at:y + 4];
-    if (helperStep == 1) {
+    if (first) {
         NSMutableArray *rows = [NSMutableArray array];
 
         for (NSDictionary *one in heldIn(helperConfig, @"services", [NSArray class]))
             [rows addObject:[self helperChoice:one]];
         y = [self card:rows at:y];
-        y = [self lead:NSLocalizedString(@"What you ask goes to the AI you choose, with the mail, files or events it needs to answer.", @"") at:y - 8];
-        y = [self lead:NSLocalizedString(@"With a server of your own it stays with you. You can choose another at any time.", @"") at:y - 4];
-    } else if (helperStep == 2) {
-        y = [self helperConnectAt:y ready:&ready];
-    } else if (helperStep == 3) {
-        y = [self helperTryAt:y name:name];
+        y = [self lead:NSLocalizedString(@"Choose the one you have an account with. Some of them need a paid plan for this.", @"") at:y - 8];
+        y = [self lead:NSLocalizedString(@"What you ask goes to the AI you choose, with the mail, files or events it needs to answer.", @"") at:y - 4];
+        if (helperStep == 0)
+            return y;
+        // the buttons of the rows lead on
+        [self wifiControl:NSLocalizedString(@"Cancel", @"") button:YES right:PAD + [self paneWidth] mid:y + 18 action:^{ [self helperStepTo:0]; }];
+        return y + 50;
+    }
+    if (helperStep == 2) {
+        y = [self helperConnectAt:y];
         ready = helperAnswer != nil;
     } else {
         y = [self helperVoiceFilesAt:y];
@@ -532,12 +569,7 @@ static id heldIn(NSDictionary *d, NSString *key, Class kind) { return [d[key] is
         y = [self lead:NSLocalizedString(@"Without a voice you type to it. What you say is turned into words on this computer.", @"") at:y - 8];
         next = NSLocalizedString(@"Done", @"");
     }
-    return [self stepsAt:y + 6 next:next ready:ready action:^{
-        // it answered, so it can be used from here on
-        if (helperStep == 3)
-            [self helperSet:@{ @"on": (id)kCFBooleanTrue }];
-        [self helperStepTo:helperStep < 4 ? helperStep + 1 : 0];
-    }];
+    return [self stepsAt:y + 6 next:next ready:ready action:^{ [self helperStepTo:helperStep < 3 ? helperStep + 1 : 0]; }];
 }
 
 - (CGFloat)drawAssistantAt:(CGFloat)y
@@ -553,13 +585,26 @@ static id heldIn(NSDictionary *d, NSString *key, Class kind) { return [d[key] is
     NSString *service = s[@"id"], *name = s[@"name"];
     BOOL own = [service isEqualToString:@"own"], on = [c[@"on"] boolValue], can = [c[@"can_speak"] boolValue];
 
+    // it went on while Settings was closed
+    if (helperStep == 0 && heldIn(c, @"connecting", [NSDictionary class]) != nil)
+        helperStep = 2;
+    // nobody has chosen an AI yet: that comes first, and nothing else makes sense before it
+    if (helperStep == 0 && !on && own && [hstr(c, @"address") length] == 0) {
+        static BOOL looked;
+
+        if (!looked) {
+            looked = YES;
+            [self helperLook];
+        }
+        return [self drawAssistantSetupAt:[self lead:NSLocalizedString(@"Ask, and it opens, finds, writes and sets things for you", @"") at:y + 4]];
+    }
     if (helperStep > 0)
         return [self drawAssistantSetupAt:y];
     if (_message != nil)
         y = [self lead:_message at:y];
     y = [self card:@[ [self switchRow:NSLocalizedString(@"Argonix Intelligence", @"") sub:NSLocalizedString(@"Ask, and it opens, finds, writes and sets things for you", @"") code:NO dot:nil on:on enabled:YES toggle:^(BOOL to) {
         [self helperSet:@{ @"on": to ? (id)kCFBooleanTrue : (id)kCFBooleanFalse }];
-    }], [self buttonRow:NSLocalizedString(@"Set Up…", @"") note:NSLocalizedString(@"Choose an AI, connect it and try it, step by step", @"") primary:!on action:^{ [self helperStepTo:1]; }] ] at:y];
+    }], [self buttonRow:NSLocalizedString(@"Set Up…", @"") note:NSLocalizedString(@"Choose an AI and sign in, Argonix does the rest", @"") primary:!on action:^{ [self helperStepTo:1]; }] ] at:y];
     if (on)
         y = [self lead:NSLocalizedString(@"Say “Hey Argonix”, or click its icon in the menu bar.", @"") at:y - 8];
 

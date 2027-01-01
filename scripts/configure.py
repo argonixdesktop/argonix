@@ -54,7 +54,7 @@ DEFS = '-D__PUREDARWIN__=1 -DARGON_LIBOBJC2=1 -D_GNU_SOURCE'
 SYS = pc('--cflags', *'freetype2 fontconfig libpng libjpeg libtiff-4 wayland-client xkbcommon libxml-2.0 libffi egl gl'.split())
 fcinc = pc('--variable=includedir', 'fontconfig') + '/fontconfig'
 base = (f'{ACFLAGS} {DEFS} -DDEPLOYMENT_RUNTIME_OBJC=1 -DINCLUDE_OBJC=1 -include argon-darwin.h -I{INC}/argon-compat '
-        f'-I{INC} -I{INC}/Foundation -I{D}/objc/include -Wno-everything -Werror=implicit-function-declaration -Werror=int-conversion {SYS} -I{fcinc}')
+        f'-I{INC} -I{INC}/Foundation -I{D}/objc/include -Wno-everything -Werror=shadow-ivar -Werror=implicit-function-declaration -Werror=int-conversion {SYS} -I{fcinc}')
 L = f'-L{LIB} -L{D}/objc/lib -Wl,-rpath-link,{LIB}'
 core = '-lFoundation -lCoreFoundation -largonobjc -lobjc -ldispatch -lm -lpthread'
 

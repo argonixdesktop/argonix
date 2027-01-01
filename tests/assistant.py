@@ -23,6 +23,8 @@ for n in ('nmcli', 'systemctl', 'rfkill'): stub(STUB / n, '#!/bin/sh\n' + note)
 stub(STUB / 'getent', '#!/bin/sh\necho "sam:x:1000:1000:Sam Example:/home/sam:/bin/sh"\n')
 stub(STUB / 'systemd-creds', '#!/bin/sh\ncase "$*" in *decrypt*) for a; do case $a in *.cred) cat "$a";; esac; done;; *) cat;; esac\n')
 stub(T / 'root/System/Library/CoreServices/Argonix.app/Contents/MacOS/Argonix', '#!/bin/sh\n' + note + '[ "$2" = apps ] && printf "Mail\\nCalendar\\nSteam\\nFirefox\\n"; [ "$2" = open ] && echo "Opened $3."; exit 0\n')
+# stays open after the program in it ended, as the true one may
+stub(T / 'root/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal', f'#!/bin/sh\necho $$ > {T}/terminal\nshift; "$@" || exit 1\nexec sleep 60\n')
 (T / 'voice').mkdir()
 for f in 'lib/libsherpa-onnx-c-api.so lib/libonnxruntime.so clean.onnx mic.onnx silero_vad.onnx hear/model.int8.onnx hear/tokens.txt who.onnx speak/model.onnx speak/voices.bin speak/tokens.txt speak/LICENSE speak/MODEL_CARD'.split(): (T / 'voice' / f).parent.mkdir(exist_ok=True); (T / 'voice' / f).touch()
 stub(B / 'argonix-voice', f'#!/bin/sh\nmkfifo {T}/ears 2>/dev/null\n( while :; do cat {T}/ears; done ) &\necho ready\nwhile read -r l; do echo "$l" >> {T}/mouth; case $l in "say "*) echo speaking; sleep .05; echo spoken;; listen) echo listening;; esac; done; kill $!\n')
@@ -89,6 +91,9 @@ FAKE = r"""#!/usr/bin/python3 -I
 import json, os, subprocess, sys, time
 me = os.path.basename(sys.argv[0]); T = os.environ['HOME'] + '/..'; a = sys.argv[1:]
 if a in (['auth', 'status'], ['login', 'status'], ['login', '--status'], ['models']): print('{"loggedIn": true}' if not os.path.exists(T + '/signedout') else 'You are not authenticated.'); sys.exit(0)
+if a in (['auth', 'login'], ['login']):
+    if os.path.exists(T + '/noluck'): sys.exit(1)
+    time.sleep(.5); os.remove(T + '/signedout'); sys.exit(0)
 with open(T + '/programs', 'a') as f: f.write(json.dumps({'me': me, 'args': a, 'key': [k for k in os.environ if k.endswith('API_KEY')], 'pid': os.getpid(), 'cwd': os.getcwd()}) + '\n')
 def out(j): print(json.dumps(j), flush=True)
 def asked(): l = sys.stdin.readline(); return json.loads(l) if l else sys.exit(0)
@@ -305,6 +310,19 @@ def programs():
     call('set_key', service='gpt', key='sk-test'); c = next(x for x in call('config')['result']['services'] if x['id'] == 'gpt'); check('with a key the key is used', c['way'] == 'key' and c['needs_key'], c)
     c = next(x for x in call('set', ways={'gpt': 'program'})['result']['services'] if x['id'] == 'gpt'); check('until the program is chosen', c['way'] == 'program', c); check('a way that is none is left out', 'nonsense' not in str(call('set', ways={'gpt': 'nonsense', 'own': 'program'})['result']['ways']))
     call('set', models={'gpt': 'a', 'gpt:program': 'b'}); m = lambda: next(x for x in call('config')['result']['services'] if x['id'] == 'gpt')['model']; x = m(); call('set', ways={'gpt': 'key'}); check('each way has its model', (x, m()) == ('b', 'a'), (x, m()))
+
+    # one click: signed in to already, then not, then given up, then failed
+    def joined(seconds=40): e = until('connected', seconds); return e[-1] if e else {}
+    services = lambda: call('config')['result']
+    call('set', on=False, service='own'); drain(); call('connect', service='claude', way='program'); e = joined(); c = services()
+    check('one click connects what is signed in, and turns it on', 'claude heard' in e.get('answer', '') and not e['error'] and c['on'] and c['service'] == 'claude' and c['connecting'] is None, (e, c['on']))
+    call('set', on=False); (T / 'signedout').touch(); drain(); call('connect', service='grok', way='program'); e = joined(); c = services(); t = int((T / 'terminal').read_text())
+    check('one click lets the person sign in and goes on by itself', 'grok heard' in e.get('answer', '') and c['on'] and c['service'] == 'grok', e); time.sleep(2.5); check('the window to sign in closes', not alive(t))
+    call('set', on=False); (T / 'signedout').touch(); (T / 'noluck').touch(); drain(); call('connect', service='gpt', way='program'); e = joined(); check('a sign-in that fails is said, and nothing is on', 'not finished' in e.get('error', '') and not services()['on'], e); (T / 'noluck').unlink()
+    stub(T / 'root/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal', f'#!/bin/sh\necho $$ > {T}/terminal\nexec sleep 60\n'); drain(); call('connect', service='gpt', way='program'); time.sleep(2); c = services(); t = int((T / 'terminal').read_text())
+    check('how far it is can be asked', c['connecting'] == {'service': 'gpt', 'step': 'sign'} and alive(t), c['connecting']); call('stop_connecting'); time.sleep(1); check('it can be stopped', services()['connecting'] is None and not alive(t) and not services()['on']); (T / 'signedout').unlink()
+    call('set', address=AT, models={'own': 'small'}); drain(); script.put('Hello!'); call('connect', service='own', way='key'); e = joined(); check("a server of one's own connects too", e.get('answer') == 'Hello!' and services()['on'], e)
+    call('set', on=False, address='http://127.0.0.1:1/v1'); drain(); call('connect', service='own', way='key'); e = joined(); check('one that is not there is said', 'cannot be reached' in e.get('error', '') and not services()['on'], e); check('wrong ones are refused', 'error' in call('connect', service='x', way='key') and 'error' in call('connect', service='own', way='program'))
 
 def real(address, model):
     call('subscribe'); print(call('set', on=True, address=address, service='own', models={'own': model}, speak='never').get('error', '')); (H / 'Documents/Rent 2026.txt').write_text('Rent is 1250 dollars, due on the first.')

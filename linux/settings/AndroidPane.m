@@ -6,13 +6,18 @@
  * SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
  */
 
+#include <fcntl.h>
+#include <spawn.h>
+#include <sys/file.h>
+
 #define ANDROID_READY "/var/lib/argonix/android/ready"
 #define ANDROID_STATE @"/run/argonix-android/setup"
 
 static NSTimer *androidTimer;
 // what a command of this page is doing, and what it said in the end
 static NSString *androidBusy, *androidSaid;
-static struct { struct timespec state, ready, apps; } androidSeen;
+static BOOL androidPageOpened;   // Google's, since this window is open
+static struct { struct timespec state, ready, apps, google; long begun; } androidSeen;
 
 static NSString *androidApps(void)
 {
@@ -21,11 +26,33 @@ static NSString *androidApps(void)
     return [data && data[0] == '/' ? @(data) : [NSHomeDirectory() stringByAppendingPathComponent:@".local/share"] stringByAppendingPathComponent:@"applications"];
 }
 
-static NSString *androidStays(void)
+static NSString *androidKept(NSString *name)
 {
     const char *config = getenv("XDG_CONFIG_HOME");
 
-    return [config && config[0] == '/' ? @(config) : [NSHomeDirectory() stringByAppendingPathComponent:@".config"] stringByAppendingPathComponent:@"argonix/android-stays"];
+    return [[config && config[0] == '/' ? @(config) : [NSHomeDirectory() stringByAppendingPathComponent:@".config"] stringByAppendingPathComponent:@"argonix"] stringByAppendingPathComponent:name];
+}
+
+static NSString *androidStays(void) { return androidKept(@"android-stays"); }
+
+// "argonix-android begin" writes it: the number of this Android at Google, and "signed" once somebody is signed in to the Play Store
+static NSString *androidGoogle(void)
+{
+    NSString *t = [NSString stringWithContentsOfFile:androidKept(@"android-google") encoding:NSUTF8StringEncoding error:NULL];
+
+    return [t stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] ?: @"";
+}
+
+// whether it is at work: it holds this file
+static BOOL androidBegun(void)
+{
+    const char *run = getenv("XDG_RUNTIME_DIR");
+    int f = open([[NSString stringWithFormat:@"%s/argonix-android-begin", run ? run : "/nonexistent"] fileSystemRepresentation], O_RDONLY | O_CLOEXEC);
+    BOOL held = f >= 0 && flock(f, LOCK_SH | LOCK_NB) != 0;
+
+    if (f >= 0)
+        close(f);
+    return held;
 }
 
 static void androidLook(void *seen)
@@ -40,6 +67,9 @@ static void androidLook(void *seen)
         at->ready = s.st_mtim;
     if (stat([androidApps() fileSystemRepresentation], &s) == 0)
         at->apps = s.st_mtim;
+    if (stat([androidKept(@"android-google") fileSystemRepresentation], &s) == 0)
+        at->google = s.st_mtim;
+    at->begun = at->google.tv_sec == 0 && androidBegun();
 }
 
 static NSString *androidTrouble(NSString *kind)
@@ -135,10 +165,49 @@ static NSString *androidTrouble(NSString *kind)
     [self setNeedsDisplay:YES];
 }
 
+// goes on when this window is closed, and says when it is the person's turn
+- (void)androidBegin
+{
+    extern char **environ;
+    const char *program = [[([[NSProcessInfo processInfo] environment][@"ARGON_ROOT"] ?: @"/usr/lib/argonix") stringByAppendingPathComponent:@"bin/argonix-android"] fileSystemRepresentation];
+    char *arguments[] = { (char *)program, "begin", NULL };
+    posix_spawn_file_actions_t files;
+    posix_spawnattr_t how;
+    pid_t pid;
+
+    if (androidBegun())
+        return;
+    posix_spawn_file_actions_init(&files);
+    posix_spawn_file_actions_addopen(&files, 0, "/dev/null", O_RDONLY, 0);
+    posix_spawn_file_actions_addclosefrom_np(&files, 3);
+    posix_spawnattr_init(&how);
+    posix_spawnattr_setflags(&how, POSIX_SPAWN_SETSID);
+    if (posix_spawn(&pid, program, &files, &how, arguments, environ) == 0)
+        dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_LOW, 0), ^{
+            int status = 0;
+
+            while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (WIFEXITED(status) && WEXITSTATUS(status) != 0 && [androidGoogle() length] == 0 && access(ANDROID_READY, F_OK) == 0)
+                    [self androidSay:androidTrouble(@"wait")];
+                [self setNeedsDisplay:YES];
+            });
+        });
+    posix_spawnattr_destroy(&how);
+    posix_spawn_file_actions_destroy(&files);
+    [self setNeedsDisplay:YES];
+}
+
 - (void)androidOn
 {
     [self androidSay:nil];
-    [self runHelper:@"argonix-android" arguments:@[ @"on" ] waiting:nil];
+    [self runHelper:@"argonix-android" arguments:@[ @"on" ] waiting:nil then:^(int status) {
+        if (status == 0)
+            [self androidBegin];
+        else if (status != 126)
+            [self androidSay:androidTrouble(nil)];
+        [self setNeedsDisplay:YES];
+    }];
 }
 
 - (void)androidOff
@@ -159,7 +228,7 @@ static NSString *androidTrouble(NSString *kind)
         [androidBusy release];
         androidBusy = nil;
         if (status == 0)
-            [self android:@[ @"tidy" ] waiting:NSLocalizedString(@"Removing Android…", @"") then:nil];
+            [self android:button == NSAlertThirdButtonReturn ? @[ @"tidy", @"--data" ] : @[ @"tidy" ] waiting:NSLocalizedString(@"Removing Android…", @"") then:nil];
         else if (status != 126)
             [self androidSay:androidTrouble(nil)];
         [self setNeedsDisplay:YES];
@@ -167,26 +236,72 @@ static NSString *androidTrouble(NSString *kind)
     [self setNeedsDisplay:YES];
 }
 
-// Google lets an Android that it did not certify into the Play Store once its owner told it the number
-- (void)androidRegister
+- (void)androidCopy:(NSString *)number
 {
-    [self android:@[ @"google" ] waiting:NSLocalizedString(@"Asking Android for its number…", @"") then:^(BOOL ok, NSString *said) {
-        if (!ok) {
-            [self androidSay:androidTrouble(said)];
+    NSPasteboard *board = [NSPasteboard generalPasteboard];
+
+    [board declareTypes:@[ NSStringPboardType ] owner:nil];
+    [board setString:number forType:NSStringPboardType];
+}
+
+// a step of several: its number or a check mark, what it is, and a button
+- (NSDictionary *)stepRow:(int)n done:(BOOL)done title:(NSString *)title sub:(NSString *)sub button:(NSString *)button primary:(BOOL)primary action:(void (^)(void))action
+{
+    return [self row:46 draw:^(NSRect r) {
+        NSRect dot = NSMakeRect(NSMinX(r) + 12, NSMidY(r) - 11, 22, 22);
+        NSDictionary *a = attrs(@"Inter-SemiBold", 12, done || primary ? [NSColor whiteColor] : rgb(0x6e, 0x6e, 0x6e)), *b = attrs(@"Inter-Regular", 12, primary ? [NSColor whiteColor] : rgb(0x1b, 0x1b, 0x1b));
+        NSString *sign = done ? @"✓" : [NSString stringWithFormat:@"%d", n];
+        NSSize s = [sign sizeWithAttributes:a], t = button ? [button sizeWithAttributes:b] : NSZeroSize;
+        NSRect c = NSMakeRect(NSMaxX(r) - 12 - t.width - 28, NSMidY(r) - 11, t.width + 28, 22);
+
+        [(done ? rgb(0x4c, 0xae, 0x4f) : primary ? accent() : rgb(0xe4, 0xe0, 0xdc)) setFill];
+        [[NSBezierPath bezierPathWithOvalInRect:dot] fill];
+        [sign drawAtPoint:NSMakePoint(NSMidX(dot) - s.width / 2, NSMidY(dot) - s.height / 2) withAttributes:a];
+        [self drawLabel:title sub:sub in:NSMakeRect(NSMaxX(dot) + 12, NSMinY(r), (button ? NSMinX(c) : NSMaxX(r)) - 12 - NSMaxX(dot) - 12, NSHeight(r)) code:NO];
+        if (button == nil)
             return;
-        }
-        NSAlert *alert = [[[NSAlert alloc] init] autorelease];
-        [alert setMessageText:NSLocalizedString(@"Tell Google about this computer", @"")];
-        [alert setInformativeText:[NSString stringWithFormat:NSLocalizedString(@"Google's page asks for this number:\n%@\nIt will be copied. Sign in there with the account you want to use, paste the number and choose Register. After about 20 minutes the Play Store lets you sign in.", @""), said]];
-        [alert addButtonWithTitle:NSLocalizedString(@"Copy and Open Page", @"")];
-        [alert addButtonWithTitle:NSLocalizedString(@"Cancel", @"")];
-        if ([alert runModal] != NSAlertFirstButtonReturn)
-            return;
-        NSPasteboard *board = [NSPasteboard generalPasteboard];
-        [board declareTypes:@[ NSStringPboardType ] owner:nil];
-        [board setString:said forType:NSStringPboardType];
-        [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:@"https://www.google.com/android/uncertified/"]];
+        drawCapsule(c, primary);
+        [button drawAtPoint:NSMakePoint(NSMinX(c) + 14, NSMinY(c) + floor((22 - t.height) / 2)) withAttributes:b];
+        [self hit:c block:^(NSPoint p, BOOL dragging) {
+            if (!dragging)
+                action();
+        }];
     }];
+}
+
+// Google lets an Android that it did not certify into the Play Store once its owner told it the number, on a page only they can sign
+// in to. Everything else about it was done before this is shown
+- (CGFloat)drawAndroidGoogleAt:(CGFloat)y
+{
+    NSString *number = androidGoogle();
+
+    y = [self title:NSLocalizedString(@"Google Play", @"") at:y];
+    if ([number isEqualToString:@"signed"])
+        return [self card:@[ [self androidRow:NSLocalizedString(@"Play Store", @"") package:@"com.android.vending"] ] at:y];
+    if ([number length] == 0) {
+        if (androidBegun())
+            return [self card:@[ [self valueRow:NSLocalizedString(@"Getting the Play Store ready", @"") value:NSLocalizedString(@"A minute or two…", @"")] ] at:y];
+        y = [self card:@[ [self buttonRow:NSLocalizedString(@"Set Up", @"") note:NSLocalizedString(@"Get apps from the Play Store", @"") primary:YES action:^{ [self androidSay:nil]; [self androidBegin]; }] ] at:y];
+        return [self androidText:NSLocalizedString(@"Argonix starts Android and prepares everything. Then you sign in with your Google account.", @"") at:y];
+    }
+    y = [self androidText:NSLocalizedString(@"Google wants to know a computer before it lets it into the Play Store. You do this once.", @"") at:y + 4];
+    y = [self card:@[
+        [self stepRow:1 done:androidPageOpened title:NSLocalizedString(@"Register this computer with Google", @"") sub:NSLocalizedString(@"Sign in, paste into the empty box, choose Register", @"")
+                   button:androidPageOpened ? NSLocalizedString(@"Open Again", @"") : NSLocalizedString(@"Copy Number and Open Page", @"") primary:!androidPageOpened action:^{
+            [self androidCopy:number];
+            [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:@"https://www.google.com/android/uncertified/"]];
+            androidPageOpened = YES;
+            [self androidBegin];
+            [self setNeedsDisplay:YES];
+        }],
+        [self stepRow:2 done:NO title:NSLocalizedString(@"Sign in to the Play Store", @"") sub:NSLocalizedString(@"With the same Google account", @"")
+                   button:NSLocalizedString(@"Open Play Store", @"") primary:androidPageOpened action:^{
+            [self androidBegin];
+            [self android:@[ @"store" ] waiting:NSLocalizedString(@"Opening the Play Store…", @"") then:nil];
+        }],
+        [self row:NSLocalizedString(@"Number", @"") value:number button:NSLocalizedString(@"Copy", @"") action:^{ [self androidCopy:number]; }],
+    ] at:y];
+    return [self androidText:NSLocalizedString(@"The number is copied for you: click into the box on Google's page and press Ctrl+V. If the Play Store then says that this device isn't certified, Google is not done yet. That can take up to 20 minutes, then choose Open Play Store again.", @"") at:y];
 }
 
 - (void)androidRemove:(NSString *)package name:(NSString *)name
@@ -242,7 +357,7 @@ static NSString *androidTrouble(NSString *kind)
         BOOL load = [step isEqualToString:@"load"], unpack = [step isEqualToString:@"unpack"], install = [step isEqualToString:@"install"];
 
         y = [self updateHead:install ? NSLocalizedString(@"Setting Android up…", @"") : unpack ? NSLocalizedString(@"Unpacking…", @"") : NSLocalizedString(@"Downloading…", @"")
-                         sub:NSLocalizedString(@"You can keep working, and close this window.", @"") sign:@"down" color:accent() at:y];
+                         sub:NSLocalizedString(@"You can keep working, and close this window. You are told when it is ready.", @"") sign:@"down" color:accent() at:y];
         return [self updateBar:load ? part * .7 : unpack ? .7 + part * .2 : install ? .9 + part * .1 : 0 at:y];
     }
     if (!ready) {
@@ -254,9 +369,7 @@ static NSString *androidTrouble(NSString *kind)
         return y;
     }
 
-    y = [self title:NSLocalizedString(@"Google Play", @"") at:y];
-    y = [self card:@[ [self androidRow:NSLocalizedString(@"Play Store", @"") package:@"com.android.vending"],
-        [self buttonRow:NSLocalizedString(@"Register…", @"") note:NSLocalizedString(@"Once, before you sign in the first time", @"") action:^{ [self androidRegister]; }] ] at:y];
+    y = [self drawAndroidGoogleAt:y];
 
     NSMutableArray *rows = [NSMutableArray array];
     for (NSDictionary *app in [ArgonDesktopApps() sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) { return [a[@"name"] localizedCaseInsensitiveCompare:b[@"name"]]; }]) {
@@ -275,6 +388,9 @@ static NSString *androidTrouble(NSString *kind)
         [self switchRow:NSLocalizedString(@"Notifications while no Android app is open", @"") sub:NSLocalizedString(@"Android starts when you log in and keeps running. That takes 1 to 2 GB of memory", @"")
                    code:NO dot:nil on:access([androidStays() fileSystemRepresentation], F_OK) == 0 enabled:androidBusy == nil toggle:^(BOOL on) {
             [self android:@[ @"stay", on ? @"on" : @"off" ] waiting:on ? NSLocalizedString(@"Starting Android…", @"") : @"" then:nil];
+        }],
+        [self buttonRow:NSLocalizedString(@"Restart", @"") note:NSLocalizedString(@"If Android apps hang or don't open", @"") action:^{
+            [self android:@[ @"restart" ] waiting:NSLocalizedString(@"Starting Android…", @"") then:nil];
         }],
         [self buttonRow:NSLocalizedString(@"Open", @"") note:NSLocalizedString(@"Android's own settings", @"") action:^{
             [self android:@[ @"open", @"com.android.settings" ] waiting:NSLocalizedString(@"Starting Android…", @"") then:nil];

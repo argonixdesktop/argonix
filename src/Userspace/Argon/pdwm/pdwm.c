@@ -79,7 +79,9 @@ screen_usable_geometry_changed(void *data)
 
 	wl_list_for_each(window, &screen->windows, link) {
 		swc_window_get_geometry(window->swc, &geom);
-		// one that fills the screen is meant to be over the bars
+		// one that fills the screen is meant to be over the bars, also while its picture is not as large yet
+		if (swc_window_is_fullscreen(window->swc))
+			continue;
 		if (geom.y < usable.y && geom.height < screen->swc->geometry.height)
 			swc_window_set_position(window->swc, geom.x, usable.y);
 #ifdef __linux__
@@ -624,6 +626,9 @@ main(int argc, char *argv[])
 			fprintf(file, "WAYLAND_DISPLAY=%s\n", socket);
 			if (getenv("DISPLAY"))
 				fprintf(file, "DISPLAY=%s\n", getenv("DISPLAY"));
+			// Chrome takes fences for granted on Wayland and hands over pictures the card was never told to draw. Through X it does not
+			if (getenv("DISPLAY") && !swc_has_fences())
+				fprintf(file, "ARGONIX_NO_FENCES=1\n");
 			fclose(file);
 			rename(temporary, ready);
 		}

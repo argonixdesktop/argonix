@@ -2615,6 +2615,11 @@ EXPORT bool wld_gl_set_fenced(struct wld_renderer *base, bool fenced)
 	return r->fenced;
 }
 
+EXPORT bool wld_gl_has_fences(struct wld_renderer *base)
+{
+	return !wld_is_gl(base) || gl_renderer(base)->software || gl_renderer(base)->native_fence;
+}
+
 EXPORT void wld_gl_finish_reading(struct wld_renderer *base, struct wld_buffer *buffer)
 {
 	if(!wld_is_gl(base) || !buffer || buffer->impl!=&gl_dmabuf_impl) return;

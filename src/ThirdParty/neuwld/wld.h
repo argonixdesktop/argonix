@@ -438,6 +438,8 @@ int wld_gl_fence(struct wld_renderer *renderer);
 // with true wld_flush no longer waits for the GPU where the display does not either, the caller takes a wld_gl_fence and
 // shows the buffer when that is reached. False when flush waits as ever or need not, there is no fence to take then
 bool wld_gl_set_fenced(struct wld_renderer *renderer, bool fenced);
+// false when a graphics card draws whose driver has no such fences, as with Radeons from before 2012
+bool wld_gl_has_fences(struct wld_renderer *renderer);
 // true when the card with this render node can fetch the frames another one draws for its displays, which costs far less than
 // the CPU bringing them. Opens the card's GPU at the first call. False from then on once that has failed
 bool wld_gl_fetches(struct wld_renderer *renderer, const char *node);

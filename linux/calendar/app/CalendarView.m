@@ -331,14 +331,14 @@ enum { MOVE, TOP, BOTTOM, MAKE };
 }
 
 // one of many: which of them is meant
-- (void)ask:(NSString *)title for:(NSDictionary *)event then:(void (^)(NSString *scope))then stop:(Act)stop
+- (void)ask:(NSString *)title for:(NSDictionary *)event then:(void (^)(NSString *scope))then stop:(Act)never
 {
     if (!num(event, @"repeats") || [str(event, @"key") length] == 0) {
         then(@"all");
         return;
     }
     then = [[then copy] autorelease];
-    stop = [[stop copy] autorelease];
+    never = [[never copy] autorelease];
     [[MailClient shared] call:@"cal_get" with:@{ @"item": event[@"item"], @"key": event[@"key"] } done:^(id result, NSString *error) {
         BOOL first = num(result, @"first") != 0;
 
@@ -347,8 +347,8 @@ enum { MOVE, TOP, BOTTOM, MAKE };
             [[self window] makeFirstResponder:self];
             if (i == 1 || i == 2)
                 then(i == 2 ? @"this" : first ? @"all" : @"future");
-            else if (stop != nil)
-                stop();
+            else if (never != nil)
+                never();
         }];
     }];
 }
@@ -359,7 +359,7 @@ enum { MOVE, TOP, BOTTOM, MAKE };
         [self send:@"cal_save" with:@{ @"fields": fields }];
         return;
     }
-    Act stop = ^{ [self set:&held to:nil]; [self fetch]; };
+    Act never = ^{ [self set:&held to:nil]; [self fetch]; };
     void (^go)(NSString *) = ^(NSString *scope) { [self send:@"cal_save" with:@{ @"item": event[@"item"], @"key": str(event, @"key"), @"scope": scope, @"fields": fields }]; };
     // how it repeats and where it is kept belong to all of them
     if (fields[@"calendar"] != nil || (fields[@"repeat"] != nil && num(event, @"first")))
@@ -367,7 +367,7 @@ enum { MOVE, TOP, BOTTOM, MAKE };
     else if (fields[@"repeat"] != nil)
         go(@"future");
     else
-        [self ask:L(@"Change this event or others too?") for:event then:go stop:stop];
+        [self ask:L(@"Change this event or others too?") for:event then:go stop:never];
 }
 
 - (void)remove:(NSDictionary *)event

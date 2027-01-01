@@ -88,6 +88,8 @@ const CHROME: &str = r#"#!/bin/bash
 # starts Chrome with what ~/.config/chrome-flags.conf says
 flags=${XDG_CONFIG_HOME:-$HOME/.config}/chrome-flags.conf
 [ ! -f "$flags" ] || mapfile -t more < <(grep -v '^#' "$flags" | xargs -n1)
+# on graphics cards without fences its pages flicker on Wayland
+[ -z "$ARGONIX_NO_FENCES" ] || [[ " ${more[*]} $*" = *" --ozone-platform"* ]] || set -- --ozone-platform=x11 "$@"
 exec /opt/google/chrome/google-chrome "${more[@]}" "$@"
 "#;
 fn chrome_entry(t: &str) -> String {

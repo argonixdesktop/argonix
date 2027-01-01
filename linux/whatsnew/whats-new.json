@@ -1,4 +1,23 @@
 [
+  { "version": 161, "pages": [
+    { "picture": "programs", "open": "android",
+      "title": "Android sets itself up", "text": "Turn on Android Apps in Settings and Argonix does the rest. For the Play Store, Google wants to know each Android once: Argonix copies the number, opens Google's page for it and tells you when you can sign in.",
+      "title_de": "Android richtet sich selbst ein", "text_de": "Schalte in den Einstellungen „Android-Apps“ ein, den Rest macht Argonix. Für den Play Store will Google jedes Android einmal kennen: Argonix kopiert die Nummer, öffnet die Seite von Google dafür und sagt dir, wann du dich anmelden kannst." },
+    { "picture": "programs", "open": "assistant",
+      "title": "Connect your AI with one click", "text": "In Settings, Argonix, choose Claude, ChatGPT, Grok or Gemini and click Connect. Argonix installs what is needed, opens the sign-in page and checks that it works.",
+      "title_de": "Deine KI mit einem Klick verbinden", "text_de": "Wähle in den Einstellungen unter „Argonix“ Claude, ChatGPT, Grok oder Gemini und klicke auf „Verbinden“. Argonix installiert, was nötig ist, öffnet die Anmeldeseite und prüft, ob alles klappt." },
+    { "picture": "programs", "open": "android",
+      "title": "Android apps behave like the others", "text": "F11 fills the whole screen, a window keeps the size you drag it to, and one you drag over a full-screen app stays in front. The Play Store opens in its tablet layout, and Android apps are louder.",
+      "title_de": "Android-Apps verhalten sich wie alle anderen", "text_de": "F11 füllt den ganzen Bildschirm, ein Fenster behält die Größe, auf die du es ziehst, und eines, das du über eine App im Vollbild ziehst, bleibt vorne. Der Play Store öffnet sich in der Ansicht für Tablets, und Android-Apps sind lauter." },
+    { "picture": "displays",
+      "title": "No more flicker in Chrome on older Macs", "text": "On computers with an older Radeon graphics card, such as iMacs from 2011, pages in Google Chrome flickered while you scrolled. Argonix now starts Chrome in a way that suits these cards.",
+      "title_de": "Kein Flackern mehr in Chrome auf älteren Macs", "text_de": "Auf Computern mit einer älteren Radeon-Grafikkarte, etwa iMacs von 2011, flackerten Seiten in Google Chrome beim Scrollen. Argonix startet Chrome jetzt so, wie es zu diesen Karten passt." },
+    { "picture": "programs", "open": "android",
+      "title": "When Android hangs", "text": "A cause of Android freezing when an app opened is avoided. Should it hang anyway, Argonix notices and restarts it, Force Quit ends Android apps for certain, and Settings, Android Apps has a Restart button.",
+      "title_de": "Wenn Android hängt", "text_de": "Ein Grund, aus dem Android beim Öffnen einer App einfror, wird vermieden. Hängt es trotzdem, merkt Argonix das und startet es neu, „Sofort beenden“ beendet Android-Apps zuverlässig, und unter Einstellungen, Android-Apps gibt es „Neu starten“." },
+    { "picture": "programs",
+      "title": "Notifications that keep coming", "text": "Opening Notification Center could make it crash, and Android apps then stayed silent until the next start. Both are fixed.",
+      "title_de": "Mitteilungen, die weiter ankommen", "text_de": "Die Mitteilungszentrale konnte beim Öffnen abstürzen, und Android-Apps blieben danach bis zum nächsten Start stumm. Beides ist behoben." } ] },
   { "version": 160, "pages": [
     { "picture": "programs", "open": "android",
       "title": "Android apps", "text": "Turn on Android Apps in Settings and Argonix downloads Android with the Play Store and sets it up. Android apps then open in windows of their own, sit in the Dock and the Launchpad, and their notifications arrive with all the others.",

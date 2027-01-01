@@ -134,6 +134,11 @@ struct window {
 	struct {
 		bool is, moved;
 		uint32_t width, height;
+		// made anew in place of one that went
+		bool back;
+		struct compositor_view *front, *typed;
+		// it gets the keyboard with its first picture
+		bool waits;
 		// closed by the user, and an edge of it is being dragged, to there
 		bool closed, dragged;
 		struct swc_rectangle to;
