@@ -7,7 +7,12 @@ printf '#!/bin/sh\necho "$1" >> /out/played\n' > "$tmp/pw-play"; chmod 755 "$tmp
 vm() { timeout 400 python3 "$v/run.py" "$o/notifications-$1" --gl --sh "$(cat "$v/notifications-$2.sh")" "${@:3}"; }
 start=(wait:15 'type:sh /out/t.sh\n')
 
-service() { vm service service "${start[@]}" wait:28; }
+service() {
+	printf '%s\n' 'unsigned notify_post(const char *);' 'int main(int c, char **v) { return c == 2 ? (int)notify_post(v[1]) : 2; }' > "$tmp/post.c"
+	"$top/scripts/env.sh" clang -o "$tmp/post" "$tmp/post.c" -L"$top/build/stage/objc/lib" -L"$top/build/stage/lib" -largonobjc \
+		-Wl,-rpath-link,"$top/build/stage/lib" -Wl,-rpath,/usr/lib/argonix/lib || return
+	vm service service --file "$tmp/post" "${start[@]}" wait:30
+}
 
 clicks() {
 	vm clicks clicks --file "$tmp/pw-play" --env 'PATH=/out:$PATH' "${start[@]}" \
@@ -34,7 +39,7 @@ own() {
 		-lBlocksRuntime -Wl,-rpath-link,"$top/build/stage/lib" || return
 	sed 's/NotificationCenter</Notifier</; s/Notification Center/Notifier/; /LSUIElement/,+1d' "$top/linux/notifications/Info.plist" > "$tmp/Info.plist"
 	vm own own --file "$tmp/pw-play" --env 'PATH=/out:$PATH' --file "$tmp/notifier" --file "$tmp/Info.plist" "${start[@]}" \
-		wait:2.5 click:1300,900 wait:.3 move:1700,60 wait:.6 shot:own click:1860,95 wait:.6 type:hi key:ret wait:1 shot:answered wait:7 shot:settings click:633,809 wait:.8 shot:page \
+		wait:2.5 click:1300,900 wait:.3 move:1700,60 wait:.6 shot:own click:1860,95 wait:.6 type:hi key:ret wait:1 shot:answered wait:7 shot:settings click:633,839 wait:.8 shot:page \
 		click:800,610 wait:.4 click:1320,652 wait:.5 click:800,566 wait:.5 shot:open click:1320,688 wait:.5 click:1280,648 wait:.6 shot:menu \
 		click:1260,626 wait:.6 shot:chosen wait:1.6 shot:after wait:4
 }

@@ -1677,7 +1677,9 @@ static NSString *line(NSDictionary *r, NSString *key)
         for (Banner *b in banners)
             [b setNeedsDisplay:YES];
         [[panel contentView] setNeedsDisplay:YES];
-        [((CenterView *)[panel contentView])->calendar setNeedsDisplay:YES];
+        // there is no panel before it is opened for the first time
+        if (panel)
+            [((CenterView *)[panel contentView])->calendar setNeedsDisplay:YES];
     });
     notify_register_dispatch(NCToggleName, &token, dispatch_get_main_queue(), ^(int t) { [self togglePanel]; });
     notify_register_dispatch(NCDisturbName, &token, dispatch_get_main_queue(), ^(int t) { [self setDoNotDisturb:!disturbNot]; });

@@ -19,4 +19,7 @@ notify-send "$(head -c 60000 /dev/zero | tr '\0' x)" "$(head -c 90000 /dev/zero 
 for i in $(seq 230); do notify-send -u low "flood $i"; done; sleep .5
 ok "old ones go when there are too many" "$(grep NotificationClosed /tmp/signals | grep -c ',4\]' | sed 's/^[1-9][0-9]*$/some/')" some
 ok "it still answers" "$($c GetServerInformation | grep -c '"Argonix"')" 1
+# Settings says so when Glass is changed, here before Notification Center was ever open
+p=$(pidof NotificationCenter); /out/post org.puredarwin.Glass.changed; sleep 1
+ok "Glass changes before it was ever open" "$(pidof NotificationCenter)" "$p"
 kill $m; grep -i 'exited' /out/logs/NotificationCenter.log && echo "FAIL: it ended on the way" || echo "PASS: it ran through"; echo done
