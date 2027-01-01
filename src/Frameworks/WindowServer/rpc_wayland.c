@@ -2825,6 +2825,9 @@ static void pointerMotion(void *data, struct wl_pointer *pointer, uint32_t time,
     queuePush(&event);
 }
 
+// the serial the window with the keyboard got it with
+static uint32_t focusSerial;
+
 static void pointerButton(void *data, struct wl_pointer *pointer, uint32_t serial,
                           uint32_t time, uint32_t button, uint32_t state) {
     noteInput();
@@ -2852,6 +2855,8 @@ static void pointerButton(void *data, struct wl_pointer *pointer, uint32_t seria
     }
     event.windowID = ws.pointerWindowID;
     event.time = time;
+    // the compositor numbers a press before it moves the keyboard for it, and sends it after
+    event.focuses = pressed && ws.focusWindowID == ws.pointerWindowID && (int32_t)(focusSerial - serial) > 0;
     event.x = lastPointerX;
     event.y = window != NULL ? window->h - lastPointerY : lastPointerY;
     event.mods = currentModifiers;
@@ -3070,6 +3075,7 @@ static void keyboardEnter(void *data, struct wl_keyboard *keyboard, uint32_t ser
             if (w->popupGrab)
                 break;
             ws.focusWindowID = w->windowID;
+            focusSerial = serial;
             if (w->toplevel != NULL) {
                 ws.activeAppWindowID = w->windowID;
             }

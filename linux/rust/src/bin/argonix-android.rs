@@ -1,6 +1,6 @@
 // argonix-android - Android programs on Argonix: sets Waydroid up, tells Android how large its windows are, installs .apk files
 // Copyright (c) 2026 The Argonix contributors, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
-use argonix::{Run, arguments, fail, is_root, say, tail};
+use argonix::{Run, arguments, fail, is_root, say, tail, unlock};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, VecDeque};
@@ -361,6 +361,26 @@ fn hung(system: &str) {
         let _ = shell.run(&format!("kill -9 {system}"), 5);
     }
 }
+const LOCK: &str = "com.android.systemui/com.android.systemui.keyguard.KeyguardService";
+const LOCK_OFF: &str = "grep -qa keyguard.KeyguardService /data/system/users/0/package-restrictions.xml";
+/// Runs the program of unlock.rs where Android takes itself for locked. Where its classes are Android tells only the programs it starts itself
+fn unlocking() -> String {
+    format!(r"if dumpsys activity activities | grep -q 'KeyguardShowing=true'; then (export CLASSPATH=/dev/argonix-unlock.dex $(tr '\0' '\n' < /proc/$(pidof zygote64 || pidof zygote)/environ | grep -E '^(ANDROID_|BOOTCLASSPATH|DEX2OATBOOTCLASSPATH|SYSTEMSERVERCLASSPATH)'); app_process / {} >/dev/null 2>&1 </dev/null); fi", unlock::CLASS)
+}
+/// The desktop has a lock, a second one inside of it is not wanted: it is off from the next start on
+fn unlocked(shell: &mut Shell) -> Answer<()> {
+    let mut child = io(attached().args(["-c", "umask 022; cat > /dev/argonix-unlock.dex"]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn())?;
+    let wrote = child.stdin.take().ok_or("no input")?.write_all(&unlock::dex());
+    if !io(child.wait())?.success() { return Err("its program is not there".into()); }
+    io(wrote)?;
+    shell.run(&format!("{LOCK_OFF} || pm disable {LOCK} >/dev/null; {}", unlocking()), 30).map(|_| ())
+}
+/// "again" when Android has to start once more for it, which it can as soon as it wrote that down, some seconds after it was told
+fn unlock() -> Answer<String> {
+    let policy = inner(&format!("{}; dumpsys window policy", unlocking()), 30)?;
+    if !locked(&policy) { return Ok(String::new()); }
+    inner(&format!("for i in $(seq 80); do {LOCK_OFF} && sync && echo again && break; sleep .25; done"), 40)
+}
 /// Waits for Android, makes it look as it belongs here, and hands its windows their places
 fn windows(s: &UnixDatagram, running: &Mutex<Option<Android>>) {
     let mut b = [0u8; 400];
@@ -378,6 +398,8 @@ fn windows(s: &UnixDatagram, running: &Mutex<Option<Android>>) {
         if let Some(z) = zone() { let _ = shell.run(&format!("cmd alarm set-timezone {z}"), 20); }
         // Android begins at a third. How loud it is the desktop says, for it as for every program, so here it is all there is
         if let Some(n) = shell.run("cmd media_session volume --stream 3 --get", 10).ok().as_deref().and_then(loudest) { let _ = shell.run(&format!("cmd media_session volume --stream 3 --set {n}"), 10); }
+        // before anybody is told that Android is there
+        if let Err(e) = unlocked(&mut shell) { eprintln!("Android's lock stays: {e}"); }
         // from the next start on
         if let Some(l) = language() { let _ = shell.run(&format!("setprop persist.sys.locale {l}"), 20); }
         let mut property = |n: &str| shell.run(&format!("getprop {n}"), 10).unwrap_or_default();
@@ -416,6 +438,8 @@ fn windows(s: &UnixDatagram, running: &Mutex<Option<Android>>) {
             }
         }
         eprintln!("Android ended");
+        // before the look at whether it hangs, which takes a while: a program opened meanwhile would go to an Android that is still starting
+        *running.lock().unwrap() = None;
         if since.elapsed() > Duration::from_secs(60) { hung(&system); }
     }
 }
@@ -454,6 +478,7 @@ fn google(uid: u32) -> Answer<String> {
     let id: String = db.query_row("select value from main where name = 'android_id'", [], |r| r.get(0)).map_err(|_| "wait")?;
     if !id.is_empty() && id.bytes().all(|c| c.is_ascii_digit()) { Ok(id) } else { Err("wait".into()) }
 }
+fn locked(policy: &str) -> bool { policy.lines().skip_while(|l| l.trim() != "KeyguardServiceDelegate").find_map(|l| l.trim().strip_prefix("showing=")) == Some("true") }
 /// Its processes first: that needs nobody's answer, neither its own nor that of an Android that is busy. Then Android is to leave it ended,
 /// and its tasks go, which would keep their windows or open it again. What tells is whether one is left
 fn quit(package: &str) -> Answer<String> {
@@ -473,11 +498,12 @@ fn request(s: UnixStream, running: &Mutex<Option<Android>>) {
         // Android belongs to who started it
         (Some((uid, _)), _) if uid != from => Err("other".to_string()),
         (None, _) => Err("off".into()),
-        (_, ["ready"]) => Ok(String::new()),
+        (_, ["ready"]) => if answers() { Ok(String::new()) } else { Err("off".into()) },
         (_, ["quit", p]) if good_package(p) => quit(p),
         (_, ["google"]) => google(from),
         // only whether there is one. Whose it is stays in Android
         (_, ["signed"]) => inner("dumpsys account | grep -c 'Account {name=.*type=com.google}'", 20).map(|n| if n.parse().unwrap_or(0) > 0 { "yes" } else { "no" }.into()),
+        (_, ["unlock"]) => unlock(),
         (_, [w @ ("dark" | "light")]) => inner(&format!("cmd uimode night {}", if *w == "dark" { "yes" } else { "no" }), 20).map(|_| String::new()),
         (_, [w @ ("stay" | "sleep")]) => inner(&format!("setprop persist.waydroid.suspend {}", *w == "sleep"), 20).map(|_| String::new()),
         (_, ["remove", p]) if good_package(p) => inner(&format!("pm uninstall {p} || pm uninstall --user 0 {p}"), 60).and_then(|s| if s.contains("Success") { Ok(String::new()) } else { Err("failed".into()) }),
@@ -569,6 +595,10 @@ fn session() -> Answer<()> {
     Err(c.args(["session", "start"]).exec().to_string())
 }
 fn unfreeze() { let _ = Run::session("busctl").args(["--system", "call", "id.waydro.Container", "/ContainerManager", "id.waydro.ContainerManager", "Unfreeze"]).seconds(10).done(); }
+/// The end of an Android is noticed up to a second late, and in that time the next one may be starting already. A program opened then gets lost
+fn answers() -> bool {
+    Path::new("/sys/fs/cgroup/lxc.payload.waydroid").exists() && (sleeps() || inner("getprop sys.boot_completed", 5).is_ok_and(|v| v == "1"))
+}
 /// One that sleeps does not answer, and is not woken only to be asked
 fn sleeps() -> bool { fs::read_to_string("/sys/fs/cgroup/lxc.payload.waydroid/cgroup.events").map_or(true, |t| t.lines().any(|l| l == "frozen 1")) }
 
@@ -655,6 +685,8 @@ fn end(package: &str) -> Answer<()> {
 /// Opens it, in the look the desktop has now
 fn open(package: &str) -> Answer<()> {
     awake()?;
+    // the part that draws the lock can have said again that it shows. The first time Android still has the lock it started with
+    if ask("unlock", &[]).is_ok_and(|a| a == "again") { anew(); awake()?; }
     let look = Run::session("busctl").args(["--user", "call", "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "org.freedesktop.portal.Settings", "ReadOne", "ss", "org.freedesktop.appearance", "color-scheme"]).seconds(3).done();
     if let Ok(s) = look && s.ok() { let _ = ask(if s.text().trim().ends_with(" 1") { "dark" } else { "light" }, &[]); }
     // the first time Android is on it still writes down the names and icons of its programs, the desktop takes them from there
@@ -807,6 +839,11 @@ mod tests {
     fn places() {
         assert_eq!(placed("place com.a_b.C 800 600 0 74"), Some(("com.a_b.C", [800, 600, 0, 74])));
         for bad in ["place com.a;reboot 1 1 0 0", "place com.a 0 1 0 0", "place com.a 1 1 0", "place com.a 1 1 0 0 0", "place com.a 1 1 -1 0", "place $(id) 1 1 0 0", "move com.a 1 1 0 0", "place com.a 99999 1 0 0", ""] { assert_eq!(placed(bad), None, "{bad}"); }
+    }
+    #[test]
+    fn lock() {
+        let l = |shows: &str| locked(&format!("  showing=x\n    KeyguardServiceDelegate\n      showing={shows}\n      secure=true\n"));
+        assert_eq!([l("true"), l("false"), locked("")], [true, false, false]);
     }
     #[test]
     fn tasks() {

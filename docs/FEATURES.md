@@ -76,6 +76,7 @@ Argonix copies the number, opens Google's page for it and tells you when you can
 - **They behave like all others:** windows of their own, Dock icons, a place in Launchpad, <kbd>F11</kbd>, notifications and Force Quit.
 - **Files** ending in .apk, .apks, .apkm and .xapk install with a double click. Apps made only for phone processors do not run.
 - **A hung Android** is noticed and restarted. Settings has a button for it too.
+- **One lock is enough.** Google may ask for a PIN or a pattern. Android keeps it, but its lock screen stays away: Argonix has its own.
 
 ## Printers and scanners
 

@@ -47,7 +47,7 @@ pd_decoration_window_pressed(struct window *window);
 
 // a press on a window's strip is the compositor's: a window button or a move, never the client's
 void
-pd_decoration_button(struct window *window, struct button *button, int32_t x, int32_t y);
+pd_decoration_button(struct window *window, struct button *button, int32_t x, int32_t y, bool focused);
 
 // all of a screen's usable area for a window that is zoomed
 struct screen;

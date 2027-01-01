@@ -12,6 +12,7 @@ pub mod assistant;
 pub mod calendar;
 pub mod mail;
 pub mod update;
+pub mod unlock;
 
 /// Says why and ends the program.
 pub fn fail(text: &str, code: i32) -> ! {

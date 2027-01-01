@@ -3203,11 +3203,14 @@ handle_button(struct pointer_handler *handler, uint32_t time,
 	// the compositor owns the button first so a move hands its release back here and ends,
 	// and false keeps pointer_handle_button from taking the button back off the move
 	if (strip) {
+		// one that never gets the keyboard has no first press either
+		bool focused = swc.seat->keyboard->focus.view == strip || strip->window->base.no_focus;
+
 		pointer_set_focus(swc.seat->pointer, NULL);
 		window_clicked(strip->window);
 		raise_window(strip);
 		button->handler = &pointer_handler;
-		pd_decoration_button(strip->window, button, x, y);
+		pd_decoration_button(strip->window, button, x, y, focused);
 		for (struct compositor_view *dialog = modal_for_view(strip); dialog; dialog = modal_for_view(dialog))
 			window_clicked(dialog->window);
 		return false;

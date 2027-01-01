@@ -583,6 +583,16 @@ move_motion(struct pointer_handler *handler, uint32_t time, wl_fixed_t fx,
 	        y = wl_fixed_to_int(fy) + window->move.offset.y;
 	struct screen *screen;
 
+	// a maximized window is one until it is really dragged, a hand that is not quite still leaves it where it is
+	if (window->mode != WINDOW_MODE_STACKED) {
+		if (abs(wl_fixed_to_int(fx) - window->move.start_x) < 6 && abs(wl_fixed_to_int(fy) - window->move.start_y) < 6)
+			return true;
+		if (window->handler->move)
+			window->handler->move(window->handler_data);
+		if (window->mode != WINDOW_MODE_STACKED)
+			return true;
+		window_snap_unzoom(window);
+	}
 	if (window_snap_drag(window, wl_fixed_to_int(fx), wl_fixed_to_int(fy)))
 		return true;
 	x = wl_fixed_to_int(fx) + window->move.offset.x;
@@ -937,11 +947,14 @@ window_set_parent(struct window *window, struct window *parent)
 void
 window_begin_move(struct window *window, struct button *button)
 {
-	if (window->mode != WINDOW_MODE_STACKED && window->handler->move) {
+	// a press that misses the buttons of a maximized window must not change it, see move_motion
+	bool zoomed = window->frame.zoomed && window->mode == WINDOW_MODE_TILED;
+
+	if (window->mode != WINDOW_MODE_STACKED && !zoomed && window->handler->move) {
 		window->handler->move(window->handler_data);
 	}
 
-	if (window->mode != WINDOW_MODE_STACKED ||
+	if ((window->mode != WINDOW_MODE_STACKED && !zoomed) ||
 	    window->move.interaction.active) {
 		return;
 	}

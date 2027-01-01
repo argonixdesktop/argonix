@@ -30,6 +30,9 @@ window_snap_drop(struct window *window, int32_t x, int32_t y);
 // the drag is over without a drop
 void
 window_snap_cancel(struct window *window);
+// a maximized window is dragged away, and gets its old size back under the pointer
+void
+window_snap_unzoom(struct window *window);
 // the client answered with a picture of another size
 void
 window_snap_resized(struct window *window, uint32_t old_width);

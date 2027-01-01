@@ -188,6 +188,15 @@ restore(struct window *window, bool held)
 		swc_window_set_position(&window->base, was.x, was.y);
 }
 
+// a maximized window is dragged away
+void
+window_snap_unzoom(struct window *window)
+{
+	window->frame.zoomed = false;
+	window->snap.restore = window->frame.unzoomed;
+	restore(window, true);
+}
+
 void
 window_snap_resized(struct window *window, uint32_t old_width)
 {

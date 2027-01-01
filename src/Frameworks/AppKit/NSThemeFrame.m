@@ -84,6 +84,7 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top,
 -(BOOL)_pdWantsControlsOverlay;
 -(void)_pdPlaceButtons;
 -(void)_pdButtonsNeedDisplay;
+-(void)_pdForgetPointer;
 -(void)_pdSyncControlsOverlay;
 -(NSRect)_titlebarContainerFrame;
 -(CGFloat)_titlebarHeight;
@@ -153,7 +154,11 @@ __attribute__((visibility("hidden")))
    NSUInteger _pdStyleMask;
 }
 -initWithKind:(NSUInteger)kind styleMask:(NSUInteger)styleMask;
+-(NSRect)_pdHitRect;
 @end
+
+// NSApplication.m
+extern const char NSPressFocusesKey;
 
 @implementation NSThemeFrameControls
 
@@ -172,8 +177,17 @@ __attribute__((visibility("hidden")))
       return hit;
    if(!_hosting || [frame _pdHidesLights])
       return nil;
-   if(hit != self)
+   if(hit != nil && hit != self)
       return hit;
+   for(int i = 0; i < 3; i++) {
+      NSThemeWindowButton *button = (NSThemeWindowButton *)_buttons[i];
+
+      if([button superview] == self && ![button isHidden] && !NSIsEmptyRect([button frame])
+         && NSPointInRect([button convertPoint:point fromView:[self superview]], [button _pdHitRect]))
+         return button;
+   }
+   if(hit == nil)
+      return nil;
    return NSPointInRect([frame convertPoint:point fromView:[self superview]], [frame _pdLightsMoveRect]) ? self : nil;
 }
 
@@ -434,6 +448,12 @@ static void drawWindowControl(O2Context *context, CGRect rect,
     return [super hitTest:point];
 }
 
+// the window goes away from under it, and no motion says so
+-(void)_pdForgetPointer {
+    pointer = NSZeroPoint;
+    [self _pdButtonsNeedDisplay];
+}
+
 -(NSWindowBorderType)windowBorderType {
    return _borderType;
 }
@@ -559,7 +579,7 @@ static void _pdDrawLight(O2Context *context, NSUInteger i, NSRect rect, NSUInteg
     // a theme draws each light it has, the others stay PD's
     if(PDThemeDrawPart(parts[i], (needs[i] && !(mask & needs[i])) ? @"disabled" : state, rect, NO, dark))
         return;
-    // inactive windows draw flat grey lights until the pointer is over them, as on macOS
+    // inactive windows draw flat grey lights, also under the pointer: a press there only brings the window to the front
     if(!active && !hover)
         drawWindowControl(context, rect, 0.80, 0.80, 0.80, kControlGlyphNone);
     else if(wsClose != nil)
@@ -599,7 +619,7 @@ static void _pdDrawLight(O2Context *context, NSUInteger i, NSRect rect, NSUInteg
     if([self _pdHidesLights])
         return;
     // buttons at the bar's ends only change while pressed, the lights do as the pointer comes near
-    BOOL lit = _pdEdgeControls() ? [[[(NSThemeFrameControls *)_controlsView button:kind] cell] isHighlighted] : [self _pdLightsHover];
+    BOOL lit = _pdEdgeControls() ? [[[(NSThemeFrameControls *)_controlsView button:kind] cell] isHighlighted] : [[self window] isKeyWindow] && [self _pdLightsHover];
 
     _pdDrawLight(context, kind, rect, [[self window] styleMask], [[self window] isKeyWindow], lit,
         [[self effectiveAppearance] _isDark]);
@@ -1265,9 +1285,37 @@ static BOOL _pdScrolledUnder(NSView *view, NSView *frame, CGFloat barTop) {
    return NO;
 }
 
-// a click on an inactive window's light acts at once, as on macOS
+// the lights of an inactive window are grey, and the press that brings it to the front is not for them
 -(BOOL)acceptsFirstMouse:(NSEvent *)event {
-   return YES;
+   return NO;
+}
+
+// a press and its release may land a little beside the light
+-(NSRect)_pdHitRect {
+   CGFloat around = CONTROL_SPACING / 2;
+
+   return NSInsetRect([self bounds], BUTTON_PAD_X - around, BUTTON_PAD_Y - around);
+}
+
+-(void)mouseDown:(NSEvent *)event {
+   BOOL focuses = objc_getAssociatedObject(event, &NSPressFocusesKey) != nil, inside = NO;
+
+   if(![self isEnabled])
+      return;
+   do {
+      inside = NSMouseInRect([self convertPoint:[event locationInWindow] fromView:nil], [self _pdHitRect], [self isFlipped]);
+      if(!focuses && [[self cell] isHighlighted] != inside) {
+         [[self cell] setHighlighted:inside];
+         [self setNeedsDisplay:YES];
+      }
+      if([event type] == NSLeftMouseUp)
+         break;
+      event = [[self window] nextEventMatchingMask:NSLeftMouseUpMask | NSLeftMouseDraggedMask];
+   } while(YES);
+   [[self cell] setHighlighted:NO];
+   [self setNeedsDisplay:YES];
+   if(inside && !focuses)
+      [self sendAction:[self action] to:[self target]];
 }
 
 -(BOOL)acceptsFirstResponder {
@@ -1312,6 +1360,7 @@ static BOOL _pdScrolledUnder(NSView *view, NSView *frame, CGFloat barTop) {
 
    if(window == nil || _pdKind > 2 || !([window styleMask] & needs[_pdKind]))
       return;
+   [[self _pdThemeFrame] _pdForgetPointer];
    if(_pdKind == 0)
       [window performClose:self];
    else if(_pdKind == 1)

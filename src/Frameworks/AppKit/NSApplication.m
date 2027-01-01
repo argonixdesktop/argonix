@@ -332,6 +332,9 @@ static NSMenuItem *itemWithMenuNumber(NSMenu *root, int number, int *next) {
     return nil;
 }
 
+// on a press that brought its window to the front, see NSThemeWindowButton
+__attribute__((visibility("hidden"))) const char NSPressFocusesKey = 0;
+
 // when the button moved and not when it was read, clicks read together after a stall are not a double click
 static NSTimeInterval buttonTime(const struct mach_event *event) {
     struct timespec ts;
@@ -529,6 +532,8 @@ static atomic_int pdMainWindowNumber;
                                                       deltaX:me.dx
                                                       deltaY:me.dy];
                                     [e _setWindowNumber:number];
+                                    if(me.focuses)
+                                        objc_setAssociatedObject(e, &NSPressFocusesKey, [NSNumber numberWithBool:YES], OBJC_ASSOCIATION_RETAIN);
                                     [_display postEvent:e atStart:NO];
                                     break;
                                 }

@@ -542,6 +542,18 @@ in_square(int32_t x, int32_t y, uint32_t left, uint32_t top, uint32_t size)
 	return x >= (int32_t)left && x < (int32_t)(left + size) && y >= (int32_t)top && y < (int32_t)(top + size);
 }
 
+// a press that lands next to a button is meant for it too: up to half way to the next one, and as far above and below
+static bool
+on_button(struct window *window, int32_t x, int32_t y, uint32_t left)
+{
+	uint32_t size = window->frame.button_size, pitch = window->frame.mini_x - window->frame.close_x;
+	// a theme may leave one out, or put them elsewhere
+	int32_t around = pitch > size && pitch <= 3 * size ? (int32_t)(pitch - size) / 2 : 0;
+
+	return size && left < window->view->base.geometry.width &&
+	       in_square(x + around, y + around, left, window->frame.button_y, size + 2 * (uint32_t)around);
+}
+
 // zoom fills the usable area below the bars with the strip inside it, again goes back
 static void
 toggle_zoom(struct window *window)
@@ -603,17 +615,21 @@ double_click(struct window *window, int32_t x, int32_t y)
 }
 
 void
-pd_decoration_button(struct window *window, struct button *button, int32_t x, int32_t y)
+pd_decoration_button(struct window *window, struct button *button, int32_t x, int32_t y, bool focused)
 {
 	const struct swc_rectangle *geom = &window->view->base.geometry;
 	int32_t sx = x - geom->x, sy = y - (geom->y - (int32_t)window->frame.height);
-	uint32_t size = window->frame.button_size, top = window->frame.button_y;
+	bool closes = on_button(window, sx, sy, window->frame.close_x), minimizes = on_button(window, sx, sy, window->frame.mini_x),
+	     zooms = on_button(window, sx, sy, window->frame.zoom_x);
 
-	if (size && in_square(sx, sy, window->frame.close_x, top, size))
+	// the buttons are grey then. The press brought the window to the front, the next one is for the button
+	if (!focused && (closes || minimizes || zooms))
+		return;
+	if (closes)
 		swc_window_close(&window->base);
-	else if (size && in_square(sx, sy, window->frame.mini_x, top, size))
+	else if (minimizes)
 		window_set_minimized(window, true);
-	else if (size && in_square(sx, sy, window->frame.zoom_x, top, size))
+	else if (zooms)
 		toggle_zoom(window);
 	else if (double_click(window, x, y))
 		toggle_zoom(window);

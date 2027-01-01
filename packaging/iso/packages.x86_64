@@ -100,6 +100,7 @@ dbus
 ffmpeg
 fontconfig
 gtk3
+xdg-desktop-portal-gtk
 libcups
 libpulse
 libxcomposite

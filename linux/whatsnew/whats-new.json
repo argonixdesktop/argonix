@@ -1,4 +1,12 @@
 [
+  { "version": 163, "pages": [
+    { "picture": "programs", "open": "android",
+      "title": "Android apps open again", "text": "With a PIN or pattern, which Google may ask for, Android locked itself at every start and its apps never appeared. The lock of Argonix is enough now. The first app you open after this update takes a little longer.",
+      "title_de": "Android-Apps öffnen sich wieder", "text_de": "Mit einer PIN oder einem Muster, das Google verlangen kann, hat sich Android bei jedem Start gesperrt, und seine Apps erschienen nie. Jetzt genügt die Sperre von Argonix. Die erste App nach diesem Update braucht etwas länger." },
+    { "picture": "programs",
+      "title": "Window buttons you can rely on", "text": "Green fills the screen and brings the window back to its old size and place. A click just beside a button counts too. The buttons are grey only while another window is in use, and the first click then brings the window to the front.",
+      "title_de": "Verlässliche Fensterknöpfe", "text_de": "Grün füllt den Bildschirm und bringt das Fenster auf seine alte Größe und an seinen alten Platz zurück. Auch ein Klick knapp neben einen Knopf zählt. Grau sind die Knöpfe nur, solange ein anderes Fenster benutzt wird, und der erste Klick holt das Fenster dann nach vorne." }
+  ] },
   { "version": 161, "pages": [
     { "picture": "programs", "open": "android",
       "title": "Android sets itself up", "text": "Turn on Android Apps in Settings and Argonix does the rest. For the Play Store, Google wants to know each Android once: Argonix copies the number, opens Google's page for it and tells you when you can sign in.",

@@ -200,6 +200,8 @@ struct mach_event {
     char charsIg[8];
     // button events: when the button moved, in milliseconds, 0 when the display does not say
     uint32_t time;
+    // a press that also gave its window the keyboard
+    int focuses;
 };
 
 struct mach_activation_data {
