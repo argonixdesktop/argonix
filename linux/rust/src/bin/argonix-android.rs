@@ -3,7 +3,7 @@
 use argonix::{Run, arguments, fail, is_root, say, tail, unlock};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
@@ -311,9 +311,36 @@ fn placed(text: &str) -> Option<(&str, [i64; 4])> {
     for v in &mut n { *v = w.next()?.parse().ok().filter(|v| (0..=32767).contains(v))?; }
     (w.next().is_none() && n[0] > 0 && n[1] > 0).then_some((package, n))
 }
-/// "  taskId=11: com.example/com.example.Main bounds=..."
+/// A window of Android, from a line "  taskId=11: com.example/com.example.Main bounds=[1,2][3,4] userId=0 visible=true topActivity=..."
+#[derive(Debug, PartialEq)]
+struct Task<'a> { id: u32, package: &'a str, at: [i64; 4], visible: bool }
+fn task(line: &str) -> Option<Task<'_>> {
+    let (id, rest) = line.trim().strip_prefix("taskId=")?.split_once(": ")?;
+    let (package, _) = rest.split_once('/')?;
+    let mut n = rest.split_once("bounds=[")?.1.splitn(4, [',', ']']);
+    let (l, t) = (n.next()?.parse().ok()?, n.next()?.parse().ok()?);
+    let (r, b) = n.next()?.strip_prefix('[').map(|r| (r, n.next())).and_then(|(r, b)| Some((r.parse().ok()?, b?.split(']').next()?.parse().ok()?)))?;
+    Some(Task { id: id.parse().ok()?, package, at: [l, t, r, b], visible: rest.contains(" visible=true") })
+}
+/// Of several windows of a program the one that shows, the front one comes first. The Play Store opens its sign-in as a second one
 fn task_of(list: &str, package: &str) -> Option<u32> {
-    list.lines().find_map(|l| { let (id, rest) = l.trim().strip_prefix("taskId=")?.split_once(": ")?; if rest.strip_prefix(package)?.starts_with('/') { id.parse().ok() } else { None } })
+    let all = || list.lines().filter_map(task).filter(|t| t.package == package);
+    all().find(|t| t.visible).or_else(|| all().next()).map(|t| t.id)
+}
+/// "Physical size: 1920x1200", and after an "Override size: " what counts instead
+fn display(said: &str) -> Option<(i64, i64)> {
+    let (w, h) = said.lines().rfind(|l| l.contains(" size: "))?.rsplit_once(": ")?.1.trim().split_once('x')?;
+    Some((w.parse().ok()?, h.parse().ok()?)).filter(|(w, h)| *w > 0 && *h > 0)
+}
+/// Android puts a second window of a program a step further down each time, past the edge in the end. Where one goes of which less
+/// than half shows: to the middle, no larger than the display
+fn rescued(at: [i64; 4], (dw, dh): (i64, i64)) -> Option<[i64; 4]> {
+    let [l, t, r, b] = at; let (w, h) = (r - l, b - t);
+    if w <= 0 || h <= 0 { return None; }
+    let seen = (r.min(dw) - l.max(0)).max(0) * (b.min(dh) - t.max(0)).max(0);
+    if seen * 2 >= w * h { return None; }
+    let (w, h) = (w.min(dw * 9 / 10), h.min(dh * 85 / 100)); let (x, y) = ((dw - w) / 2, (dh - h) / 2);
+    Some([x, y, x + w, y + h])
 }
 
 /// "volume is 5 in range [0..15]"
@@ -408,15 +435,21 @@ fn windows(s: &UnixDatagram, running: &Mutex<Option<Android>>) {
         eprintln!("Android runs, scale {scale}");
         let (system, since) = (shell.run("pidof system_server", 10).unwrap_or_default(), Instant::now());
         let mut looked = Instant::now();
-        let mut tasks: HashMap<String, u32> = HashMap::new();
+        let screen = shell.run("wm size", 10).ok().as_deref().and_then(display);
         'run: loop {
             // of several places for one window only the last counts
             let mut latest: BTreeMap<String, [i64; 4]> = BTreeMap::new();
             let mut one = received(s, &mut b);
             if one.is_none() && !matches!(shell.child.try_wait(), Ok(None)) { break; }
             // also when nothing is asked of it: a program that opens is what makes it hang, and nobody else would notice
-            if one.is_none() && looked.elapsed() > Duration::from_secs(10) {
-                if !sleeps() && shell.run("am stack list >/dev/null", 10).is_err() { break; }
+            if one.is_none() && looked.elapsed() > Duration::from_secs(3) {
+                if !sleeps() {
+                    let Ok(list) = shell.run("am stack list", 10) else { break };
+                    for (t, to) in list.lines().filter_map(task).filter(|t| t.visible).filter_map(|t| { let to = rescued(t.at, screen?)?; Some((t, to)) }) {
+                        eprintln!("a window of {} was off the display, at {:?}", t.package, t.at);
+                        if shell.run(&format!("cmd activity task resize {} {} {} {} {}", t.id, to[0], to[1], to[2], to[3]), 10).is_err() { break 'run; }
+                    }
+                }
                 looked = Instant::now();
             }
             let _ = s.set_nonblocking(true);
@@ -427,14 +460,10 @@ fn windows(s: &UnixDatagram, running: &Mutex<Option<Android>>) {
             let _ = s.set_nonblocking(false);
             for (package, at) in latest {
                 let [w, h, x, y] = at.map(|v| (v as f64 * scale).round() as i64);
-                // a program that was closed and opened again has another number
-                for fresh in [false, true] {
-                    if fresh || !tasks.contains_key(&package) {
-                        let Ok(list) = shell.run("am stack list", 10) else { break 'run };
-                        match task_of(&list, &package) { Some(t) => { tasks.insert(package.clone(), t); } None => { tasks.remove(&package); break; } }
-                    }
-                    match shell.run(&format!("cmd activity task resize {} {x} {y} {} {}", tasks[&package], x + w, y + h), 10) { Ok(said) if said.is_empty() => break, Ok(_) => {} Err(_) => break 'run }
-                }
+                // asked each time: which of its windows shows changes, and one that was closed and opened again has another number
+                let Ok(list) = shell.run("am stack list", 10) else { break 'run };
+                let Some(t) = task_of(&list, &package) else { continue };
+                match shell.run(&format!("cmd activity task resize {t} {x} {y} {} {}", x + w, y + h), 10) { Ok(said) if said.is_empty() => {} Ok(said) => eprintln!("{package} keeps its size: {}", tail(&said, 200)), Err(_) => break 'run }
             }
         }
         eprintln!("Android ended");
@@ -847,8 +876,28 @@ mod tests {
     }
     #[test]
     fn tasks() {
-        let l = "RootTask id=11 bounds=[0,0]\n  taskId=11: com.example.apps/com.example.Main bounds=[1,2]\n  taskId=12: com.example/com.example.Main bounds=[1,2]";
-        assert_eq!(task_of(l, "com.example"), Some(12)); assert_eq!(task_of(l, "com.other"), None);
+        let l = "RootTask id=11 bounds=[0,0][9,9]\n  taskId=11: com.example.apps/com.example.Main bounds=[1,2][3,4] userId=0 visible=true\n  taskId=12: com.example/com.example.Main bounds=[1,2][3,4] userId=0 visible=false\n  taskId=13: com.example/com.example.SignIn bounds=[1213,1199][2410,1874] userId=0 visible=true topActivity=ComponentInfo{com.example/com.example.SignIn}";
+        assert_eq!(task_of(l, "com.example"), Some(13)); assert_eq!(task_of(l, "com.other"), None);
+        assert_eq!(task_of(&l.replace("visible=true", "visible=false"), "com.example"), Some(12));
+        assert_eq!(l.lines().filter_map(task).last().unwrap().at, [1213, 1199, 2410, 1874]);
+    }
+    /// What Android said on the ASUS, 2026-12-31
+    #[test]
+    fn a_real_list() {
+        let l = "RootTask id=25 bounds=[275,87][739,911] displayId=0 userId=0\n  taskId=25: com.google.android.apps.messaging/com.google.android.apps.messaging.main.MainActivity bounds=[275,87][739,911] userId=0 visible=true topActivity=ComponentInfo{com.google.android.apps.messaging/com.google.android.apps.messaging.dittosatellite.impl.DittoWebActivity}\nRootTask id=21 bounds=[362,192][1642,1033] displayId=0 userId=0\n  taskId=21: com.android.vending/com.android.vending.AssetBrowserActivity bounds=[362,192][1642,1033] userId=0 visible=true topActivity=ComponentInfo{com.android.vending/com.android.vending.AssetBrowserActivity}\nRootTask id=1 bounds=[0,0][1920,1200] displayId=0 userId=0\n  taskId=10: com.android.launcher3/com.android.launcher3.uioverrides.QuickstepLauncher bounds=[0,0][1920,1200] userId=0 visible=true topActivity=ComponentInfo{com.android.launcher3/com.android.launcher3.uioverrides.QuickstepLauncher}\nRootTask id=6 bounds=[0,0][1920,1200] displayId=0 userId=0\n  taskId=7: unknown bounds=[0,0][1920,1200] userId=0 visible=false\n  taskId=8: unknown bounds=[1920,0][2880,1200] userId=0 visible=false\nPhysical size: 1920x1200";
+        let all: Vec<_> = l.lines().filter_map(task).collect();
+        assert_eq!(all.iter().map(|t| t.id).collect::<Vec<_>>(), [25, 21, 10]); assert!(all.iter().all(|t| t.visible));
+        assert_eq!(all[0].at, [275, 87, 739, 911]);
+        assert_eq!((task_of(l, "com.android.vending"), task_of(l, "com.google.android.apps.messaging")), (Some(21), Some(25)));
+        let d = display(l).unwrap(); assert_eq!(d, (1920, 1200)); assert!(all.iter().all(|t| rescued(t.at, d).is_none()));
+    }
+    #[test]
+    fn off_the_display() {
+        let d = display("Physical size: 1920x1200").unwrap(); assert_eq!(d, (1920, 1200));
+        assert_eq!(display("Physical size: 1x2\nOverride size: 30x40"), Some((30, 40)));
+        // the Play Store's sign-in on the ASUS, 2026-12-31
+        let to = rescued([1213, 1199, 2410, 1874], d).unwrap(); assert_eq!(to, [361, 262, 1558, 937]); assert_eq!(rescued(to, d), None);
+        assert_eq!(rescued([362, 192, 1642, 1033], d), None); assert_eq!(rescued([0, 53, 1920, 1200], d), None); assert_eq!(rescued([0, 0, 0, 0], d), None);
     }
     #[test]
     fn config() {

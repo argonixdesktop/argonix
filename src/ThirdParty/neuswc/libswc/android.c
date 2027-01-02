@@ -292,6 +292,13 @@ android_behind(struct window *window)
 	struct compositor_view *front = still(window->android.front), *typed = still(window->android.typed);
 
 	window->android.front = window->android.typed = NULL;
+	// nobody asked for it to come out of the Dock either
+	if (window->android.small) {
+		window->android.small = window->android.waits = false;
+		window->base.no_focus = false;
+		window_set_minimized(window, true);
+		return;
+	}
 	if (window->android.waits) {
 		window->android.waits = false;
 		window->base.no_focus = false;
@@ -305,7 +312,7 @@ android_behind(struct window *window)
 static struct {
 	char app_id[256];
 	struct swc_rectangle at, unzoomed, before;
-	bool zoomed;
+	bool zoomed, small;
 	unsigned mode, mode_before;
 	// the window in front of it and the one with the keyboard, only to be compared, as they may be gone. None when it was itself
 	struct compositor_view *front, *typed;
@@ -349,6 +356,8 @@ android_left(struct window *window)
 	left[slot].before = window->prev.geom;
 	left[slot].zoomed = window->frame.zoomed && window->mode == WINDOW_MODE_TILED;
 	left[slot].unzoomed = window->frame.unzoomed;
+	// also one that went again before its first picture
+	left[slot].small = window->minimized || window->android.small;
 	left[slot].time = get_time();
 }
 
@@ -362,6 +371,7 @@ android_back(struct window *window)
 		window->base.placed = true;
 		swc_window_set_position(&window->base, left[i].at.x, left[i].at.y);
 		window->android.back = true;
+		window->android.small = left[i].small;
 		window->android.front = left[i].front;
 		window->android.typed = left[i].typed;
 		window->android.width = left[i].at.width;

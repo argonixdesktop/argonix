@@ -1,5 +1,5 @@
 #!/bin/bash
-# run.sh OUTDIR: windows of Android programs, pretended ones: full screen with F11, resized, as a tablet, and under others. Two VMs, a minute
+# run.sh OUTDIR: windows of Android programs, pretended ones: full screen with F11, resized, as a tablet, and under others. Four VMs, a minute
 t=$(cd "$(dirname "$0")" && pwd); top=$(cd "$t/../../.." && pwd); o=$(realpath -m "$1"); b=$(mktemp -d); trap 'rm -rf "$b"' EXIT; mkdir -p "$o"
 w=$(find "$top/build/deps" /usr/share/wayland-protocols -name xdg-shell.xml 2> /dev/null | grep 'stable/xdg-shell/xdg-shell.xml' | head -1)
 wayland-scanner client-header "$w" "$b/xdg-shell-client-protocol.h" && wayland-scanner private-code "$w" "$b/a.c" && cc -w -D_GNU_SOURCE -O1 -I"$b" -o "$b/client" "$t/client.c" "$b/a.c" -lwayland-client || exit 1
@@ -14,6 +14,14 @@ vm() { timeout 110 python3 "$top/tests/vm/run.py" "$@"; }
     until:org.two.up shot:before click:200,500 wait:1 shot:front touch:again wait:2 shot:again \
     down:200,233 wait:.2 rel:1400,0 wait:.2 up: wait:1 shot:moved click:640,300 wait:.5 key:f11 wait:2 shot:full \
     move:200,233 wait:.2 rel:1400,0 wait:.5 press: wait:.2 glide:500,300,300,300 wait:.2 up: wait:1 shot:over touch:org.two.end done:20 > "$o/two.log" 2>&1 ) &
+# against the top bar, which makes it fill the screen, then minimized, and made anew by Android while it is
+touch "$b/only-minimize"
+( vm "$o/min" --gl --systemd --size 1280x800 --file "$t/root.sh" --file "$b/client" --file "$b/only-minimize" \
+    until:org.min.up shot:start down:600,108 wait:.2 rel:0,-50 wait:.1 rel:0,-300 wait:.3 up: wait:2.5 shot:top \
+    click:34,40 wait:1.5 shot:gone touch:again wait:2 shot:still click:822,760 wait:2 shot:dock touch:org.min.end done:20 > "$o/min.log" 2>&1 ) &
+# let go just below the top edge: the title bar stays under the menu bar, not behind it, and yellow works at the first press
+( vm "$o/under" --gl --systemd --size 1280x800 --file "$t/root.sh" --file "$b/client" --file "$b/only-minimize" \
+    until:org.min.up down:600,108 wait:.1 glide:600,108,600,8 wait:.3 up: wait:1 shot:top click:374,39 wait:1 shot:gone touch:org.min.end done:20 > "$o/under.log" 2>&1 ) &
 wait
 "$top/scripts/env.sh" python3 - "$o" <<'P'
 import sys
@@ -37,5 +45,10 @@ p = placed('one/com.android.vending'); check('the Play Store is as wide as on a 
 for s, n in (('two/front', 'a click brings the Terminal to the front'), ('two/again', 'one made anew stays behind it')): c = at(s, (400, 400)); check(n, dark(c[0]), c)
 c = at('two/full', *corners); check('full screen with the focus', all(map(green, c)), c)
 c = at('two/over', (500, 500), (1200, 400)); check('a window dragged over a full screen one is seen', dark(c[0]) and green(c[1]), c)
+c = at('min/top', (640, 300), (300, 600)); check('dragged to the top bar it fills the screen', all(map(green, c)), c)
+for n, w in (('gone', 'yellow minimizes it there'), ('still', 'and it stays minimized when Android makes it anew')): c = at(f'min/{n}', (640, 300), (300, 600), (640, 400)); check(w, not any(map(green, c)), c)
+c = at('min/dock', (640, 300), (300, 600)); check('the Dock brings it back as large as it was', all(map(green, c)), c)
+c = at('under/top', (420, 30), (420, 60)); check('dragged up, its title bar stays below the menu bar', min(c[0]) > 200 and max(c[0]) - min(c[0]) < 8 and green(c[1]), c)
+c = at('under/gone', (420, 60), (640, 300)); check('and yellow works at the first press', not any(map(green, c)), c)
 sys.exit(bad > 0)
 P

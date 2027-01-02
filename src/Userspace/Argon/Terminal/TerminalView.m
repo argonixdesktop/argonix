@@ -1975,14 +1975,30 @@ static BOOL isWordCharacter(uint32_t c)
     _selecting = NO;
 }
 
+// the actions go up from here as those of the menu bar do, the tabs around this view take the last three
+- (NSMenu *)contextMenu
+{
+    NSMenu *menu = [[[NSMenu alloc] initWithTitle:@""] autorelease];
+
+    [menu addItemWithTitle:NSLocalizedString(@"Copy", @"") action:@selector(copy:) keyEquivalent:@""];
+    [menu addItemWithTitle:NSLocalizedString(@"Paste", @"") action:@selector(paste:) keyEquivalent:@""];
+    [menu addItemWithTitle:NSLocalizedString(@"Select All", @"") action:@selector(selectAll:) keyEquivalent:@""];
+    [menu addItem:[NSMenuItem separatorItem]];
+    [menu addItemWithTitle:NSLocalizedString(@"Clear to Start", @"") action:@selector(clearScrollback:) keyEquivalent:@""];
+    [menu addItem:[NSMenuItem separatorItem]];
+    [menu addItemWithTitle:NSLocalizedString(@"New Window", @"") action:@selector(newWindow:) keyEquivalent:@""];
+    [menu addItemWithTitle:NSLocalizedString(@"New Tab", @"") action:@selector(newTab:) keyEquivalent:@""];
+    [menu addItemWithTitle:NSLocalizedString(@"Close Tab", @"") action:@selector(closeTab:) keyEquivalent:@""];
+    return menu;
+}
+
 - (void)rightMouseDown:(NSEvent *)event
 {
+    [[self window] makeFirstResponder:self];
     if ([self reportsMouse:event])
         [self reportMouse:event button:3 pressed:YES];
-#ifdef __linux__
     else
-        [self paste:self];
-#endif
+        [NSMenu popUpContextMenu:[self contextMenu] withEvent:event forView:self];
 }
 
 - (void)rightMouseUp:(NSEvent *)event

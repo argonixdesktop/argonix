@@ -155,6 +155,9 @@ window_set_minimized(struct window *window, bool minimized)
 		window->impl->minimized(window, minimized);
 	if (window->handler->minimized)
 		window->handler->minimized(window->handler_data, minimized);
+	// Android is not told of places while it is minimized
+	if (!minimized && window->android.is)
+		android_moved(window);
 	pd_decoration_window_changed(window);
 }
 
@@ -600,8 +603,8 @@ move_motion(struct pointer_handler *handler, uint32_t time, wl_fixed_t fx,
 	// the title bar stays below the menu bar, where it can still be grabbed
 	wl_list_for_each(screen, &swc.screens, link) {
 		if (rectangle_contains_point(&screen->base.geometry, wl_fixed_to_int(fx), wl_fixed_to_int(fy))) {
-			if (y < screen->base.usable_geometry.y)
-				y = screen->base.usable_geometry.y;
+			// a strip drawn for it is above the window, its buttons show through the menu bar and cannot be pressed there
+			y = MAX(y, screen->base.usable_geometry.y + (int32_t)window->frame.height);
 			break;
 		}
 	}

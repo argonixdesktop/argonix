@@ -1702,3 +1702,5 @@
 "You can keep working, and close this window. You are told when it is ready." = "Du kannst weiterarbeiten und dieses Fenster schließen. Du erfährst, wenn es fertig ist.";
 "Restart" = "Neu starten";
 "If Android apps hang or don't open" = "Wenn Android-Apps hängen oder nicht aufgehen";
+"Delete all Android apps and their data?" = "Alle Android-Apps und ihre Daten löschen?";
+"This also deletes the number this computer is registered under at Google. The next time you turn Android on, it gets a new one, and you have to register and sign in again. To repair Android, use Restart instead." = "Damit wird auch die Nummer gelöscht, unter der dieser Computer bei Google registriert ist. Wenn du Android wieder einschaltest, bekommt es eine neue, und du musst dich erneut registrieren und anmelden. Um Android zu reparieren, nimm stattdessen „Neu starten“.";

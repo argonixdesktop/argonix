@@ -1,4 +1,12 @@
 [
+  { "version": 168, "pages": [
+    { "picture": "programs", "open": "android",
+      "title": "Android windows behave better", "text": "A window dragged to the top stops below the menu bar, so its buttons can always be pressed. A minimized one stays in the Dock, and one that Android opens past the edge of the screen comes back to the middle.",
+      "title_de": "Android-Fenster benehmen sich besser", "text_de": "Ein nach oben gezogenes Fenster bleibt unter der Menüleiste stehen, seine Knöpfe lassen sich also immer drücken. Ein abgelegtes bleibt im Dock, und eines, das Android außerhalb des Bildschirms öffnet, kommt in die Mitte zurück." },
+    { "picture": "programs",
+      "title": "Right click in the Terminal", "text": "It opens a menu with Copy, Paste, Select All and more, and no longer pastes at once. The middle button still does. In Text Editor, Ctrl+S now saves too.",
+      "title_de": "Rechtsklick im Terminal", "text_de": "Er öffnet ein Menü mit Kopieren, Einsetzen, Alles auswählen und mehr und setzt nicht mehr sofort ein. Das macht weiterhin die mittlere Taste. In Text Editor sichert jetzt auch Strg+S." }
+  ] },
   { "version": 167, "pages": [
     { "picture": "programs",
       "title": "More room in memory", "text": "Argonix now compresses what programs do not need at the moment. Computers with little memory no longer come to a halt as soon as it is full, above all with Android running.",

@@ -39,7 +39,7 @@ android_back(struct window *window);
 // Android's window manager, which may just be waiting for the same lock: all of Android hangs. So the keyboard comes with the first picture
 bool
 android_client(struct wl_client *client, bool named);
-// and goes behind the window it was behind, and the one that had the keyboard keeps it: nobody asked for it to come to the front
+// and goes behind the window it was behind, or stays minimized, and the one that had the keyboard keeps it: nobody asked for it to come to the front
 void
 android_behind(struct window *window);
 // Its window is on the screen for the first time. True when it was given a size, which is then not looked at again

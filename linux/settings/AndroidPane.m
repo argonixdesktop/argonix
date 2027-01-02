@@ -222,6 +222,17 @@ static NSString *androidTrouble(NSString *kind)
     NSInteger button = [alert runModal];
     if (button == NSAlertSecondButtonReturn)
         return;
+    // Google knows an Android by its number, which goes with the rest and cannot be had again
+    if (button == NSAlertThirdButtonReturn) {
+        NSAlert *sure = [[[NSAlert alloc] init] autorelease];
+
+        [sure setMessageText:NSLocalizedString(@"Delete all Android apps and their data?", @"")];
+        [sure setInformativeText:NSLocalizedString(@"This also deletes the number this computer is registered under at Google. The next time you turn Android on, it gets a new one, and you have to register and sign in again. To repair Android, use Restart instead.", @"")];
+        [sure addButtonWithTitle:NSLocalizedString(@"Cancel", @"")];
+        [sure addButtonWithTitle:NSLocalizedString(@"Delete Everything", @"")];
+        if ([sure runModal] != NSAlertSecondButtonReturn)
+            return;
+    }
     [androidBusy release];
     androidBusy = [NSLocalizedString(@"Removing Android…", @"") copy];
     [self runHelper:@"argonix-android" arguments:button == NSAlertThirdButtonReturn ? @[ @"off", @"--data" ] : @[ @"off" ] waiting:nil then:^(int status) {

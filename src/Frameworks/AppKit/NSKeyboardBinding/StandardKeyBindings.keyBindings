@@ -5,6 +5,7 @@
 	"control,0x0063" = "copy:";				/* command-c */
 	"control,0x0076" = "paste:";				/* command-v */
 	"control,0x0061" = "selectAll:";				/* command-a */
+	"control,0x0073" = "saveDocument:";			/* command-s, what has no document leaves it alone */
 
 	"command,0x0078" = "cut:";				/* command-x */
 	"command,0x0063" = "copy:";				/* command-c */
